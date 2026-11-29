@@ -3261,16 +3261,12 @@ if ($Series -and -not $script:IsGenreSeries) {
                 $previewSeasonDir, $previewBaseDir, $stagingBase,
                 $(if ($Season -gt 0) { Join-Path $stagingBase "Season$Season" })))
             if ($earlier.Count -gt 0) {
-                $discsSeen = @($earlier | ForEach-Object { $_.Disc } | Sort-Object -Unique)
                 Write-Host "  Earlier disc(s) found but not numbered yet (still ripping or encoding?):" -ForegroundColor Gray
                 foreach ($e in $earlier) { Write-Host "    Disc $($e.Disc): $($e.Path)" -ForegroundColor DarkGray }
-                if ($discsSeen.Count -eq ($Disc - 1)) {
-                    # Every earlier disc is there: one episode per disc is the only safe guess
-                    $suggestedStart = $Disc
-                    Write-Host "  One episode per disc? Press Enter to start at E$("{0:D2}" -f $Disc). Otherwise type the number (1 + episodes on Discs 1-$($Disc - 1))." -ForegroundColor Gray
-                } else {
-                    Write-Host "  Type the number: 1 + the episodes on Discs 1-$($Disc - 1)." -ForegroundColor Gray
-                }
+                # No default: guessing "one episode per disc" gave Fred Dibnah (two per disc)
+                # E02 / E03 / E04 twice each, 2026-11-29
+                Write-Host "  Type the number: 1 + the episodes on Discs 1-$($Disc - 1) (a disc can hold several)." -ForegroundColor Gray
+                Write-Host "  Checked again when this disc is renamed: if earlier discs by then reach that number, it moves on after them." -ForegroundColor DarkGray
             } else {
                 Write-Host "  No earlier discs found in $previewSeasonDir - type the number." -ForegroundColor Gray
             }

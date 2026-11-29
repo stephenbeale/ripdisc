@@ -882,26 +882,33 @@ function Invoke-SeriesRenamePlan {
 
 # Step 3 entry point for plain -Series. Works on the files in $Directory (the DiscN
 # folder) and leaves them there.
-# Episode numbers (S##-E## in the final name shape, -Pattern from Get-SeriesNamePattern)
-# already used by the OTHER disc folders of this season, and by files loose in the season
-# folder. Only for a disc folder (DiscN, "Disc N", "<Show>-Disc N"); empty otherwise.
-function Get-SeriesSiblingEpisodeNumbers {
-    param([string]$Directory, [string]$Pattern)
+# Highest episode number already on an EARLIER disc of this season (lower disc number),
+# or 0. A disc's episodes must come after it. Later discs never count: concurrent rips can
+# finish out of order, and Disc 1 renamed after Disc 2 must still start at E01.
+# 2026-11-29 (Fred Dibnah, two episodes per disc): Discs 2-4 were started at E02, E03,
+# E04 by guess, giving E02 twice, E03 twice and E04 twice. The title matches with or
+# without a trailing " (YYYY)" (Disc 1 was "Title", later discs "Title (2006)").
+# Only for a disc folder (DiscN, "Disc N", "<Show>-Disc N"); 0 otherwise.
+function Get-SeriesEarlierDiscMaxEpisode {
+    param([string]$Directory, [string]$Title, [int]$Season)
+    $discRx = '(?i)(?:^|[\s\-_.])disc\s*(\d+)$'
     $full = [System.IO.Path]::GetFullPath($Directory).TrimEnd('\', '/')
-    if ((Split-Path $full -Leaf) -notmatch '(?i)(?:^|[\s\-_.])disc\s*\d+$') { return @() }
+    if ((Split-Path $full -Leaf) -notmatch $discRx) { return 0 }
+    $thisDisc = [int]$Matches[1]
     $parent = Split-Path $full -Parent
-    if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { return @() }
-    $dirs = @($parent) + @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '(?i)(?:^|[\s\-_.])disc\s*\d+$' -and $_.FullName.TrimEnd('\', '/') -ne $full } |
-        ForEach-Object { $_.FullName })
-    $nums = @(foreach ($d in $dirs) {
-        foreach ($f in @(Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue)) {
-            if ($f.Name -match $Pattern -and $Matches['ep']) { [int]$Matches['ep'] }
+    if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { return 0 }
+    $base = ("$Title" -replace '\s*\(\d{4}\)\s*$', '').Trim()
+    $epRx = '^' + [regex]::Escape($base) + '(?: \(\d{4}\))?-' + (Get-SeriesSeasonTag $Season) + '-E(\d+)\.(?:mp4|mkv)$'
+    $max = 0
+    foreach ($d in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)) {
+        if ($d.Name -notmatch $discRx -or [int]$Matches[1] -ge $thisDisc) { continue }
+        $names = @(Get-ChildItem -LiteralPath $d.FullName -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        foreach ($n in $names) {
+            if ($n -match $epRx -and [int]$Matches[1] -gt $max) { $max = [int]$Matches[1] }
         }
-    })
-    return @($nums | Sort-Object -Unique)
+    }
+    return $max
 }
-
 function Invoke-SeriesEpisodeRename {
     param(
         [string]$Directory,
@@ -968,19 +975,15 @@ function Invoke-SeriesEpisodeRename {
         }
     }
     $takenSpecials = @(Get-SeriesTakenSpecials -SpecialsDir $extrasDir -Title $Title) + @(Get-SeriesTakenSpecials -SpecialsDir $legacySpecialsDir -Title $Title) + @($ReservedSpecials)
-    # Never give an episode a number another disc of this season already has (2026-11-29:
-    # Disc 2 was started at E01 while Disc 1 held E01). Episodes in sibling disc folders
-    # and loose in the season folder are reserved; numbering then skips past them.
+    # Never repeat an earlier disc's episode numbers: this disc starts after the highest
+    # episode on any lower-numbered disc of the season (see Get-SeriesEarlierDiscMaxEpisode).
     $ownRenamed = $takenEpisodes.Count + $takenExtras.Count
-    $siblingEpisodes = @(Get-SeriesSiblingEpisodeNumbers -Directory $Directory -Pattern $pattern)
-    if ($siblingEpisodes.Count -gt 0) {
-        $clash = @($siblingEpisodes | Where-Object { $_ -ge $StartEpisode -and $takenEpisodes -notcontains $_ } | Sort-Object -Unique)
-        $takenEpisodes += $siblingEpisodes
-        if ($clash.Count -gt 0) {
-            $clashText = ($clash | ForEach-Object { "E{0:D2}" -f $_ }) -join ', '
-            Write-Host "  Other discs of this season already hold $clashText - this disc's episodes skip those numbers" -ForegroundColor Yellow
-            Write-Log "Series rename: episode number(s) $clashText already used by other discs of the season - skipped"
-        }
+    $earlierMax = Get-SeriesEarlierDiscMaxEpisode -Directory $Directory -Title $Title -Season $Season
+    if ($earlierMax -ge $StartEpisode) {
+        $was = $StartEpisode
+        $StartEpisode = $earlierMax + 1
+        Write-Host ("  Earlier discs already go up to E{0:D2} - starting this disc at E{1:D2}, not E{2:D2}" -f $earlierMax, $StartEpisode, $was) -ForegroundColor Yellow
+        Write-Log ("Series rename: earlier discs reach E{0:D2}; start moved from E{1:D2} to E{2:D2}" -f $earlierMax, $was, $StartEpisode)
     }
     if ($ownRenamed -gt 0) {
         Write-Host "  $ownRenamed file(s) already renamed - leaving them alone and skipping their numbers" -ForegroundColor Gray
