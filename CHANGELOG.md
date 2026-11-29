@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-11-29 - End Screen: Waffley Removed From the Other-Tools List
+
+### Changed
+- The "More free tools by me" section of the end-of-run box (`rip-disc.ps1` and `continue-rip.ps1`) no longer lists Waffley. It now shows ripaudio and Flyweight. The box is still 72 columns and every row is the same width in Windows PowerShell 5.1 and pwsh.
+
 ## 2026-11-27 - Music Offer Skips Drives a ripaudio Window Has Just Picked
 
 ### Fixed
