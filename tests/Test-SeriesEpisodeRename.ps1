@@ -615,11 +615,37 @@ try {
     $continueText = Get-Content -LiteralPath $continuePath -Raw
     Assert-True ($continueText -match 'Invoke-SeriesEpisodeRename[\s\S]{0,600}-AutoAccept:\$Yes') 'continue-rip.ps1 passes -Yes through as -AutoAccept'
     Assert-True ($continueText -match 'if \(\$Yes\) \{[\s\S]{0,400}Get-AutoStartEpisode[\s\S]{0,600}Write-Log "Start episode chosen automatically') 'continue-rip.ps1 -Yes takes the automatic start episode and logs it instead of prompting'
+    # ---------------------------------------------------------------------------
+    Write-Host "`nNever reuse another disc's episode number (Fred Dibnah, 2026-11-29)" -ForegroundColor Cyan
+
+    $fredSeason = Join-Path $tempRoot 'Series\Fred\Season 1'
+    $fredD1 = Join-Path $fredSeason 'Disc1'
+    $fredD2 = Join-Path $fredSeason 'Disc2'
+    New-Item -ItemType Directory -Path $fredD1, $fredD2 -Force | Out-Null
+    Set-Content -Path (Join-Path $fredD1 'Fred-S01-E01.mp4') -Value 'x'
+    Set-Content -Path (Join-Path $fredD2 'B1_t00.mp4') -Value 'x'
+    $pat = Get-SeriesNamePattern -Title 'Fred' -Season 1
+    Assert-Equal '1' ((Get-SeriesSiblingEpisodeNumbers -Directory $fredD2 -Pattern $pat) -join ',') 'Disc 1''s E01 is seen from Disc 2'
+    Assert-Equal '' ((Get-SeriesSiblingEpisodeNumbers -Directory $fredSeason -Pattern $pat) -join ',') 'not a disc folder: no sibling lookup'
+    $fredResult = Invoke-SeriesEpisodeRename -Directory $fredD2 -Title 'Fred' -Season 1 -StartEpisode 1 `
+        -ReadInput (New-InputQueue @('')) -GetDuration { param($p) 3000 }
+    Assert-True (Test-Path -LiteralPath (Join-Path $fredD2 'Fred-S01-E02.mp4')) 'Disc 2 started at E01 by mistake gets E02, never a second E01'
+    Assert-True (Test-Path -LiteralPath (Join-Path $fredD1 'Fred-S01-E01.mp4')) 'Disc 1''s E01 untouched'
+    Assert-True (@($script:LogLines | Where-Object { $_ -like '*E01 already used by other discs*' }).Count -ge 1) 'the skip is logged'
+
+    Write-Host "`nGet-EarlierSeriesDiscFolders (start-episode hint)" -ForegroundColor Cyan
+    $stage = Join-Path $tempRoot 'Video\Fred'
+    New-Item -ItemType Directory -Path (Join-Path $stage 'Disc1'), (Join-Path $stage 'Season1\Disc2') -Force | Out-Null
+    $early = @(Get-EarlierSeriesDiscFolders -Disc 2 -Roots @((Join-Path $tempRoot 'none'), $stage, (Join-Path $stage 'Season1')))
+    Assert-Equal 1 $early.Count 'only the earlier disc (Disc 1 still in staging) is found, not Disc 2 itself'
+    Assert-Equal 1 $early[0].Disc 'its disc number'
+    $early3 = @(Get-EarlierSeriesDiscFolders -Disc 3 -Roots @($stage, (Join-Path $stage 'Season1')))
+    Assert-Equal '2,1' (($early3 | ForEach-Object { $_.Disc }) -join ',') 'nearest disc first'
 } finally {
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-$total = $script:Passed + $script:Failed
+$total =$script:Passed + $script:Failed
 Write-Host "`n$($script:Passed)/$total passed" -ForegroundColor $(if ($script:Failed) { 'Red' } else { 'Green' })
 if ($script:Failed) { exit 1 }
 exit 0

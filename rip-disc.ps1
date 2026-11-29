@@ -3003,17 +3003,21 @@ if ($title -eq "") {
                 if ($newTitle -ne "") {
                     $title = $newTitle
                 }
-                # Allow toggling Series mode
-                $seriesInput = Read-Host "Is this a TV series? (y/N)"
-                if ($seriesInput -eq 'y' -or $seriesInput -eq 'Y') {
-                    $Series = $true
-                    if ($Season -eq 0) {
-                        $seasonInput = Read-Host "Season number (0 for none)"
-                        if ($seasonInput -match '^\d+$') { $Season = [int]$seasonInput }
-                    }
-                } else {
-                    $Series = $false
+                # Allow toggling Series mode. Enter keeps what it is now (2026-11-29: a pick
+                # shown as "TV Series" was switched OFF by Enter at the old "(y/N)" prompt).
+                $seriesPrompt = if ($Series) { "Is this a TV series? (Y/n)" } else { "Is this a TV series? (y/N)" }
+                $seriesInput = "$(Read-Host $seriesPrompt)".Trim()
+                if ($seriesInput -match '^(?i)y') { $Series = $true }
+                elseif ($seriesInput -match '^(?i)n') { $Series = $false }
+                if ($Series) {
+                    $seasonDefault = if ($Season -gt 0) { " (Enter = $Season)" } else { " (0 for none)" }
+                    $seasonInput = "$(Read-Host "Season number$seasonDefault")".Trim()
+                    if ($seasonInput -match '^\d+$') { $Season = [int]$seasonInput }
                 }
+                # Disc number: 2026-11-29 Disc 2 of a series could not be set here, only by
+                # aborting and passing -Disc 2.
+                $discInput = "$(Read-Host "Disc number (Enter = $Disc)")".Trim()
+                if ($discInput -match '^\d+$' -and [int]$discInput -ge 1) { $Disc = [int]$discInput }
                 $discoveryChoice = 'Y'
             }
             'A' {
@@ -3250,7 +3254,26 @@ if ($Series -and -not $script:IsGenreSeries) {
         } elseif ($suggestedStart) {
             Write-Host "  Earlier discs already hold episodes up to E$("{0:D2}" -f ($suggestedStart - 1)) - press Enter to start at E$("{0:D2}" -f $suggestedStart)." -ForegroundColor Gray
         } else {
-            Write-Host "  No numbered episodes found on earlier discs in $previewSeasonDir - type the number." -ForegroundColor Gray
+            # Earlier discs that exist but are not numbered yet: still ripping / encoding in
+            # the staging folder, or ripped without a season (<Series>\Disc1)
+            $stagingBase = Join-Path $script:Config_TempRoot $safeTitle
+            $earlier = @(Get-EarlierSeriesDiscFolders -Disc $Disc -Roots @(
+                $previewSeasonDir, $previewBaseDir, $stagingBase,
+                $(if ($Season -gt 0) { Join-Path $stagingBase "Season$Season" })))
+            if ($earlier.Count -gt 0) {
+                $discsSeen = @($earlier | ForEach-Object { $_.Disc } | Sort-Object -Unique)
+                Write-Host "  Earlier disc(s) found but not numbered yet (still ripping or encoding?):" -ForegroundColor Gray
+                foreach ($e in $earlier) { Write-Host "    Disc $($e.Disc): $($e.Path)" -ForegroundColor DarkGray }
+                if ($discsSeen.Count -eq ($Disc - 1)) {
+                    # Every earlier disc is there: one episode per disc is the only safe guess
+                    $suggestedStart = $Disc
+                    Write-Host "  One episode per disc? Press Enter to start at E$("{0:D2}" -f $Disc). Otherwise type the number (1 + episodes on Discs 1-$($Disc - 1))." -ForegroundColor Gray
+                } else {
+                    Write-Host "  Type the number: 1 + the episodes on Discs 1-$($Disc - 1)." -ForegroundColor Gray
+                }
+            } else {
+                Write-Host "  No earlier discs found in $previewSeasonDir - type the number." -ForegroundColor Gray
+            }
         }
         $StartEpisode = Read-StartEpisode -Disc $Disc -Suggested $suggestedStart
         $script:StartEpisodeExplicit = $true
