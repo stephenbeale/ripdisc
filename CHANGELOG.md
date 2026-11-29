@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-11-29 - Find a DVD in Another Drive While One Is Ripping
+
+### Fixed
+- **A DVD in G: was not seen while D: was ripping.** Real run: Fred Dibnah ripping in D:, a DVD in G: (open in File Explorer), and the run said "D: is busy with another rip, and no other drive holds a DVD or Blu-ray to start." `Win32_CDROMDrive` asks every drive's hardware and waits behind the drive MakeMKV is using. With D: mid-rip it took 13-25 s, so every 5 s call timed out. The drive list came back empty, and the earlier "anything to rip?" check gave up without saying so. New `Get-OpticalDriveMedia` (Load-Config.ps1) lists every optical drive in one `Win32_LogicalDisk` (DriveType 5) call, about 0.3-0.5 s even mid-rip. It returns the same Drive / MediaLoaded / VolumeName fields, and a drive with no disc has no size. `Get-WindowsOpticalDrives`, `Get-DiscVolumeLabel`, `Test-DriveMediaLoaded` and `Get-FreeDiscSummary` now use it. setup.ps1 keeps `Win32_CDROMDrive` (it needs drive model names and never runs mid-rip).
+- Checked live with D: ripping, in Windows PowerShell 5.1 and pwsh: both drives listed in under 0.5 s, D: marked busy from the rip log, G: picked as the next drive (DVD-Video), summary Loaded 2 / Busy 1 / Free 1. Test-NoDiscGuard 33/33 (8 new; the last one fails on the old code); full suite 26 files pass.
+
 ## 2026-11-27 - Stop When the Drive Is Empty
 
 ### Fixed

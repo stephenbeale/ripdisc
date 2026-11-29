@@ -560,6 +560,26 @@ if (-not (Test-Path $configFilePath)) {
     Write-Host "" -ForegroundColor Yellow
 }
 
+# ========== OPTICAL DRIVES FROM WINDOWS (fast, safe mid-rip) ==========
+# Optical drives and whether each holds a disc, shaped like Win32_CDROMDrive rows (Drive,
+# MediaLoaded, VolumeName) so callers and test seams need not change. Win32_CDROMDrive
+# itself asks every drive's hardware and waits behind a drive MakeMKV is ripping:
+# 2026-11-29, with D: mid-rip it took 13-25 s, so every 5 s bounded call timed out and the
+# run said "no other drive holds a DVD or Blu-ray" with a DVD sitting in G:. Win32_LogicalDisk
+# (DriveType 5 = optical) answers from the volume manager in ~0.3 s even then. A drive with
+# no disc has no Size. Throws when WMI cannot be asked; callers catch.
+function Get-OpticalDriveMedia {
+    param([int]$TimeoutSec = 5)
+    return @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType = 5' -ErrorAction Stop -OperationTimeoutSec $TimeoutSec |
+        ForEach-Object {
+            [pscustomobject]@{
+                Drive       = "$($_.DeviceID)".ToUpper()
+                MediaLoaded = [bool]($_.Size -and [uint64]$_.Size -gt 0)
+                VolumeName  = "$($_.VolumeName)"
+            }
+        })
+}
+
 # ========== ANYTHING TO RIP? (before the first question) ==========
 # 2026-11-27: two runs asked for the output drive and library, then stopped: once D: was
 # empty, once D: was busy with another rip and no other drive held a disc. This answers
@@ -580,7 +600,7 @@ function Get-FreeDiscSummary {
     )
     $result = [pscustomobject]@{ Known = $false; Loaded = 0; Busy = 0; Free = 0; LoadedLetters = @() }
     if ($null -eq $Drives) {
-        try { $Drives = @(Get-CimInstance Win32_CDROMDrive -ErrorAction Stop -OperationTimeoutSec 5) } catch { return $result }
+        try { $Drives = @(Get-OpticalDriveMedia) } catch { return $result }
     }
     $Drives = @($Drives | Where-Object { $_ -and "$($_.Drive)" -match '^[A-Za-z]:$' })
     if ($Drives.Count -eq 0) { return $result }

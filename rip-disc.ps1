@@ -1268,13 +1268,10 @@ function Get-DiscVolumeLabel {
     if ($letter.Length -ne 1) { return "" }
 
     try {
-        # -OperationTimeoutSec bounds the WMI call itself. Without it, a drive in a bad or
-        # half-disconnected state (seen live: a USB DVD drive that had started dropping out
-        # mid-rip) can make WMI's device enumeration hang for minutes waiting on THAT drive,
-        # even when querying for a completely different, healthy one - this call touches every
-        # CD-ROM drive on the system, not just $DriveLetter. A few seconds is generous for a
-        # healthy system and turns a multi-minute hang into a quick, logged non-event.
-        $vol = Get-CimInstance Win32_CDROMDrive -ErrorAction Stop -OperationTimeoutSec 5 |
+        # Get-OpticalDriveMedia (Load-Config.ps1) is a bounded Win32_LogicalDisk call. The old
+        # Win32_CDROMDrive query asked every drive's hardware: a half-disconnected drive hung
+        # it for minutes, and a drive MakeMKV is ripping slows it to 13-25 s (2026-11-29).
+        $vol = Get-OpticalDriveMedia |
             Where-Object { $_.Drive -eq "${letter}:" } |
             Select-Object -First 1
         if ($vol -and $vol.MediaLoaded -and $vol.VolumeName) { return $vol.VolumeName }
@@ -1321,8 +1318,7 @@ function Test-DriveMediaLoaded {
     $letter = "$DriveLetter".TrimEnd(':', '\')
     if ($letter.Length -ne 1) { return $null }
     try {
-        $d = Get-CimInstance Win32_CDROMDrive -ErrorAction Stop -OperationTimeoutSec 5 |
-            Where-Object { $_.Drive -eq "${letter}:" } | Select-Object -First 1
+        $d = Get-OpticalDriveMedia | Where-Object { $_.Drive -eq "${letter}:" } | Select-Object -First 1
         if ($d) { return [bool]$d.MediaLoaded }
     } catch {
         Write-Log "MediaLoaded lookup failed for ${letter}: $($_.Exception.Message)"
@@ -1491,11 +1487,13 @@ function Get-OtherDiscDrives {
 
 # Optical drives as Windows sees them, shaped like the MakeMKV drive listing's rows
 # (Letter, DiscName, Busy) so Get-OtherDiscDrives works on either. Used before MakeMKV is
-# asked anything. Bounded WMI call, as in Get-DiscVolumeLabel. -Devices is a seam for tests.
+# asked anything. Get-OpticalDriveMedia (Load-Config.ps1) stays fast while another drive is
+# being ripped (Win32_CDROMDrive timed out then, so this returned nothing and a DVD in G:
+# went unseen, 2026-11-29). -Devices is a seam for tests.
 function Get-WindowsOpticalDrives {
     param([object[]]$Devices = $null)
     try {
-        if ($null -eq $Devices) { $Devices = @(Get-CimInstance Win32_CDROMDrive -ErrorAction Stop -OperationTimeoutSec 5) }
+        if ($null -eq $Devices) { $Devices = @(Get-OpticalDriveMedia) }
     } catch {
         return @()
     }

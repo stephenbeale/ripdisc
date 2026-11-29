@@ -117,6 +117,29 @@ Assert-Equal '' (Get-NothingToRipMessage $s) 'unknown never stops the run'
 $s = Get-FreeDiscSummary -Drives @((& $d 'D:' $true)) -MkvRipCount 3 -AudioBusyLetters @()
 Assert-Equal 0 $s.Free 'free never below 0'
 
+Write-Host "`nGet-OpticalDriveMedia (fast drive list, safe while another drive rips)" -ForegroundColor Cyan
+. ([scriptblock]::Create((Import-FunctionFromScript -ScriptPath $loadConfig -FunctionName 'Get-OpticalDriveMedia')))
+# 2026-11-29: Win32_CDROMDrive took 13-25 s with D: mid-rip, so the 5 s call timed out and a
+# DVD in G: went unseen. The helper must use Win32_LogicalDisk, never Win32_CDROMDrive.
+$script:CimAsked = @()
+function Get-CimInstance {
+    param([string]$ClassName, [string]$Filter, $ErrorAction, $OperationTimeoutSec)
+    $script:CimAsked += "$ClassName|$Filter"
+    @([pscustomobject]@{ DeviceID = 'd:'; VolumeName = 'Demand DVD'; Size = [uint64]3675090944 },
+      [pscustomobject]@{ DeviceID = 'G:'; VolumeName = $null; Size = $null })
+}
+$m = @(Get-OpticalDriveMedia)
+Remove-Item Function:\Get-CimInstance
+Assert-Equal 'Win32_LogicalDisk|DriveType = 5' "$($script:CimAsked -join ';')" 'one Win32_LogicalDisk optical query for all drives (not Win32_CDROMDrive)'
+Assert-Equal 2 $m.Count 'every optical drive listed'
+Assert-Equal 'D:' $m[0].Drive 'letter upper-cased'
+Assert-Equal $true $m[0].MediaLoaded 'drive with a sized volume holds a disc'
+Assert-Equal 'Demand DVD' $m[0].VolumeName 'volume label kept'
+Assert-Equal $false $m[1].MediaLoaded 'drive with no size is empty'
+Assert-Equal '' $m[1].VolumeName 'empty drive has no label'
+$cdromCalls = @([regex]::Matches($src, 'Get-CimInstance\s+Win32_CDROMDrive')).Count
+Assert-Equal 0 $cdromCalls 'rip-disc.ps1 no longer queries Win32_CDROMDrive (slow while a drive rips)'
+
 $opIdx = $src.IndexOf('Read-OutputDrive -Default')
 $earlyIdx = $src.IndexOf('# ========== ANYTHING TO RIP? ==========')
 Assert-Equal $true ($earlyIdx -gt 0 -and $earlyIdx -lt $opIdx) 'early check runs before the output drive question'
