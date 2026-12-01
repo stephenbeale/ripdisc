@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-01 - A Drive Being Read No Longer Hides the Others
+
+### Fixed
+- With MakeMKV retrying unreadable sectors on D:, the one Windows query for all optical drives (`Win32_LogicalDisk`) timed out three times running, so a second run said "D: is busy with another rip, and no other drive holds a DVD or Blu-ray" with Extras Disc 2 in G:. `Get-OpticalDriveMedia` now asks each drive on its own, in parallel, with a 4 s limit (G: answered in 0.15 s); a drive that does not answer in time counts as holding a disc. Live: both drives found with their labels, ~0.2 s per call after a one-off ~2.7 s first call. Test-NoDiscGuard 37/37.
+
 ## 2026-11-29 - Find a DVD in Another Drive While One Is Ripping
 
 ### Fixed

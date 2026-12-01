@@ -566,18 +566,65 @@ if (-not (Test-Path $configFilePath)) {
 # itself asks every drive's hardware and waits behind a drive MakeMKV is ripping:
 # 2026-11-29, with D: mid-rip it took 13-25 s, so every 5 s bounded call timed out and the
 # run said "no other drive holds a DVD or Blu-ray" with a DVD sitting in G:. Win32_LogicalDisk
-# (DriveType 5 = optical) answers from the volume manager in ~0.3 s even then. A drive with
-# no disc has no Size. Throws when WMI cannot be asked; callers catch.
+# (DriveType 5 = optical) answered in ~0.3 s then - but not always: 2026-12-01, with MakeMKV
+# retrying unreadable sectors on D:, Win32_LogicalDisk timed out (5 s, "A general error
+# occurred") three times running and the run again said "no other drive holds a DVD or
+# Blu-ray" with Extras Disc 2 in G:. Any query covering every drive waits behind the one
+# being read. So each optical drive is asked on its own, all at once, with a time limit:
+# G: answered in 0.15 s while D: was stuck. A drive that does not answer in time is being
+# read, so it counts as holding a disc (MediaLoaded = $true, no name, Unanswered = $true).
+# The letters come from DriveInfo.GetDrives(), which never touches a disc (~0.1 s).
+# Throws when the drives cannot be listed at all; callers catch. -Roots / -Probe are seams.
 function Get-OpticalDriveMedia {
-    param([int]$TimeoutSec = 5)
-    return @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType = 5' -ErrorAction Stop -OperationTimeoutSec $TimeoutSec |
-        ForEach-Object {
-            [pscustomobject]@{
-                Drive       = "$($_.DeviceID)".ToUpper()
-                MediaLoaded = [bool]($_.Size -and [uint64]$_.Size -gt 0)
-                VolumeName  = "$($_.VolumeName)"
-            }
-        })
+    param([int]$TimeoutSec = 4, [string[]]$Roots = $null, [scriptblock]$Probe = $null)
+    if ($null -eq $Roots) {
+        $Roots = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'CDRom' } | ForEach-Object { $_.Name })
+    }
+    $Roots = @($Roots | Where-Object { $_ })
+    if ($Roots.Count -eq 0) { return @() }
+    if ($null -eq $Probe) {
+        if (-not ('RipDiscDriveProbe' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Threading.Tasks;
+public static class RipDiscDriveProbe {
+    // "1|label" = disc, "0|" = no disc, "?|" = did not answer within timeoutMs
+    public static string[] Probe(string[] roots, int timeoutMs) {
+        var tasks = new Task<string>[roots.Length];
+        for (int i = 0; i < roots.Length; i++) {
+            string root = roots[i];
+            tasks[i] = Task.Run(() => {
+                var d = new DriveInfo(root);
+                if (!d.IsReady) return "0|";
+                string label = "";
+                try { label = d.VolumeLabel; } catch { }
+                return "1|" + label;
+            });
+        }
+        try { Task.WaitAll(tasks, timeoutMs); } catch { }
+        var result = new string[roots.Length];
+        for (int i = 0; i < roots.Length; i++) {
+            result[i] = tasks[i].Status == TaskStatus.RanToCompletion ? tasks[i].Result : "?|";
+        }
+        return result;
+    }
+}
+'@
+        }
+        $Probe = { param($r, $ms) [RipDiscDriveProbe]::Probe([string[]]$r, $ms) }
+    }
+    $answers = @(& $Probe $Roots ($TimeoutSec * 1000))
+    return @(for ($i = 0; $i -lt $Roots.Count; $i++) {
+        $a = "$($answers[$i])"
+        $state = if ($a.Length -gt 0) { $a.Substring(0, 1) } else { '?' }
+        [pscustomobject]@{
+            Drive       = "$($Roots[$i])".TrimEnd('\').ToUpper()
+            MediaLoaded = ($state -ne '0')
+            VolumeName  = $(if ($a.Length -gt 2) { $a.Substring(2) } else { "" })
+            Unanswered  = ($state -eq '?')
+        }
+    })
 }
 
 # ========== ANYTHING TO RIP? (before the first question) ==========
