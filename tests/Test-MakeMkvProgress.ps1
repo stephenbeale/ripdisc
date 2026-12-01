@@ -37,7 +37,7 @@ function Import-FunctionFromScript {
     return $fn.Extent.Text
 }
 
-foreach ($fnName in 'ConvertFrom-MakeMkvProgressLine', 'Format-RipDuration', 'Get-RipEta') {
+foreach ($fnName in 'ConvertFrom-MakeMkvProgressLine', 'Format-RipDuration', 'Get-RipEta', 'Format-RipEtaText') {
     . ([scriptblock]::Create((Import-FunctionFromScript -ScriptPath $ripDiscPath -FunctionName $fnName)))
 }
 
@@ -76,10 +76,10 @@ Assert-Equal $null (ConvertFrom-MakeMkvProgressLine -Line "Error 'Scsi error' oc
 
 Write-Host "`nFormat-RipDuration" -ForegroundColor Cyan
 
-Assert-Equal "45s" (Format-RipDuration ([TimeSpan]::FromSeconds(45))) "seconds only under a minute"
-Assert-Equal "12m 03s" (Format-RipDuration ([TimeSpan]::FromSeconds(723))) "minutes with zero-padded seconds"
+Assert-Equal "<1m" (Format-RipDuration ([TimeSpan]::FromSeconds(45))) "under a minute, no seconds"
+Assert-Equal "12m" (Format-RipDuration ([TimeSpan]::FromSeconds(723))) "minutes only, no seconds"
 Assert-Equal "1h 05m" (Format-RipDuration ([TimeSpan]::FromMinutes(65))) "hours with zero-padded minutes"
-Assert-Equal "0s" (Format-RipDuration ([TimeSpan]::Zero)) "zero duration"
+Assert-Equal "<1m" (Format-RipDuration ([TimeSpan]::Zero)) "zero duration"
 
 Write-Host "`nGet-RipEta" -ForegroundColor Cyan
 
@@ -87,6 +87,17 @@ Assert-Equal $null (Get-RipEta -Elapsed ([TimeSpan]::FromMinutes(1)) -TotalPerce
 Assert-Equal $null (Get-RipEta -Elapsed ([TimeSpan]::FromMinutes(30)) -TotalPercent 100) "no ETA once complete"
 Assert-Equal 1800 ([int](Get-RipEta -Elapsed ([TimeSpan]::FromMinutes(10)) -TotalPercent 25).TotalSeconds) "10 min for 25% leaves 30 min"
 Assert-Equal 600 ([int](Get-RipEta -Elapsed ([TimeSpan]::FromMinutes(10)) -TotalPercent 50).TotalSeconds) "10 min for 50% leaves 10 min"
+
+Write-Host "`nFormat-RipEtaText (24-hour clock, no seconds)" -ForegroundColor Cyan
+
+$now = [datetime]'2026-12-01 13:57:40'
+Assert-Equal "14:32 (35m left)" (Format-RipEtaText -Remaining ([TimeSpan]::FromMinutes(35)) -Now $now) "clock time plus minutes left"
+Assert-Equal "15:02 (1h 05m left)" (Format-RipEtaText -Remaining ([TimeSpan]::FromMinutes(65)) -Now $now) "over an hour reads as h/m"
+Assert-Equal "13:58 (<1m left)" (Format-RipEtaText -Remaining ([TimeSpan]::FromSeconds(20)) -Now $now) "under a minute left"
+Assert-Equal "14:02 (5m left)" (Format-RipEtaText -Remaining ([TimeSpan]::FromSeconds(270)) -Now $now) "part minutes round up"
+Assert-Equal "00:15 tomorrow (40m left)" (Format-RipEtaText -Remaining ([TimeSpan]::FromMinutes(40)) -Now ([datetime]'2026-12-01 23:35:00')) "finish after midnight says tomorrow"
+Assert-Equal "19:59 (6h 02m left)" (Format-RipEtaText -Remaining ([TimeSpan]::FromMinutes(362)) -Now $now) "24-hour clock, not 8 PM"
+Assert-True ((Format-RipEtaText -Remaining ([TimeSpan]::FromMinutes(35)) -Now $now) -notmatch '\d:\d\d:\d\d') "no seconds in the clock time"
 
 Write-Host "`nWatchdog regression guard" -ForegroundColor Cyan
 
