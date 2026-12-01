@@ -98,6 +98,8 @@
 # with continue-rip.ps1 so a resumed rip names files exactly like the original run.
 . (Join-Path $PSScriptRoot "SeriesEpisodes.ps1")
 . (Join-Path $PSScriptRoot "RipStats.ps1")
+# "Your rip of X didn't finish - continue now?" (shared with continue-rip.ps1)
+. (Join-Path $PSScriptRoot "RipTickets.ps1")
 $makemkvconPath = $script:Config_MakeMkvPath
 
 # Load System.Web for URL encoding (used to build the -CheckEbayPrice search URL)
@@ -115,6 +117,23 @@ $script:LaunchParams = @{} + $PSBoundParameters
 # Same reason: whether -StartEpisode was given (or answered at the Disc 2+ prompt below)
 # decides both whether to prompt and whether the continue-rip.ps1 retry command carries it.
 $script:StartEpisodeExplicit = $PSBoundParameters.ContainsKey('StartEpisode')
+
+# ========== UNFINISHED RIPS ==========
+# A rip ticket left by a run that never finished (Ctrl+C, window closed, crash, error):
+# offer to continue it before asking anything else. Files only - no drive is touched, so
+# this works with every drive empty. Skipped when input is redirected (scripted runs and
+# tests), with RIPDISC_SKIP_RESUME_CHECK=1, and inside a resume started from here.
+if (-not $env:RIPDISC_SKIP_RESUME_CHECK -and -not $global:RipDiscResumeRunning -and -not [Console]::IsInputRedirected) {
+    $unfinished = Invoke-UnfinishedRipCheck -ScriptRoot $PSScriptRoot
+    if ($unfinished) {
+        Write-Host "`nContinuing: $(Split-Path $unfinished.Script -Leaf) $(($unfinished.Params.Keys | Sort-Object | ForEach-Object { "-$_" }) -join ' ')" -ForegroundColor Cyan
+        $global:RipDiscResumeRunning = $true
+        try { $unfinishedParams = $unfinished.Params; & $unfinished.Script @unfinishedParams }
+        finally { Remove-Variable -Name RipDiscResumeRunning -Scope Global -ErrorAction SilentlyContinue }
+        exit $LASTEXITCODE
+    }
+}
+
 if (-not $PSBoundParameters.ContainsKey('Drive')) { $Drive = $script:Config_DefaultInputDrive }
 # No -OutputDrive: ask, with the config default on Enter, rather than silently using it.
 # The answer counts as explicit from here on (continue-rip / ripaudio commands, [D] restart).
@@ -197,6 +216,7 @@ $script:LastWorkingDirectory = $null
 function Set-CurrentStep {
     param([int]$StepNumber)
     $script:CurrentStep = $script:AllSteps | Where-Object { $_.Number -eq $StepNumber }
+    if ($script:RipTicketPath) { Update-RipTicket -Path $script:RipTicketPath -Step $StepNumber -StepName $script:CurrentStep.Name }
 }
 
 function Complete-CurrentStep {
@@ -2110,6 +2130,7 @@ function Show-TitleCandidates {
 # Numbered pick list. Each row has a second line with a short description and a link to
 # check it. Enter takes [1]; R searches again (when -Search is given - e.g. adding a year
 # finds titles IMDb's short list left out); M types a title; A (or end of input) aborts.
+# Any other text of 3+ characters is searched for straight away (as the title when offline).
 # -Search takes the search text and returns a fresh candidate list.
 # Returns the chosen candidate, a Source='typed' candidate, or $null to abort.
 function Read-TitleChoice {
@@ -2141,7 +2162,7 @@ function Read-TitleChoice {
         if ($Candidates.Count -eq 0 -and -not $Search -and $OtherDrives.Count -eq 0) {
             $answer = 'M'
         } else {
-            $prompt = if ($Candidates.Count -gt 0) { "Pick a title (Enter = 1)" } else { "$(if ($Search) { 'R, ' })$(if ($OtherDrives.Count -gt 0) { 'D, ' })M or A" }
+            $prompt = if ($Candidates.Count -gt 0) { "Pick a title (Enter = 1$(if ($Search) { ', or type words to search' }))" } else { "$(if ($Search) { 'R, ' })$(if ($OtherDrives.Count -gt 0) { 'D, ' })M or A" }
             $answer = & $ReadInput $prompt
             if ($null -eq $answer) { return $null }
             $answer = "$answer".Trim()
@@ -2169,6 +2190,16 @@ function Read-TitleChoice {
             }
             'A' { return $null }
             default {
+                # Typed words ("the detectives 1993") are a search, not an invalid choice.
+                # Offline (no -Search) they are taken as the title, like [M].
+                if ($answer -notmatch '^\d+$' -and $answer.Length -ge 3) {
+                    if ($Search) {
+                        $Candidates = @(& $Search $answer | Where-Object { $_ })
+                        $show = $true
+                        continue
+                    }
+                    return (New-TitleCandidate -Title $answer -Source 'typed')
+                }
                 $choices = if ($Candidates.Count -gt 0) { "1-$($Candidates.Count), " } else { "" }
                 Write-Host "Invalid choice. Enter $choices$(if ($Search) { 'R, ' })$(if ($OtherDrives.Count -gt 0) { 'D, ' })M or A." -ForegroundColor Red
             }
@@ -3440,7 +3471,10 @@ function Get-ContinueRipCommand {
         [switch]$NoDiscDb,
         # Year in a movie / genre-film folder name ("Slow Dance (2014)"), so
         # continue-rip.ps1 rebuilds the same folder path.
-        [string]$Year = ""
+        [string]$Year = "",
+        # Return the parameters as a hashtable to splat (rip tickets) instead of the
+        # copy-paste command text. Same parameters either way.
+        [switch]$AsParams
     )
 
     # Step 1 (MakeMKV rip) has no continue-rip.ps1 equivalent - only 2/3/4 can be resumed.
@@ -3455,33 +3489,35 @@ function Get-ContinueRipCommand {
     $quote = { param($s) '"' + ("$s" -replace '"', '`"') + '"' }
 
     $parts = New-Object System.Collections.Generic.List[string]
-    $parts.Add("-title $(& $quote $Title)")
-    $parts.Add("-FromStep $($stepToFromStep[$firstRemaining])")
-    if ($Series) { $parts.Add("-Series") }
-    if ($Season -gt 0) { $parts.Add("-Season $Season") }
-    if ($Disc -ne 1 -or $script:DocumentaryPart) { $parts.Add("-Disc $Disc") }
-    if ($OutputDrive) { $parts.Add("-OutputDrive $OutputDrive") }
-    if ($Extras) { $parts.Add("-Extras") }
-    if ($Bluray) { $parts.Add("-Bluray") }
-    if ($Documentary) { $parts.Add("-Documentary") }
-    if ($Tutorial) { $parts.Add("-Tutorial") }
-    if ($Fitness) { $parts.Add("-Fitness") }
-    if ($Music) { $parts.Add("-Music") }
-    if ($Surf) { $parts.Add("-Surf") }
-    if ($Genre) { $parts.Add("-Genre $(& $quote $Genre)") }
-    if ($StartEpisode -ne 1 -or $StartEpisodeExplicit) { $parts.Add("-StartEpisode $StartEpisode") }
+    $splat = @{}
+    $parts.Add("-title $(& $quote $Title)"); $splat.title = $Title
+    $parts.Add("-FromStep $($stepToFromStep[$firstRemaining])"); $splat.FromStep = $stepToFromStep[$firstRemaining]
+    if ($Series) { $parts.Add("-Series"); $splat.Series = $true }
+    if ($Season -gt 0) { $parts.Add("-Season $Season"); $splat.Season = $Season }
+    if ($Disc -ne 1 -or $script:DocumentaryPart) { $parts.Add("-Disc $Disc"); $splat.Disc = $Disc }
+    if ($OutputDrive) { $parts.Add("-OutputDrive $OutputDrive"); $splat.OutputDrive = $OutputDrive }
+    if ($Extras) { $parts.Add("-Extras"); $splat.Extras = $true }
+    if ($Bluray) { $parts.Add("-Bluray"); $splat.Bluray = $true }
+    if ($Documentary) { $parts.Add("-Documentary"); $splat.Documentary = $true }
+    if ($Tutorial) { $parts.Add("-Tutorial"); $splat.Tutorial = $true }
+    if ($Fitness) { $parts.Add("-Fitness"); $splat.Fitness = $true }
+    if ($Music) { $parts.Add("-Music"); $splat.Music = $true }
+    if ($Surf) { $parts.Add("-Surf"); $splat.Surf = $true }
+    if ($Genre) { $parts.Add("-Genre $(& $quote $Genre)"); $splat.Genre = $Genre }
+    if ($StartEpisode -ne 1 -or $StartEpisodeExplicit) { $parts.Add("-StartEpisode $StartEpisode"); $splat.StartEpisode = $StartEpisode }
     if ($EpisodeNames -and $EpisodeNames.Count -gt 0) {
         $quotedNames = $EpisodeNames | ForEach-Object { & $quote $_ }
-        $parts.Add("-EpisodeNames $($quotedNames -join ', ')")
+        $parts.Add("-EpisodeNames $($quotedNames -join ', ')"); $splat.EpisodeNames = @($EpisodeNames)
     }
-    if ($NoSound) { $parts.Add("-NoSound") }
-    if ($Year -and -not $Series) { $parts.Add("-Year $Year") }
+    if ($NoSound) { $parts.Add("-NoSound"); $splat.NoSound = $true }
+    if ($Year -and -not $Series) { $parts.Add("-Year $Year"); $splat.Year = $Year }
     if ($NoDiscDb) {
-        $parts.Add("-NoDiscDb")
+        $parts.Add("-NoDiscDb"); $splat.NoDiscDb = $true
     } elseif ($Series -and $DiscDbHash) {
-        $parts.Add("-DiscDbHash $DiscDbHash")
+        $parts.Add("-DiscDbHash $DiscDbHash"); $splat.DiscDbHash = $DiscDbHash
     }
 
+    if ($AsParams) { return $splat }
     return ".\continue-rip.ps1 " + ($parts -join " ")
 }
 
@@ -3713,6 +3749,30 @@ Write-Host "Final Output: $finalOutputDir" -ForegroundColor White
 Write-Host "Log file: $($script:LogFile)" -ForegroundColor White
 Write-Host "========================================`n" -ForegroundColor Cyan
 
+# ========== RIP TICKET ==========
+# Lets the next run offer to continue this one if it never finishes (see RipTickets.ps1).
+# RipParams rips the disc again (an interrupted Step 1); ContinueParams resumes Step 2+.
+$ticketRipParams = @{} + $script:LaunchParams
+foreach ($k in @('UnknownArgs', 'DriveIndex')) { [void]$ticketRipParams.Remove($k) }
+$ticketRipParams['title'] = $title
+$ticketRipParams['Drive'] = $driveLetter
+$ticketRipParams['OutputDrive'] = $outputDriveLetter
+if ($Series) { $ticketRipParams['Series'] = $true }
+if ($Season -gt 0) { $ticketRipParams['Season'] = $Season }
+if ($Disc -ne 1) { $ticketRipParams['Disc'] = $Disc }
+if ($script:FolderYear) { $ticketRipParams['Year'] = "$($script:FolderYear)" }
+if ($Genre) { $ticketRipParams['Genre'] = $Genre }
+$ticketContinueParams = Get-ContinueRipCommand -AsParams -Title $title -RemainingStepNumbers @(2, 3, 4) `
+    -Series:$Series -Season $Season -Disc $Disc -OutputDrive $outputDriveLetter `
+    -Extras:$Extras -Bluray:$Bluray -Documentary:$Documentary -Tutorial:$Tutorial `
+    -Fitness:$Fitness -Music:$Music -Surf:$Surf -Genre $Genre -StartEpisode $StartEpisode `
+    -EpisodeNames $EpisodeNames -NoSound:$NoSound -StartEpisodeExplicit:$script:StartEpisodeExplicit `
+    -DiscDbHash $(if ($script:DiscDbLookup) { $script:DiscDbLookup.ContentHash } else { "" }) -NoDiscDb:$NoDiscDb `
+    -Year $script:FolderYear
+[void]$ticketContinueParams.Remove('FromStep')
+$script:RipTicketPath = New-RipTicket -Summary (Get-TitleSummary) -Title $title -MakeMkvDir $makemkvOutputDir `
+    -FinalDir $finalOutputDir -LogFile $script:LogFile -RipParams $ticketRipParams -ContinueParams $ticketContinueParams
+
 # ========== STEP 1: RIP WITH MAKEMKV ==========
 Set-CurrentStep -StepNumber 1
 $script:LastWorkingDirectory = $makemkvOutputDir
@@ -3911,6 +3971,7 @@ while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
                 Hide-RipProgressBar
                 Write-Host "  [$(Get-Date -Format 'HH:mm:ss')] $milestoneText" -ForegroundColor Green
                 Write-Log $milestoneText
+                if ($script:RipTicketPath) { Update-RipTicket -Path $script:RipTicketPath -Detail "MakeMKV $milestone%" }
             }
         }
         continue
@@ -4474,6 +4535,7 @@ if ($Queue) {
     Show-CoffeeBadge
 
     Write-Log "QUEUE MODE: Job added to queue ($($queue.Count) total jobs)"
+    Remove-RipTicket $script:RipTicketPath
     Write-Log "Queue file: $queueFilePath"
 
     # Play triumphant fanfare to signal completion (skipped with -NoSound)
@@ -4606,6 +4668,7 @@ foreach ($mkv in $mkvFiles) {
     Write-Host "Output: $(Split-Path $outputFile -Leaf)" -ForegroundColor White
     Write-Host "Size:   $([math]::Round($mkv.Length/1GB, 2)) GB" -ForegroundColor White
     Write-Log "Encoding file $fileCount of $($mkvFiles.Count): $($mkv.Name) ($([math]::Round($mkv.Length/1GB, 2)) GB)"
+    if ($script:RipTicketPath) { Update-RipTicket -Path $script:RipTicketPath -Detail "encoding file $fileCount of $($mkvFiles.Count)" -PartialFile $outputFile }
 
     Write-Host "`nExecuting HandBrake..." -ForegroundColor Yellow
 
@@ -4644,6 +4707,7 @@ foreach ($mkv in $mkvFiles) {
         $encodedSize = (Get-Item $outputFile).Length
         Write-Timestamp "Encoding complete: $($mkv.Name)"
         Write-Host "`nEncoding complete: $($mkv.Name)" -ForegroundColor Green
+        if ($script:RipTicketPath) { Update-RipTicket -Path $script:RipTicketPath -PartialFile '' }
         Write-Host "Output size: $([math]::Round($encodedSize/1GB, 2)) GB" -ForegroundColor White
         Write-Log "Encoded: $($mkv.Name) -> $(Split-Path $outputFile -Leaf) ($([math]::Round($encodedSize/1GB, 2)) GB)"
     } else {
@@ -5163,6 +5227,7 @@ Write-Host "========================================" -ForegroundColor Cyan
 Show-CoffeeBadge
 
 Write-Log "========== RIP SESSION COMPLETE =========="
+Remove-RipTicket $script:RipTicketPath
 Write-Log "Final location: $finalOutputDir"
 if ($script:EncodedFilesTooSmall) {
     Write-Log "WARNING: Encoded files were too small - source MKV files preserved"

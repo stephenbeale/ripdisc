@@ -112,6 +112,8 @@
 # Plain -Series episode/extra naming, rename manifest and TMDb season lookup - the same
 # file rip-disc.ps1 uses, so a resumed rip names files exactly like the original run.
 . (Join-Path $PSScriptRoot "SeriesEpisodes.ps1")
+# Rip tickets: finishing here clears the "didn't finish" note rip-disc.ps1 left for this rip
+. (Join-Path $PSScriptRoot "RipTickets.ps1")
 
 # Apply config defaults to parameters that weren't explicitly passed
 if (-not $PSBoundParameters.ContainsKey('OutputDrive')) { $OutputDrive = $script:Config_DefaultOutputDrive }
@@ -1983,6 +1985,8 @@ Write-Host "========================================" -ForegroundColor Cyan
 Show-CoffeeBadge
 
 Write-Log "========== CONTINUE SESSION COMPLETE =========="
+Remove-RipTicketsFor -FinalDir $finalOutputDir
+Get-RipTickets | Where-Object { [int]$_.ProcessId -eq $PID } | ForEach-Object { Remove-RipTicket $_.Path }
 Write-Log "Final location: $finalOutputDir"
 if (-not $script:EncodedFilesTooSmall) {
     Write-Log "Total files: $($finalFiles.Count)"
