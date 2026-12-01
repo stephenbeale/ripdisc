@@ -3508,12 +3508,12 @@ function ConvertFrom-MakeMkvProgressLine {
     return $null
 }
 
-# Short human-readable duration: "45s", "12m 03s", "1h 05m"
+# Short human-readable duration, no seconds: "<1m", "12m", "1h 05m"
 function Format-RipDuration {
     param([TimeSpan]$Span)
     if ($Span.TotalHours -ge 1) { return ("{0}h {1:00}m" -f [int][math]::Floor($Span.TotalHours), $Span.Minutes) }
-    if ($Span.TotalMinutes -ge 1) { return ("{0}m {1:00}s" -f [int][math]::Floor($Span.TotalMinutes), $Span.Seconds) }
-    return ("{0}s" -f [int][math]::Floor($Span.TotalSeconds))
+    if ($Span.TotalMinutes -ge 1) { return ("{0}m" -f [int][math]::Floor($Span.TotalMinutes)) }
+    return '<1m'
 }
 
 # Linear ETA from elapsed time and overall percent. $null until there's enough to go on.
@@ -3521,6 +3521,19 @@ function Get-RipEta {
     param([TimeSpan]$Elapsed, [int]$TotalPercent)
     if ($TotalPercent -lt 1 -or $TotalPercent -ge 100) { return $null }
     return [TimeSpan]::FromSeconds($Elapsed.TotalSeconds * (100 - $TotalPercent) / $TotalPercent)
+}
+
+# ETA as a 24-hour local clock time plus time left, no seconds: "14:32 (35m left)", "01:10 (1h 05m left)".
+# A finish on a later day says so: "00:15 tomorrow (40m left)".
+function Format-RipEtaText {
+    param([TimeSpan]$Remaining, [datetime]$Now = (Get-Date))
+    $finish = $Now + $Remaining
+    $clock = $finish.ToString('HH:mm')
+    $days = ($finish.Date - $Now.Date).Days
+    if ($days -eq 1) { $clock += ' tomorrow' } elseif ($days -gt 1) { $clock += " in $days days" }
+    $mins = [int][math]::Ceiling($Remaining.TotalMinutes)
+    $left = if ($Remaining.TotalMinutes -lt 1) { '<1m' } elseif ($mins -ge 60) { "{0}h {1:00}m" -f [int][math]::Floor($mins / 60), ($mins % 60) } else { "${mins}m" }
+    return "$clock ($left left)"
 }
 
 function Stop-WithError {
@@ -3897,7 +3910,7 @@ while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
             $lastProgressKey = $progressKey
             $elapsed = (Get-Date) - $progressStartTime
             $eta = Get-RipEta -Elapsed $elapsed -TotalPercent $mkvProgress.Total
-            $etaText = if ($eta) { Format-RipDuration $eta } else { "calculating..." }
+            $etaText = if ($eta) { Format-RipEtaText -Remaining $eta } else { "calculating..." }
             $activity = if ($mkvOperation) { "MakeMKV - $mkvOperation" } else { "MakeMKV" }
             Write-Progress -Id 1 -Activity $activity `
                 -Status "Total $($mkvProgress.Total)% | Elapsed $(Format-RipDuration $elapsed) | ETA $etaText" `

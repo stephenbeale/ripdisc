@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-01 - Rip ETA Shows the Finish Time
+
+### Changed
+- While MakeMKV rips, the ETA on the progress bar and the 10% milestone lines is now the local finish time on a 24-hour clock with the time left, no seconds: `ETA ~14:32 (35m left)` (was `ETA ~35m 12s`). A finish after midnight reads `00:15 tomorrow (40m left)`.
+- Elapsed time on the bar and milestone lines, and the "MakeMKV took" duration, drop seconds too: `14m`, `1h 05m`, `<1m` (was `14m 05s`). New `Format-RipEtaText`; Test-MakeMkvProgress 30/30.
+
 ## 2026-11-27 - Music Offer Skips Drives a ripaudio Window Has Just Picked
 
 ### Fixed
