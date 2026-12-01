@@ -116,6 +116,20 @@ $script:LaunchParams = @{} + $PSBoundParameters
 # decides both whether to prompt and whether the continue-rip.ps1 retry command carries it.
 $script:StartEpisodeExplicit = $PSBoundParameters.ContainsKey('StartEpisode')
 if (-not $PSBoundParameters.ContainsKey('Drive')) { $Drive = $script:Config_DefaultInputDrive }
+
+# ========== ANYTHING TO RIP? ==========
+# Before any question: stop at once when no drive holds a disc, or every disc is already
+# being ripped (see Get-FreeDiscSummary in Load-Config.ps1). Windows only; no disc is read.
+# RIPDISC_SKIP_DISC_CHECK=1 turns it off for tests that run this script on a real PC.
+while ($env:RIPDISC_SKIP_DISC_CHECK -ne '1') {
+    $nothingMsg = Get-NothingToRipMessage -Summary (Get-FreeDiscSummary)
+    if (-not $nothingMsg) { break }
+    Write-Host "`n$nothingMsg" -ForegroundColor Yellow
+    Write-Host "  [R] Retry (put a disc in first)" -ForegroundColor White
+    Write-Host "  [A] or Enter: stop" -ForegroundColor Gray
+    if ("$(Read-Host 'Choice')".Trim().ToUpper() -ne 'R') { exit 1 }
+}
+
 # No -OutputDrive: ask, with the config default on Enter, rather than silently using it.
 # The answer counts as explicit from here on (continue-rip / ripaudio commands, [D] restart).
 if (-not $PSBoundParameters.ContainsKey('OutputDrive')) {
@@ -1254,13 +1268,10 @@ function Get-DiscVolumeLabel {
     if ($letter.Length -ne 1) { return "" }
 
     try {
-        # -OperationTimeoutSec bounds the WMI call itself. Without it, a drive in a bad or
-        # half-disconnected state (seen live: a USB DVD drive that had started dropping out
-        # mid-rip) can make WMI's device enumeration hang for minutes waiting on THAT drive,
-        # even when querying for a completely different, healthy one - this call touches every
-        # CD-ROM drive on the system, not just $DriveLetter. A few seconds is generous for a
-        # healthy system and turns a multi-minute hang into a quick, logged non-event.
-        $vol = Get-CimInstance Win32_CDROMDrive -ErrorAction Stop -OperationTimeoutSec 5 |
+        # Get-OpticalDriveMedia (Load-Config.ps1) is a bounded Win32_LogicalDisk call. The old
+        # Win32_CDROMDrive query asked every drive's hardware: a half-disconnected drive hung
+        # it for minutes, and a drive MakeMKV is ripping slows it to 13-25 s (2026-11-29).
+        $vol = Get-OpticalDriveMedia |
             Where-Object { $_.Drive -eq "${letter}:" } |
             Select-Object -First 1
         if ($vol -and $vol.MediaLoaded -and $vol.VolumeName) { return $vol.VolumeName }
@@ -1269,6 +1280,50 @@ function Get-DiscVolumeLabel {
         Write-Log "Volume label lookup failed for ${letter}: $($_.Exception.Message)"
     }
     return ""
+}
+
+# Is there a readable disc in the drive? 2026-11-27: D: was empty, MakeMKV still listed the
+# drive (it lists drives, not discs), its scan found 0 titles, and auto-discovery went on to
+# offer title searches. Waits up to -WaitSec for a disc that is still spinning up, then:
+#   'ok'         - a disc Windows can read (any type)
+#   'empty'      - Windows says no media is loaded
+#   'unreadable' - media loaded (or unknown) but Windows cannot read it (damaged disc?)
+# -GetDiscType, -GetMediaLoaded ($true / $false / $null = unknown) and -Sleep are test seams.
+function Get-DriveDiscState {
+    param(
+        [string]$DriveLetter,
+        [int]$WaitSec = 15,
+        [scriptblock]$GetDiscType = { param($l) Get-DiscTypeLabel -DriveLetter $l },
+        [scriptblock]$GetMediaLoaded = { param($l) Test-DriveMediaLoaded -DriveLetter $l },
+        [scriptblock]$Sleep = { Start-Sleep -Seconds 1 },
+        [scriptblock]$OnWait = { param($l, $s) Write-Host "Waiting up to $s s for $l to read the disc..." -ForegroundColor Gray }
+    )
+    if ("$(& $GetDiscType $DriveLetter)") { return 'ok' }
+    # Clearly empty: no point waiting
+    $media = & $GetMediaLoaded $DriveLetter
+    if ($media -eq $false) { return 'empty' }
+    & $OnWait $DriveLetter $WaitSec
+    for ($i = 0; $i -lt $WaitSec; $i++) {
+        & $Sleep
+        if ("$(& $GetDiscType $DriveLetter)") { return 'ok' }
+    }
+    $media = & $GetMediaLoaded $DriveLetter
+    if ($media -eq $false) { return 'empty' }
+    return 'unreadable'
+}
+
+# Windows' own "is a disc in the drive" flag: $true / $false, or $null when it cannot be read.
+function Test-DriveMediaLoaded {
+    param([string]$DriveLetter)
+    $letter = "$DriveLetter".TrimEnd(':', '\')
+    if ($letter.Length -ne 1) { return $null }
+    try {
+        $d = Get-OpticalDriveMedia | Where-Object { $_.Drive -eq "${letter}:" } | Select-Object -First 1
+        if ($d) { return [bool]$d.MediaLoaded }
+    } catch {
+        Write-Log "MediaLoaded lookup failed for ${letter}: $($_.Exception.Message)"
+    }
+    return $null
 }
 
 # Determines what kind of disc is in a drive - Audio CD, Blu-ray, DVD-Video, or a data
@@ -1432,11 +1487,13 @@ function Get-OtherDiscDrives {
 
 # Optical drives as Windows sees them, shaped like the MakeMKV drive listing's rows
 # (Letter, DiscName, Busy) so Get-OtherDiscDrives works on either. Used before MakeMKV is
-# asked anything. Bounded WMI call, as in Get-DiscVolumeLabel. -Devices is a seam for tests.
+# asked anything. Get-OpticalDriveMedia (Load-Config.ps1) stays fast while another drive is
+# being ripped (Win32_CDROMDrive timed out then, so this returned nothing and a DVD in G:
+# went unseen, 2026-11-29). -Devices is a seam for tests.
 function Get-WindowsOpticalDrives {
     param([object[]]$Devices = $null)
     try {
-        if ($null -eq $Devices) { $Devices = @(Get-CimInstance Win32_CDROMDrive -ErrorAction Stop -OperationTimeoutSec 5) }
+        if ($null -eq $Devices) { $Devices = @(Get-OpticalDriveMedia) }
     } catch {
         return @()
     }
@@ -2702,6 +2759,35 @@ if (($DriveIndex -lt 0 -or $PSBoundParameters.ContainsKey('Drive')) -and (Get-Di
     Invoke-AudioCdGuard -DriveLetter $driveLetter -DrvLines $drvLines
 }
 
+# ========== NO DISC GUARD ==========
+# MakeMKV lists drives whether or not a disc is in them, so an empty drive used to get as far
+# as auto-discovery (0 titles found) and then offer title searches (2026-11-27, D: empty).
+# Stop here instead. Same -DriveIndex caveat as the audio CD guard.
+if ($DriveIndex -lt 0 -or $PSBoundParameters.ContainsKey('Drive')) {
+    while ($true) {
+        $discState = Get-DriveDiscState -DriveLetter $driveLetter
+        if ($discState -eq 'ok') { break }
+        if ($discState -eq 'empty') {
+            Write-Host "`nNo disc in $driveLetter - nothing to rip." -ForegroundColor Yellow
+            Write-Log "No disc in $driveLetter - stopped before discovery"
+            Write-Host "  [R] Retry (put a disc in first)" -ForegroundColor White
+        } else {
+            Write-Host "`nWindows cannot read the disc in $driveLetter (dirty or damaged, or still loading)." -ForegroundColor Yellow
+            Write-Log "Disc in $driveLetter not readable by Windows"
+            Write-Host "  [R] Retry" -ForegroundColor White
+            Write-Host "  [C] Carry on anyway (let MakeMKV try)" -ForegroundColor White
+        }
+        Write-Host "  [A] or Enter: stop" -ForegroundColor Gray
+        $noDiscChoice = "$(Read-Host 'Choice')".Trim().ToUpper()
+        if ($noDiscChoice -eq 'R') { continue }
+        if ($noDiscChoice -eq 'C' -and $discState -eq 'unreadable') {
+            Write-Log "User chose to carry on with an unreadable disc in $driveLetter"
+            break
+        }
+        exit 1
+    }
+}
+
 # ========== BLU-RAY CHECK WITH -title ==========
 # Auto-discovery switches Blu-ray mode on by itself (it reads the disc type). With -title it
 # never ran, so a Blu-ray ripped without -Bluray was only caught after the rip by the
@@ -2917,17 +3003,21 @@ if ($title -eq "") {
                 if ($newTitle -ne "") {
                     $title = $newTitle
                 }
-                # Allow toggling Series mode
-                $seriesInput = Read-Host "Is this a TV series? (y/N)"
-                if ($seriesInput -eq 'y' -or $seriesInput -eq 'Y') {
-                    $Series = $true
-                    if ($Season -eq 0) {
-                        $seasonInput = Read-Host "Season number (0 for none)"
-                        if ($seasonInput -match '^\d+$') { $Season = [int]$seasonInput }
-                    }
-                } else {
-                    $Series = $false
+                # Allow toggling Series mode. Enter keeps what it is now (2026-11-29: a pick
+                # shown as "TV Series" was switched OFF by Enter at the old "(y/N)" prompt).
+                $seriesPrompt = if ($Series) { "Is this a TV series? (Y/n)" } else { "Is this a TV series? (y/N)" }
+                $seriesInput = "$(Read-Host $seriesPrompt)".Trim()
+                if ($seriesInput -match '^(?i)y') { $Series = $true }
+                elseif ($seriesInput -match '^(?i)n') { $Series = $false }
+                if ($Series) {
+                    $seasonDefault = if ($Season -gt 0) { " (Enter = $Season)" } else { " (0 for none)" }
+                    $seasonInput = "$(Read-Host "Season number$seasonDefault")".Trim()
+                    if ($seasonInput -match '^\d+$') { $Season = [int]$seasonInput }
                 }
+                # Disc number: 2026-11-29 Disc 2 of a series could not be set here, only by
+                # aborting and passing -Disc 2.
+                $discInput = "$(Read-Host "Disc number (Enter = $Disc)")".Trim()
+                if ($discInput -match '^\d+$' -and [int]$discInput -ge 1) { $Disc = [int]$discInput }
                 $discoveryChoice = 'Y'
             }
             'A' {
@@ -3164,7 +3254,22 @@ if ($Series -and -not $script:IsGenreSeries) {
         } elseif ($suggestedStart) {
             Write-Host "  Earlier discs already hold episodes up to E$("{0:D2}" -f ($suggestedStart - 1)) - press Enter to start at E$("{0:D2}" -f $suggestedStart)." -ForegroundColor Gray
         } else {
-            Write-Host "  No numbered episodes found on earlier discs in $previewSeasonDir - type the number." -ForegroundColor Gray
+            # Earlier discs that exist but are not numbered yet: still ripping / encoding in
+            # the staging folder, or ripped without a season (<Series>\Disc1)
+            $stagingBase = Join-Path $script:Config_TempRoot $safeTitle
+            $earlier = @(Get-EarlierSeriesDiscFolders -Disc $Disc -Roots @(
+                $previewSeasonDir, $previewBaseDir, $stagingBase,
+                $(if ($Season -gt 0) { Join-Path $stagingBase "Season$Season" })))
+            if ($earlier.Count -gt 0) {
+                Write-Host "  Earlier disc(s) found but not numbered yet (still ripping or encoding?):" -ForegroundColor Gray
+                foreach ($e in $earlier) { Write-Host "    Disc $($e.Disc): $($e.Path)" -ForegroundColor DarkGray }
+                # No default: guessing "one episode per disc" gave Fred Dibnah (two per disc)
+                # E02 / E03 / E04 twice each, 2026-11-29
+                Write-Host "  Type the number: 1 + the episodes on Discs 1-$($Disc - 1) (a disc can hold several)." -ForegroundColor Gray
+                Write-Host "  Checked again when this disc is renamed: if earlier discs by then reach that number, it moves on after them." -ForegroundColor DarkGray
+            } else {
+                Write-Host "  No earlier discs found in $previewSeasonDir - type the number." -ForegroundColor Gray
+            }
         }
         $StartEpisode = Read-StartEpisode -Disc $Disc -Suggested $suggestedStart
         $script:StartEpisodeExplicit = $true

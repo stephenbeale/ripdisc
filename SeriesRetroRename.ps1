@@ -186,7 +186,11 @@ function Invoke-SeriesRetroRename {
         [scriptblock]$ReadInput = { param($p) Read-Host $p },
         [scriptblock]$GetDuration = $null,
         # Injectable TMDb season lookup (tests); default is the real one.
-        [scriptblock]$GetTmdbSeason = $null
+        [scriptblock]$GetTmdbSeason = $null,
+        # Number every episode again, in disc order, ignoring the numbers already in the
+        # names (rename-series.ps1 -Renumber). Each disc then starts after the previous
+        # disc's planned episodes, never after numbers read from disk (those are what is wrong).
+        [switch]$Renumber
     )
 
     $units = @(Get-SeriesRenameUnits -Root $Root -Title $Title -Season $Season)
@@ -260,7 +264,7 @@ function Invoke-SeriesRetroRename {
         $start = 0
         $fromWhere = ""
         if ($nextBySeason.ContainsKey($key)) { $start = $nextBySeason[$key]; $fromWhere = "continuing after the previous folder" }
-        if ($u.Disc -ge 2) {
+        if ($u.Disc -ge 2 -and -not $Renumber) {
             $suggested = Get-SuggestedStartEpisode -SeasonDir $u.SeasonDir -Disc $u.Disc
             if ($suggested -and [int]$suggested -gt $start) { $start = [int]$suggested; $fromWhere = "after the episodes on earlier discs" }
         }
@@ -273,7 +277,7 @@ function Invoke-SeriesRetroRename {
         $startUsed[$key] = $true
         if ($start -eq 0) {
             $start = 1
-            if ($u.Disc -ge 2) {
+            if ($u.Disc -ge 2 -and -not $Renumber) {
                 Write-Host "  WARNING: no episodes found on earlier discs - numbering starts at E01. Pass -StartEpisode N if this disc continues a season." -ForegroundColor Yellow
             }
         }
@@ -301,6 +305,7 @@ function Invoke-SeriesRetroRename {
             GroupOf          = ${function:Get-DiscNumberFromFileName}
             MarkKinds        = $MarkKinds
             ReservedSpecials = [int[]]$plannedSpecials
+            Renumber         = [bool]$Renumber
         }
         if ($GetDuration) { $renameArgs.GetDuration = $GetDuration }
         $r = Invoke-SeriesEpisodeRename @renameArgs
@@ -308,7 +313,7 @@ function Invoke-SeriesRetroRename {
 
         # Carry numbering forward: planned (not skipped) episodes plus anything already renamed.
         $planMax = 0
-        foreach ($p in @($r.Plan | Where-Object { $_.Kind -eq 'Episode' -and -not $_.Skip })) {
+        foreach ($p in @($r.Plan | Where-Object { $_.Kind -eq 'Episode' -and (-not $_.Skip -or $_.Unchanged) })) {
             $m = [regex]::Match($p.NewName, '-E(\d+)\.[^.\\]+$')
             if ($m.Success -and [int]$m.Groups[1].Value -gt $planMax) { $planMax = [int]$m.Groups[1].Value }
         }
@@ -316,7 +321,7 @@ function Invoke-SeriesRetroRename {
             $sm = [regex]::Match($p.NewName, '-S00-E(\d+)\.[^.\\]+$')
             if ($sm.Success) { $plannedSpecials += [int]$sm.Groups[1].Value }
         }
-        $folderMax = Get-SeriesFolderMaxEpisode -Directory $u.Directory -Title $u.Title -Season $u.Season
+        $folderMax = if ($Renumber) { 0 } else { Get-SeriesFolderMaxEpisode -Directory $u.Directory -Title $u.Title -Season $u.Season }
         $next = [math]::Max($planMax, $folderMax) + 1
         if ($next -gt 1 -and (-not $nextBySeason.ContainsKey($key) -or $next -gt $nextBySeason[$key])) { $nextBySeason[$key] = $next }
     }
@@ -326,7 +331,7 @@ function Invoke-SeriesRetroRename {
         $planned += @($x.Result.Plan | Where-Object { -not $_.Skip }).Count
         $renamed += [int]$x.Result.Renamed
         $skipped += [int]$x.Result.Skipped
-        if ($x.Result.DryRun) { $skipped += @($x.Result.Plan | Where-Object { $_.Skip }).Count }
+        if ($x.Result.DryRun) { $skipped += @($x.Result.Plan | Where-Object { $_.Skip -and -not $_.Unchanged }).Count }
         if ($x.Result.Declined) { $declined++ }
         if ($x.Result.Failed) { $failed++ }
     }

@@ -57,6 +57,14 @@
 .PARAMETER MarkEpisode
     File name wildcard(s) to make episodes, whatever their length says.
 
+.PARAMETER Renumber
+    Number every episode again, in disc order, even files already named <Title>-S##-E##
+    (with or without a year in the title), ignoring the numbers in their names. For discs
+    that repeat each other's numbers (Disc 2 holding E02/E03 while Disc 1 holds E01/E02).
+    Files already right show as "unchanged". When new names overlap current ones in a
+    folder, files go through temporary names; both steps are in the manifest, so
+    undo-rename.ps1 still restores every name. Extras are left alone.
+
 .PARAMETER Apply
     Actually rename. Without it, dry run only.
 
@@ -77,6 +85,8 @@
 
 .EXAMPLE
     .\rename-series.ps1 "F:\Series\Boys from the Black Stuff\Season 1" -MarkSpecial "*Disc 1 - E01*" -Apply
+.EXAMPLE
+    .\rename-series.ps1 "F:\Series\Fred Dibnah's World of Steam, Steel and Stone (2006)" -Renumber   # preview renumbering every disc
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -90,7 +100,8 @@ param(
     [switch]$NoTmdb,
     [string[]]$MarkSpecial = @(),
     [string[]]$MarkExtra = @(),
-    [string[]]$MarkEpisode = @()
+    [string[]]$MarkEpisode = @(),
+    [switch]$Renumber
 )
 
 if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
@@ -122,7 +133,7 @@ foreach ($m in $MarkExtra) { $markKinds[$m] = 'Extra' }
 foreach ($m in $MarkSpecial) { $markKinds[$m] = 'Special' }
 
 $summary = Invoke-SeriesRetroRename -Root $Path -Title $Title -Season $Season -StartEpisode $StartEpisode `
-    -Apply:$Apply -Yes:$Yes -NoTmdb:$NoTmdb -MarkKinds $markKinds `
+    -Apply:$Apply -Yes:$Yes -NoTmdb:$NoTmdb -MarkKinds $markKinds -Renumber:$Renumber `
     -HandBrakePath $script:Config_HandBrakePath `
     -UndoScriptSource (Join-Path $PSScriptRoot "undo-rename.ps1")
 if ($Apply -and $summary.Units -gt 0) { Write-Host "Log: $script:LogFile" -ForegroundColor Gray }

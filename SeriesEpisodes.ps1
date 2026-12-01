@@ -178,6 +178,27 @@ function Get-SuggestedStartEpisode {
     return $null
 }
 
+# Earlier discs of this series that exist but have no numbered episodes yet: still being
+# ripped or encoded in the staging folder, or in the final folder but not renamed (e.g.
+# Disc 1 ripped without a season into <Series>\Disc1). 2026-11-29: Disc 2 of Fred Dibnah
+# was asked "type the number" with no hint while Disc 1 was still encoding in C:\Video,
+# and the user typed 1, a clash with Disc 1's E01. -Roots are the folders to look in
+# (final season folder, final series folder, staging folders). Returns the disc folders
+# found, nearest disc first.
+function Get-EarlierSeriesDiscFolders {
+    param([string[]]$Roots = @(), [int]$Disc)
+    $found = @(foreach ($root in @($Roots | Where-Object { $_ } | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -match '(?i)(?:^|[\s\-_.])disc\s*(\d+)$' -and [int]$Matches[1] -lt $Disc -and [int]$Matches[1] -ge 1
+        } | ForEach-Object {
+            $null = $_.Name -match '(?i)disc\s*(\d+)$'
+            [pscustomobject]@{ Disc = [int]$Matches[1]; Path = $_.FullName }
+        }
+    })
+    return @($found | Sort-Object -Property @{ Expression = 'Disc'; Descending = $true }, Path)
+}
+
 function Read-StartEpisode {
     param(
         [int]$Disc,
@@ -349,6 +370,9 @@ function Get-SeriesTitleClassification {
         # The season the files are being named for - a TheDiscDB title from a different
         # season is still used, but flagged for checking.
         [int]$Season = 0,
+        # rename-series.ps1 -Renumber: episode numbers in the file names are ignored (they
+        # are the wrong numbers being fixed), so files are numbered in order from -StartEpisode.
+        [switch]$IgnoreNameNumbers,
         [double]$ShortRatio = 0.6,
         [double]$LongRatio = 1.6,
         [double]$TolerancePct = 0.15,
@@ -426,7 +450,7 @@ function Get-SeriesTitleClassification {
     # --- 0b. episode numbers already in the file names, also reserved up front ---
     $nameEpisode = @{}
     $nameNote = @{}
-    if (-not $AllExtras) {
+    if (-not $AllExtras -and -not $IgnoreNameNumbers) {
         $claims = @{}
         foreach ($item in $items) {
             if ($Overrides.ContainsKey($item.Name) -and $Overrides[$item.Name] -ne 'Episode') { continue }
@@ -607,7 +631,16 @@ function Get-SeriesTitleClassification {
 # Turns a classification into concrete renames. A target that already exists is
 # marked Skip (never overwritten) and left out of the manifest.
 function New-SeriesRenamePlan {
-    param([object]$Classification, [string]$Title, [int]$Season, [string]$Directory)
+    param([object]$Classification, [string]$Title, [int]$Season, [string]$Directory,
+        # -Renumber: a target held by another file of this plan is not a clash (that file
+        # moves too; Invoke-SeriesEpisodeRename then renames via temporary names), and a
+        # file already carrying its new name is kept as Unchanged (Skip, not in the manifest).
+        [switch]$Renumber)
+
+    $planOriginals = @{}
+    if ($Renumber) {
+        foreach ($item in $Classification.Items) { $planOriginals[[System.IO.Path]::GetFullPath((Join-Path $Directory $item.Name)).ToLowerInvariant()] = $true }
+    }
 
     $specialsRel = Get-SeriesSpecialsRelativeDir -Directory $Directory
     $disc = Get-SeriesDiscFromDirectory -Directory $Directory
@@ -628,7 +661,8 @@ function New-SeriesRenamePlan {
         }
         # GetFullPath folds the ..\ segments so NewPath (manifest, messages) is a clean path.
         $newPath = [System.IO.Path]::GetFullPath((Join-Path $Directory $newName))
-        $skip = Test-Path -LiteralPath $newPath
+        $unchanged = ($newName -ceq $item.Name)
+        $skip = $unchanged -or ((Test-Path -LiteralPath $newPath) -and -not $planOriginals.ContainsKey($newPath.ToLowerInvariant()))
         [pscustomobject]@{
             OriginalName = $item.Name
             NewName      = $newName
@@ -637,10 +671,11 @@ function New-SeriesRenamePlan {
             Source       = $item.Source
             DurationSec  = $item.DurationSec
             ExpectedSec  = $item.ExpectedSec
-            Note         = if ($skip) { "TARGET EXISTS - will not overwrite" } else { $item.Note }
+            Note         = if ($unchanged) { "unchanged" } elseif ($skip) { "TARGET EXISTS - will not overwrite" } else { $item.Note }
             OriginalPath = Join-Path $Directory $item.Name
             NewPath      = $newPath
             Skip         = $skip
+            Unchanged    = $unchanged
         }
     })
     return ,$plan
@@ -667,7 +702,7 @@ function Show-SeriesRenamePlan {
     for ($i = 0; $i -lt $Plan.Count; $i++) {
         $p = $Plan[$i]
         $expected = if ($p.ExpectedSec) { Format-SeriesDuration $p.ExpectedSec } else { '-' }
-        $color = if ($p.Skip) { 'Red' } elseif ($p.Kind -eq 'Extra') { 'DarkYellow' } elseif ($p.Kind -eq 'Special') { 'Cyan' } elseif ($p.Note -match 'check') { 'Yellow' } else { 'White' }
+        $color = if ($p.Unchanged) { 'DarkGray' } elseif ($p.Skip) { 'Red' } elseif ($p.Kind -eq 'Extra') { 'DarkYellow' } elseif ($p.Kind -eq 'Special') { 'Cyan' } elseif ($p.Note -match 'check') { 'Yellow' } else { 'White' }
         Write-Host ($row -f ($i + 1), $p.OriginalName.PadRight($nameWidth), (Format-SeriesDuration $p.DurationSec), $expected, $p.Kind, $p.Source, $p.NewName.PadRight($newWidth), ($p.Note -replace '\{row\}', ($i + 1))) -ForegroundColor $color
     }
     foreach ($w in $Classification.Warnings) {
@@ -724,7 +759,7 @@ function Confirm-SeriesRenamePlan {
     if ($InitialOverrides) { foreach ($k in $InitialOverrides.Keys) { $overrides[$k] = $InitialOverrides[$k] } }
     for ($round = 1; $round -le 50; $round++) {
         $classification = Get-SeriesTitleClassification @ClassifyArgs -Overrides $overrides
-        $plan = New-SeriesRenamePlan -Classification $classification -Title $Title -Season $Season -Directory $Directory
+        $plan = New-SeriesRenamePlan -Classification $classification -Title $Title -Season $Season -Directory $Directory -Renumber:([bool]$ClassifyArgs.IgnoreNameNumbers)
         Show-SeriesRenamePlan -Plan $plan -Classification $classification -TmdbSeason $TmdbSeason -DiscDbDisc $DiscDbDisc
 
         if ($AutoAccept) {
@@ -818,6 +853,7 @@ function Invoke-SeriesRenamePlan {
     $renamed = 0
     $skipped = 0
     foreach ($p in $Plan) {
+        if ($p.Unchanged) { continue }
         if ($p.Skip -or (Test-Path -LiteralPath $p.NewPath)) {
             Write-Host "  SKIPPED $($p.OriginalName): $($p.NewName) already exists - not overwriting" -ForegroundColor Red
             Write-Log "WARNING: Not renaming $($p.OriginalName) - target $($p.NewName) already exists"
@@ -861,6 +897,33 @@ function Invoke-SeriesRenamePlan {
 
 # Step 3 entry point for plain -Series. Works on the files in $Directory (the DiscN
 # folder) and leaves them there.
+# Highest episode number already on an EARLIER disc of this season (lower disc number),
+# or 0. A disc's episodes must come after it. Later discs never count: concurrent rips can
+# finish out of order, and Disc 1 renamed after Disc 2 must still start at E01.
+# 2026-11-29 (Fred Dibnah, two episodes per disc): Discs 2-4 were started at E02, E03,
+# E04 by guess, giving E02 twice, E03 twice and E04 twice. The title matches with or
+# without a trailing " (YYYY)" (Disc 1 was "Title", later discs "Title (2006)").
+# Only for a disc folder (DiscN, "Disc N", "<Show>-Disc N"); 0 otherwise.
+function Get-SeriesEarlierDiscMaxEpisode {
+    param([string]$Directory, [string]$Title, [int]$Season)
+    $discRx = '(?i)(?:^|[\s\-_.])disc\s*(\d+)$'
+    $full = [System.IO.Path]::GetFullPath($Directory).TrimEnd('\', '/')
+    if ((Split-Path $full -Leaf) -notmatch $discRx) { return 0 }
+    $thisDisc = [int]$Matches[1]
+    $parent = Split-Path $full -Parent
+    if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { return 0 }
+    $base = ("$Title" -replace '\s*\(\d{4}\)\s*$', '').Trim()
+    $epRx = '^' + [regex]::Escape($base) + '(?: \(\d{4}\))?-' + (Get-SeriesSeasonTag $Season) + '-E(\d+)\.(?:mp4|mkv)$'
+    $max = 0
+    foreach ($d in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)) {
+        if ($d.Name -notmatch $discRx -or [int]$Matches[1] -ge $thisDisc) { continue }
+        $names = @(Get-ChildItem -LiteralPath $d.FullName -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        foreach ($n in $names) {
+            if ($n -match $epRx -and [int]$Matches[1] -gt $max) { $max = [int]$Matches[1] }
+        }
+    }
+    return $max
+}
 function Invoke-SeriesEpisodeRename {
     param(
         [string]$Directory,
@@ -891,10 +954,17 @@ function Invoke-SeriesEpisodeRename {
         # classification as if chosen at the prompt (rename-series.ps1 -MarkSpecial etc.).
         [hashtable]$MarkKinds = @{},
         # S00 numbers an earlier folder in the same run has planned but not yet created.
-        [int[]]$ReservedSpecials = @()
+        [int[]]$ReservedSpecials = @(),
+        # rename-series.ps1 -Renumber: episodes already named <Title>[ (YYYY)]-S##-E## are
+        # numbered again in order from -StartEpisode (the caller carries numbering across
+        # discs), instead of being left alone. Fixes discs that repeat each other's numbers
+        # (Fred Dibnah, 2026-11-29). Extras are still left alone.
+        [switch]$Renumber
     )
 
     $pattern = Get-SeriesNamePattern -Title $Title -Season $Season
+    $baseTitle = ("$Title" -replace '\s*\(\d{4}\)\s*$', '').Trim()
+    $anyYearEpisode = '^' + [regex]::Escape($baseTitle) + '(?: \(\d{4}\))?-' + (Get-SeriesSeasonTag $Season) + '-E\d+\.(?:mp4|mkv)$'
     # Numbers in names compare as numbers, so "Show (2)" comes before "Show (10)".
     # "._" files are macOS AppleDouble metadata (resource forks), not video.
     $videoFiles = @(Get-ChildItem -LiteralPath $Directory -File |
@@ -905,7 +975,9 @@ function Invoke-SeriesEpisodeRename {
     $takenExtras = @()
     $candidates = @()
     foreach ($f in $videoFiles) {
-        if ($f.Name -match $pattern) {
+        if ($Renumber -and $f.Name -match $anyYearEpisode) {
+            $candidates += $f
+        } elseif ($f.Name -match $pattern) {
             if ($Matches['ep']) { $takenEpisodes += [int]$Matches['ep'] } else { $takenExtras += [int]$Matches['extra'] }
         } else {
             $candidates += $f
@@ -927,9 +999,20 @@ function Invoke-SeriesEpisodeRename {
         }
     }
     $takenSpecials = @(Get-SeriesTakenSpecials -SpecialsDir $extrasDir -Title $Title) + @(Get-SeriesTakenSpecials -SpecialsDir $legacySpecialsDir -Title $Title) + @($ReservedSpecials)
-    if ($takenEpisodes.Count + $takenExtras.Count -gt 0) {
-        Write-Host "  $($takenEpisodes.Count + $takenExtras.Count) file(s) already renamed - leaving them alone and skipping their numbers" -ForegroundColor Gray
-        Write-Log "Series rename: $($takenEpisodes.Count + $takenExtras.Count) file(s) already in final format, left unchanged"
+    # Never repeat an earlier disc's episode numbers: this disc starts after the highest
+    # episode on any lower-numbered disc of the season (see Get-SeriesEarlierDiscMaxEpisode).
+    $ownRenamed = $takenEpisodes.Count + $takenExtras.Count
+    # (-Renumber: the caller's numbering is the fix; the earlier discs' names on disk may be the wrong ones)
+    $earlierMax = if ($Renumber) { 0 } else { Get-SeriesEarlierDiscMaxEpisode -Directory $Directory -Title $Title -Season $Season }
+    if ($earlierMax -ge $StartEpisode) {
+        $was = $StartEpisode
+        $StartEpisode = $earlierMax + 1
+        Write-Host ("  Earlier discs already go up to E{0:D2} - starting this disc at E{1:D2}, not E{2:D2}" -f $earlierMax, $StartEpisode, $was) -ForegroundColor Yellow
+        Write-Log ("Series rename: earlier discs reach E{0:D2}; start moved from E{1:D2} to E{2:D2}" -f $earlierMax, $was, $StartEpisode)
+    }
+    if ($ownRenamed -gt 0) {
+        Write-Host "  $ownRenamed file(s) already renamed - leaving them alone and skipping their numbers" -ForegroundColor Gray
+        Write-Log "Series rename: $ownRenamed file(s) already in final format, left unchanged"
     }
     if ($candidates.Count -eq 0) {
         Write-Host "  No files to rename" -ForegroundColor Gray
@@ -971,6 +1054,7 @@ function Invoke-SeriesEpisodeRename {
         AllExtras        = [bool]$AllExtras
         DiscDbMap        = $discDbMap
         Season           = $Season
+        IgnoreNameNumbers = [bool]$Renumber
     }
     if ($GroupOf) {
         $groups = @{}
@@ -987,7 +1071,7 @@ function Invoke-SeriesEpisodeRename {
     }
     if ($DryRun) {
         $classification = Get-SeriesTitleClassification @classifyArgs -Overrides $marked
-        $plan = New-SeriesRenamePlan -Classification $classification -Title $Title -Season $Season -Directory $Directory
+        $plan = New-SeriesRenamePlan -Classification $classification -Title $Title -Season $Season -Directory $Directory -Renumber:$Renumber
         Show-SeriesRenamePlan -Plan $plan -Classification $classification -TmdbSeason $TmdbSeason -DiscDbDisc $DiscDbDisc
         return [pscustomobject]@{ Renamed = 0; Skipped = 0; Declined = $false; ManifestPath = $null; Plan = @($plan); DryRun = $true }
     }
@@ -1007,10 +1091,32 @@ function Invoke-SeriesEpisodeRename {
     Write-Log "Series rename: classification by $(if ($result.Classification.DiscDbCount -gt 0) { "TheDiscDB ($($result.Classification.DiscDbCount) title(s)), then " })$($result.Classification.Method); start episode $StartEpisode"
     foreach ($w in $result.Classification.Warnings) { Write-Log "Series rename WARNING: $w" }
 
+    # -Renumber shuffles names inside the folder (E02 -> E03 while E03 -> E04): when any new
+    # name is still held by a file of this plan, every move goes through a temporary name
+    # first. Both steps are manifest rows, so undo-rename.ps1 (last row first) walks back
+    # through the temporary names for any shuffle, swaps included.
+    $runPlan = $plan
+    if ($Renumber -and @($plan | Where-Object { -not $_.Skip -and (Test-Path -LiteralPath $_.NewPath) }).Count -gt 0) {
+        $stamp = Get-Date -Format 'yyyyMMddHHmmss'
+        $moving = @($plan | Where-Object { -not $_.Skip })
+        $toTemp = @(foreach ($p in $moving) {
+            $tmp = "$($p.OriginalName).renumber-$stamp.tmp"
+            [pscustomobject]@{ OriginalName = $p.OriginalName; NewName = $tmp; FileName = $tmp; Kind = $p.Kind
+                OriginalPath = $p.OriginalPath; NewPath = (Join-Path $Directory $tmp); Skip = $false; Unchanged = $false }
+        })
+        $fromTemp = @(for ($i = 0; $i -lt $moving.Count; $i++) {
+            $p = $moving[$i]
+            [pscustomobject]@{ OriginalName = $toTemp[$i].NewName; NewName = $p.NewName; FileName = $p.FileName; Kind = $p.Kind
+                OriginalPath = $toTemp[$i].NewPath; NewPath = $p.NewPath; Skip = $false; Unchanged = $false }
+        })
+        $runPlan = @($toTemp) + @($fromTemp)
+        Write-Log "Series rename (-Renumber): new names overlap current ones - renaming via temporary names ($($moving.Count) file(s))"
+    }
+
     $manifestPath = Join-Path $Directory 'rename-manifest.csv'
     # No manifest, no rename: without it undo-rename.ps1 cannot restore the old names.
     try {
-        $rowCount = Write-RenameManifest -Plan $plan -ManifestPath $manifestPath
+        $rowCount = Write-RenameManifest -Plan $runPlan -ManifestPath $manifestPath
     } catch {
         Write-Host "  ERROR: could not write the rename manifest ($manifestPath): $($_.Exception.Message)" -ForegroundColor Red
         Write-Host "  Nothing was renamed - files keep their current names." -ForegroundColor Yellow
@@ -1029,8 +1135,12 @@ function Invoke-SeriesEpisodeRename {
         Write-Log "WARNING: undo script not found at $UndoScriptSource"
     }
 
-    $outcome = Invoke-SeriesRenamePlan -Plan $plan
-    $episodes = @($plan | Where-Object { $_.Kind -eq 'Episode' -and -not $_.Skip }).Count
+    $outcome = Invoke-SeriesRenamePlan -Plan $runPlan
+    if ($runPlan.Count -ne $plan.Count) {
+        # Two steps per file: report files, not steps
+        $outcome = [pscustomobject]@{ Renamed = [int][math]::Floor($outcome.Renamed / 2); Skipped = $outcome.Skipped }
+    }
+    $episodes =@($plan | Where-Object { $_.Kind -eq 'Episode' -and -not $_.Skip }).Count
     $extras = @($plan | Where-Object { $_.Kind -eq 'Extra' -and -not $_.Skip }).Count
     $specials = @($plan | Where-Object { $_.Kind -eq 'Special' -and -not $_.Skip }).Count
     $specialsText = if ($specials) { ", $specials special(s)" } else { "" }
