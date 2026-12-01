@@ -332,6 +332,15 @@ $pick = Read-TitleChoice -Candidates @() -Search { param($q) @() } -ReadInput (N
 Assert-True ($null -eq $pick) 'no suggestions with search: R/M/A offered instead of jumping to typing'
 $pick = Read-TitleChoice -Candidates $first -ReadInput (New-InputQueue @('r', '1')) 6>$null
 Assert-Equal 'disc label' $pick.Source 'R without a search is just an invalid choice'
+$script:SearchedFor = @()
+$pick = Read-TitleChoice -Candidates $first -Search $searchStub -ReadInput (New-InputQueue @('the detectives 1993', '1')) 6>$null
+Assert-Equal 'the detectives 1993' ($script:SearchedFor -join ';') 'typed words at the pick prompt run a search (no R needed)'
+Assert-Equal 'Slow Dance|2014' "$($pick.Title)|$($pick.Year)" 'a typed search shows the new list to pick from'
+$pick = Read-TitleChoice -Candidates $first -ReadInput (New-InputQueue @('The Detectives')) 6>$null
+Assert-Equal 'The Detectives|typed' "$($pick.Title)|$($pick.Source)" 'offline (no search): typed words become the title'
+$script:SearchedFor = @()
+$pick = Read-TitleChoice -Candidates $first -Search $searchStub -ReadInput (New-InputQueue @('xy', '12', '1')) 6>$null
+Assert-True ($script:SearchedFor.Count -eq 0 -and $pick.Source -eq 'disc label') 'two letters or an out-of-range number are still invalid, not a search'
 
 # ---------------------------------------------------------------------------
 Write-Host "`n-title vs disc label" -ForegroundColor Cyan

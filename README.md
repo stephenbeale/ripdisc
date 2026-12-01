@@ -703,6 +703,19 @@ cd RipDisc
 
 When a rip fails, the error output tells you exactly which step failed and what to do next. There are two recovery tools available depending on the situation.
 
+### "Your rip didn't finish - continue now?"
+
+If a rip never finished (Ctrl+C, the window was closed, the PC restarted, or it stopped with an error), the next `.ip-disc.ps1` says so before asking anything else, with or without a disc in the drive:
+
+```
+Your rip of "TV Series: The Detectives - Season 2, Disc 1" didn't finish
+  stopped at Step 2/4 (HandBrake encoding, encoding file 3 of 6), last seen today 19:31
+  C3_t02.mp4 was half-encoded - [C] deletes it and encodes it again.
+  [C] Continue now (Enter)   [D] Discard (files are left alone)   [S] Skip for now
+```
+
+[C] runs `continue-rip.ps1` from the right step with that rip's own settings. If it stopped while MakeMKV was still ripping, [C] rips the disc again (put it back in first). Each running rip keeps a small note in `%LOCALAPPDATA%\RipToolsip-tickets`; a finished run deletes it, and rips still running in another window are never offered. Set `RIPDISC_SKIP_RESUME_CHECK=1` to turn the check off.
+
 ### Recovery Scripts (generated automatically)
 
 Every time `rip-disc.ps1` starts encoding, it generates a recovery script at `C:\Video\recovery_{title}_{date}.ps1`. This script contains the exact HandBrake commands needed to encode any remaining MKV files.
