@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-01 - `-Series 4` Asks Whether 4 Is the Season
+
+### Fixed
+- `rip-disc.ps1 -Series 4` put the 4 in `-title` (`-Series` takes no value), so the rip went to `F:\Series\4` as `4-S01-E01.mp4` and no title was looked up. A one- or two-digit title with `-Series` now asks first, before the drive prompts: `[S] Season 4, find the title from the disc` (Enter) / `[T] Keep "4" as the title` (for shows like *24*) / `[A] Abort`. With `-Season` already given, the first option is `[F] Find the title from the disc`. New `Resolve-NumericSeriesTitle` in Load-Config.ps1; tests/Test-NumericSeriesTitle.ps1 14/14.
+
 ## 2026-11-27 - Music Offer Skips Drives a ripaudio Window Has Just Picked
 
 ### Fixed

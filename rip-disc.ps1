@@ -115,6 +115,15 @@ $script:LaunchParams = @{} + $PSBoundParameters
 # Same reason: whether -StartEpisode was given (or answered at the Disc 2+ prompt below)
 # decides both whether to prompt and whether the continue-rip.ps1 retry command carries it.
 $script:StartEpisodeExplicit = $PSBoundParameters.ContainsKey('StartEpisode')
+# `-Series 4`: the 4 lands in -title. Ask before the drive prompts (see Load-Config.ps1).
+if ($Series -and "$title".Trim() -match '^\d{1,2}$') {
+    $numericTitle = Resolve-NumericSeriesTitle -Title $title -Series -Season $Season
+    if ($numericTitle.Aborted) { Write-Host "Aborted." -ForegroundColor Yellow; exit 0 }
+    $title = $numericTitle.Title
+    $Season = $numericTitle.Season
+    if ($title -eq '') { [void]$script:LaunchParams.Remove('title') }
+    if ($Season -gt 0) { $script:LaunchParams['Season'] = $Season }
+}
 if (-not $PSBoundParameters.ContainsKey('Drive')) { $Drive = $script:Config_DefaultInputDrive }
 # No -OutputDrive: ask, with the config default on Enter, rather than silently using it.
 # The answer counts as explicit from here on (continue-rip / ripaudio commands, [D] restart).
