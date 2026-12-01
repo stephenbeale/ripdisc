@@ -3785,7 +3785,7 @@ if (Test-Path $makemkvOutputDir) {
 }
 
 if ($skipMakeMkvRip) {
-    # User chose to continue with existing files — skip MakeMKV rip and disc eject
+    # User chose to continue with existing files — skip the MakeMKV rip (the disc is still ejected below)
     Write-Timestamp "Step 1/4: Skipped (using existing files)"
     Write-Host "`n[STEP 1/4] Skipped MakeMKV rip — using existing files" -ForegroundColor Cyan
     $rippedFiles = Get-ChildItem -Path $makemkvOutputDir -Filter "*.mkv" -ErrorAction SilentlyContinue
@@ -4215,7 +4215,10 @@ foreach ($file in $rippedFiles) {
 }
 Complete-CurrentStep
 
-# Eject disc
+} # end of MakeMKV rip block
+
+# Eject disc - also when Step 1 was skipped ([3] Continue with existing files): the disc
+# is still in the drive and the rip no longer needs it. Skipped then if the drive is empty.
 #
 # This used to be Start-Job + Wait-Job -Timeout 15, which measured the wrong thing.
 # Start-Job spawns a child powershell.exe, and when this script's own concurrent
@@ -4233,9 +4236,15 @@ Complete-CurrentStep
 #      trusting a call to return within a deadline. DriveInfo.IsReady costs
 #      single-digit milliseconds even under full load, so polling is cheap and,
 #      unlike a wall-clock timeout, it reports what actually happened.
+$skipEjectEmpty = $false
+if ($skipMakeMkvRip -and -not $NoEject) {
+    try { $skipEjectEmpty = -not (New-Object System.IO.DriveInfo (($driveLetter.TrimEnd('\').TrimEnd(':')) + ":")).IsReady } catch { $skipEjectEmpty = $true }
+}
 if ($NoEject) {
     Write-Host "`nSkipping disc eject (-NoEject)" -ForegroundColor Gray
     Write-Log "Disc eject skipped (-NoEject)"
+} elseif ($skipEjectEmpty) {
+    Write-Log "Disc eject skipped (Step 1 skipped and no disc in $driveLetter)"
 } else {
 
 Write-Timestamp "Ejecting disc"
@@ -4340,8 +4349,6 @@ if ($ejectSuccess) {
 }
 
 } # end of -NoEject guard
-
-} # end of MakeMKV rip + eject block
 
 
 # ========== BLU-RAY MODE GUARD ==========
