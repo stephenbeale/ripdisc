@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-01 - Disc Ejected Even When the Rip Is Skipped
+
+### Fixed
+- Picking `[3] Continue with existing files` at the "Directory already exists" prompt skipped the MakeMKV rip and the eject with it, so the disc stayed in the drive. The eject now runs after Step 1 either way (still not with `-NoEject`, and not when the drive is empty). tests/Test-EjectAfterSkip.ps1 6/6.
+
 ## 2026-11-27 - Music Offer Skips Drives a ripaudio Window Has Just Picked
 
 ### Fixed
