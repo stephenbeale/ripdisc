@@ -19,6 +19,27 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
+### 2026-12-02 - Why no resume prompt or clock ETA, partial-save PR #216, combined branch (main = 3a2df27 at start)
+
+**Why the user saw no "continue unfinished rip" prompt and no clock-time ETA:** both are finished but sit in unmerged PRs (#213 resume, #211 ETA clock). Real rips run from the main checkout, which is on `fix/no-disc-guard` (#208) and has neither. Rips started before #213 have no ticket, so they are never offered for resume.
+
+**PR #216 opened** (`fix/partial-makemkv-save`, worktree `ripdisc-partial-save`). Trigger: Extras S2 Disc 1 on 2026-12-01, MakeMKV saved 3 of 6 episodes (t00, t01, t03) and they were silently encoded as E01-E03 (the third is really episode 4). Now Step 1 reads "N titles saved, M failed" (`Get-MakeMkvSaveSummary`, `Get-PartialRipWarning`, `Read-PartialRipChoice` in Load-Config.ps1), beeps, names the failed titles and asks [C] carry on / [S] stop. Also applies after a stuck-sector watchdog kill (total from "Saving N titles"; the newest file is named as probably cut short and kept). Part-written files of failed titles become `.mkv.failed`. The end screen shows INCOMPLETE DISC. There is no in-place [R]etry: S, then rerun. Test-PartialMakeMkvSave 26/26 in powershell.exe and pwsh; the branch's other test files pass (Test-SeriesRetroRename took ~7 min because encodes were using the CPU; it timed out at 150 s first, then 157/157); Test-OutputDriveAndGenre not run. **Not seen on a real damaged disc.**
+
+**Local combined branch (NOT pushed):** `integration/open-prs` in worktree `ripdisc-combined` = origin/main + all seven open PRs, merged in order #208, #210, #211, #212, #214, #213, #216. Conflicts: CHANGELOG.md and CLAUDE.md (union merge, so CHANGELOG entries there are not newest-first), rip-disc.ps1 (#213 vs #212: kept both, unfinished-rip check first, then the numeric-title question), Load-Config.ps1 (#216 vs #212: both functions kept). Edited scripts parse. **The full suite was still running at session close: result unknown, do not claim a pass.** `ripdisc-config.json` not copied there yet.
+
+**Done on F: late on 2026-12-01 (user's request):** Extras Season 0 files `Extras-S02-E06/E07.mp4` renamed to `Extras-S02-D2-Extra10/Extra11.mp4`; `F:\Series\Extras\Season 2\Disc1` renamed to `Disc1-partial`. Disc 1 still needs re-ripping (clean the disc, preferably drive G:). In Disc1-partial, E03 is really episode 4, and episodes 3, 5, 6 are missing.
+
+**Uncommitted in the main checkout (left alone):** SeriesEpisodes.ps1 and tests/Test-SeriesEpisodeRename.ps1 ("Missing: E01..." gap hint); untracked `ripdisc-config.json.bak-20261029`. Live jobs at ~07:20: MakeMKV Sanjuro (D:) and The Hidden Fortress (G:); HandBrake via continue-rip for Throne of Blood and Seven Samurai to E:. Open feature PRs #208, #210, #211, #212, #213, #214, #216 are all unmerged; no release tagged.
+
+### 2026-12-02 - NEXT SESSION items
+
+1. Run/check the full suite on `ripdisc-combined` if its result was not seen (baseline 0 failures); run Test-OutputDriveAndGenre only when no rip is running.
+2. User decision pending: (a) merge all seven PRs (recommended) and switch the main checkout to main once rips finish, keeping the uncommitted gap changes; (b) copy ripdisc-config.json to ripdisc-combined and try it on real discs first; (c) merge only #208, #211, #213. #210 goes with ripaudio #182.
+3. Re-rip Extras Season 2 Disc 1 and fix numbering.
+4. Real-disc checks per PR, including #216's, then v1.1.0.
+5. Decide the fate of the uncommitted gap-hint changes; F:\Series\4\Disc1 cleanup (ask first).
+6. Carry forward the 2026-12-01 and older lists.
+
 ### 2026-12-01 - Five feature PRs open, none merged (#208, #211, #212, #213, #214) plus end-screen #210; main = b8e42f7
 
 **Decision (user):** PRs only; merge each after a real-disc test. No tag, no GitHub release. Everything below is **NOT yet run on a real disc** unless stated. Each PR lives in its own sibling worktree (kept in place; the user tests from them). The main checkout stayed on `fix/no-disc-guard` with uncommitted `SeriesEpisodes.ps1` / `tests/Test-SeriesEpisodeRename.ps1` changes (a "Missing: E01..." gap message via `Get-SeriesEpisodeGaps`, origin unknown, not committed, stashed or touched) and the untracked `ripdisc-config.json.bak-20261029`.
