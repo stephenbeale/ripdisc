@@ -4213,6 +4213,38 @@ foreach ($file in $rippedFiles) {
     Write-Host "  - $($file.Name) ($([math]::Round($file.Length/1GB, 2)) GB)" -ForegroundColor Gray
     Write-Log "  Ripped: $($file.Name) ($([math]::Round($file.Length/1GB, 2)) GB)"
 }
+
+# Some titles saved, some not (see Get-MakeMkvSaveSummary in Load-Config.ps1): stop and ask
+# instead of encoding a short set as if it were the whole disc.
+$newMkvNames = @($rippedFiles | Where-Object { $mkvFilesBeforeAttempt -notcontains $_.Name } | Sort-Object LastWriteTime | ForEach-Object { $_.Name })
+$saveSummary = Get-MakeMkvSaveSummary -OutputText $makemkvOutputText -Killed:$wasKilledForStuck -FileNames $newMkvNames
+$script:PartialRipWarning = Get-PartialRipWarning $saveSummary
+if ($saveSummary) { Write-Log "MakeMKV summary: $($saveSummary.Saved) title(s) saved, $($saveSummary.Failed) failed" }
+if ($script:PartialRipWarning) {
+    Write-Log "WARNING: $($script:PartialRipWarning)"
+    # A failed title can leave a part-written MKV; set it aside so it is never encoded.
+    foreach ($failedName in $saveSummary.FailedFiles) {
+        $failedPath = Join-Path $makemkvOutputDir $failedName
+        if (Test-Path -LiteralPath $failedPath) {
+            # -Force: an older .failed leftover from an earlier attempt is worthless
+            Move-Item -LiteralPath $failedPath -Destination "$failedPath.failed" -Force
+            Write-Log "Part-written file set aside: $failedName -> $failedName.failed"
+        }
+    }
+    $rippedFiles = @(Get-ChildItem -Path $makemkvOutputDir -Filter "*.mkv" -ErrorAction SilentlyContinue)
+    if ($rippedFiles.Count -eq 0) {
+        Stop-WithError -Step "STEP 1/4: MakeMKV rip" -Message "$($script:PartialRipWarning). Nothing usable left to encode."
+    }
+    if (-not $NoSound) { try { [Console]::Beep(440, 300); [Console]::Beep(330, 500) } catch { } }
+    $host.UI.RawUI.WindowTitle = "$windowTitle - INPUT"
+    $partialChoice = Read-PartialRipChoice -Summary $saveSummary -Series:$Series
+    $host.UI.RawUI.WindowTitle = $windowTitle
+    Write-Log "Partial save: user chose to $partialChoice"
+    if ($partialChoice -eq 'stop') {
+        Write-Host "`nSaved MKVs kept in: $makemkvOutputDir" -ForegroundColor Yellow
+        Stop-WithError -Step "STEP 1/4: MakeMKV rip" -Message "$($script:PartialRipWarning). Stopped before encoding; clean the disc (or use another drive) and rip again."
+    }
+}
 Complete-CurrentStep
 
 # Eject disc
@@ -5137,6 +5169,9 @@ Write-Host "========================================" -ForegroundColor Cyan
 # Always show title being processed
 Write-Host "`nProcessed: $(Get-TitleSummary)" -ForegroundColor White
 Write-Host "Final location: $finalOutputDir" -ForegroundColor White
+if ($script:PartialRipWarning) {
+    Write-Host "INCOMPLETE DISC: $($script:PartialRipWarning) - rip it again for the rest." -ForegroundColor Red
+}
 
 # Show summary of completed steps
 Show-StepsSummary

@@ -237,6 +237,66 @@ function Read-OutputDrive {
     }
 }
 
+# ========== PARTIAL MAKEMKV SAVE (some titles failed) ==========
+# 2026-12-01, Extras Series 2 Disc 1: read errors on the disc, MakeMKV saved 3 of the 6
+# episodes and the run carried on as if all was well - encoded E01-E03 (the third was really
+# episode 4) and said nothing. Only "no files at all" stopped a rip. MakeMKV's own summary
+# ("Copy complete. 3 titles saved, 3 failed.") and "Failed to save title N to file X" lines
+# say exactly what was lost; these read them.
+# Returns $null when nothing can be said, else Saved, Failed, FailedFiles (file names from the
+# "Failed to save title" lines, may be fewer than Failed) and CutShort.
+# -Killed: the stuck-sector watchdog ended MakeMKV, so there is no summary line. The total then
+# comes from "Saving N titles", and the newest file (-FileNames, oldest first) is the one that
+# was being written: reported as CutShort, but still counted and kept, as it may be watchable.
+function Get-MakeMkvSaveSummary {
+    param([string]$OutputText, [switch]$Killed, [string[]]$FileNames = @())
+    if ($Killed) {
+        $names = @($FileNames | Where-Object { $_ })
+        $planned = [regex]::Matches("$OutputText", 'Saving (\d+) titles?')
+        $missing = if ($planned.Count -gt 0) { [math]::Max(0, [int]$planned[$planned.Count - 1].Groups[1].Value - $names.Count) } else { 0 }
+        $cutShort = if ($names.Count -gt 0) { $names[-1] } else { '' }
+        return [pscustomobject]@{ Saved = $names.Count; Failed = $missing; FailedFiles = @(); CutShort = $cutShort }
+    }
+    $m = [regex]::Matches("$OutputText", '(\d+)\s+titles?\s+saved,\s*(\d+)\s+failed')
+    if ($m.Count -eq 0) { return $null }
+    $last = $m[$m.Count - 1]
+    $files = @([regex]::Matches("$OutputText", 'Failed to save title \d+ to file (.+?)\s*$', 'Multiline') |
+        ForEach-Object { Split-Path ($_.Groups[1].Value.Trim().Trim('"')) -Leaf } | Select-Object -Unique)
+    return [pscustomobject]@{ Saved = [int]$last.Groups[1].Value; Failed = [int]$last.Groups[2].Value; FailedFiles = $files; CutShort = '' }
+}
+
+# One line saying what is missing; '' when the whole disc was saved.
+function Get-PartialRipWarning {
+    param([object]$Summary)
+    if (-not $Summary -or ($Summary.Failed -le 0 -and -not $Summary.CutShort)) { return '' }
+    $text = if ($Summary.Failed -gt 0) { "MakeMKV saved only $($Summary.Saved) of $($Summary.Saved + $Summary.Failed) titles" } else { "MakeMKV was stopped at a bad sector" }
+    if ($Summary.FailedFiles.Count -gt 0) { $text += " - not saved: $($Summary.FailedFiles -join ', ')" }
+    if ($Summary.CutShort) { $text += " - $($Summary.CutShort) is probably cut short" }
+    return $text
+}
+
+# Asked when MakeMKV saved some titles but not all. Returns 'carry' or 'stop'.
+# End of input carries on (scripted runs keep working; the warning is still logged).
+function Read-PartialRipChoice {
+    param([object]$Summary, [switch]$Series, [scriptblock]$ReadInput = { param($p) Read-Host $p })
+    Write-Host ""
+    Write-Host "WARNING: $(Get-PartialRipWarning $Summary)" -ForegroundColor Red
+    Write-Host "  Usually read errors on the disc." -ForegroundColor Yellow
+    if ($Series -and $Summary.Failed -gt 0) { Write-Host "  Episode numbers after a missing title will be wrong if you carry on." -ForegroundColor Yellow }
+    Write-Host "  Cleaning the disc, or trying another drive, often gets the missing titles." -ForegroundColor Gray
+    Write-Host "  [C] Carry on with the $($Summary.Saved) saved title(s)" -ForegroundColor White
+    Write-Host "  [S] Stop here - the saved MKVs are kept; clean the disc and rip again" -ForegroundColor White
+    while ($true) {
+        $answer = & $ReadInput "Choice"
+        if ($null -eq $answer) { return 'carry' }
+        switch ("$answer".Trim().ToUpper()) {
+            'C' { return 'carry' }
+            'S' { return 'stop' }
+            default { Write-Host "Type C or S." -ForegroundColor Red }
+        }
+    }
+}
+
 # ========== MEDIA SERVER LIBRARIES (setup.ps1 step 5, and the rip-time library prompt) ==========
 # Top-level folders of the output drive that a media server (Jellyfin/Plex) uses as
 # libraries: F:\DVDs, F:\Documentaries, F:\Music ... Saved by setup.ps1 as libraryFolders

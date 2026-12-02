@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-02 - A Partly Failed Rip Stops and Asks
+
+### Fixed
+- When MakeMKV saved some titles but not all (read errors), `rip-disc.ps1` encoded what there was as if it were the whole disc. Extras Series 2 Disc 1 lost 3 of its 6 episodes this way and episode 4 was named E03. Step 1 now reads MakeMKV's "N titles saved, M failed" summary, beeps, names the titles that failed and asks `[C]` carry on or `[S]` stop before encoding. The warning is logged and repeated on the end screen.
+- The same prompt appears when the stuck-sector watchdog stops MakeMKV: the missing count comes from "Saving N titles", and the file being written at the time is named as probably cut short (it is kept).
+- A part-written MKV for a failed title is renamed to `.mkv.failed`, so it is never encoded.
+- Tests: new `tests/Test-PartialMakeMkvSave.ps1`. **Not yet seen on a real damaged disc.**
+
 ## 2026-11-27 - Music Offer Skips Drives a ripaudio Window Has Just Picked
 
 ### Fixed
