@@ -208,7 +208,7 @@ Assert-Equal $false $info[1].Active 'parent gone: leftover'
 Assert-Equal 'reading disc:0' $info[1].What 'info query described'
 Assert-True (-not $ripText.Contains('Get-Process makemkvcon,makemkvcon64 | Stop-Process -Force')) 'no blanket "kill every MakeMKV" advice any more'
 Assert-True ($ripText.Contains('That is not a leftover - do NOT close it.')) 'an active rip is called out as one to keep'
-Assert-True ($ripText -match '\$preMkvRunning -and \$script:MusicLibraryChosen') 'music library offer still shown while another MakeMKV rip runs'
+Assert-True ($ripText.Contains('-OtherRipRunning:$preMkvRunning')) 'audio CD still offered while another MakeMKV rip runs'
 
 $total = $script:Passed + $script:Failed
 Write-Host "`n$($script:Passed)/$total passed" -ForegroundColor $(if ($script:Failed) { 'Red' } else { 'Green' })

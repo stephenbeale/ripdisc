@@ -263,22 +263,15 @@ function ConvertTo-LibraryChoice {
     return @{ Kind = 'genre'; Value = $Name }
 }
 
-# True when a library folder looks like a music library ("Music", "Music Videos", "Live
-# music" ...), so rip-disc.ps1 offers ripaudio first when one is picked.
-function Test-MusicLibraryFolder {
-    param([string]$Folder)
-    if (-not $Folder) { return $false }
-    return ((Split-Path "$Folder".TrimEnd('\') -Leaf) -match '(?i)music')
-}
-
-# Asks which library the rip goes into, after the output-drive prompt. Row 1 is always
-# the standard movie folder (DVDs / Bluray by disc type) and Enter takes it, so the old
-# behaviour is one keypress away. $Configured = libraryFolders from setup.ps1; when empty
+# Asks which library the rip goes into, once the title is known (-For "Title (DVD)"). Row 1
+# is the standard movie folder (DVDs / Bluray by disc type), or with -Series the Series
+# folder, and Enter takes it. $Configured = libraryFolders from setup.ps1; when empty
 # the drive's folders are scanned and the likely libraries listed (marked *), with the
 # others behind [O]. [N] types a new folder. Returns a ConvertTo-LibraryChoice result
 # plus Folder (the folder name), or $null on [A]bort.
 function Read-LibraryChoice {
     param([string]$Drive, [string[]]$Configured = @(), [object[]]$Candidates = $null,
+          [switch]$Series, [string]$For = "",
           [scriptblock]$ReadInput = { param($p) Read-Host $p })
     $Drive = "$Drive".TrimEnd('\')
     $fromConfig = @($Configured | Where-Object { $_ }).Count -gt 0
@@ -291,15 +284,23 @@ function Read-LibraryChoice {
     # DVDs / Bluray are row 1 already
     $all = @($all | Where-Object { $_.Name -notmatch '^(?i)(dvds|bluray)$' })
     $showAll = -not $fromConfig -and @($all | Where-Object { $_.Likely }).Count -eq 0
+    $moviesText = "Movies - $Drive\DVDs or $Drive\Bluray, by disc type"
+    $default = @{ Kind = 'movie'; Value = ''; Folder = '' }
+    if ($Series) {
+        # Series is row 1, Movies the first of the others
+        $default = @{ Kind = 'series'; Value = 'Series'; Folder = 'Series' }
+        $all = @([pscustomobject]@{ Name = 'DVDs'; Likely = $true }) + @($all | Where-Object { $_.Name -ne 'Series' })
+    }
     $show = $true
     while ($true) {
         $rows = @(if ($showAll -or $fromConfig) { $all } else { $all | Where-Object { $_.Likely } })
         $hidden = $all.Count - $rows.Count
         if ($show) {
-            Write-Host "`nWhich library on ${Drive}?" -ForegroundColor Cyan
-            Write-Host "  [1] Movies - $Drive\DVDs or $Drive\Bluray, by disc type  (default)" -ForegroundColor White
+            Write-Host "`nWhich library on $Drive$(if ($For) { " for $For" })?" -ForegroundColor Cyan
+            Write-Host "  [1] $(if ($Series) { "$Drive\Series  (TV series - S##-E## episode naming)" } else { $moviesText })  (default)" -ForegroundColor White
             for ($i = 0; $i -lt $rows.Count; $i++) {
                 $kind = ConvertTo-LibraryChoice $rows[$i].Name
+                if ($kind.Kind -eq 'movie') { Write-Host "  [$($i + 2)] $moviesText" -ForegroundColor White; continue }
                 $note = if ($kind.Kind -eq 'series') { "  (TV series - S##-E## episode naming)" } elseif (-not $fromConfig -and -not $rows[$i].Likely) { "  (no video found)" } else { "" }
                 Write-Host ("  [{0}] {1}\{2}{3}" -f ($i + 2), $Drive, $rows[$i].Name, $note) -ForegroundColor White
             }
@@ -310,7 +311,7 @@ function Read-LibraryChoice {
             $show = $false
         }
         $answer = & $ReadInput "Library (Enter = 1)"
-        if ($null -eq $answer -or "$answer".Trim() -eq '' -or "$answer".Trim() -eq '1') { return @{ Kind = 'movie'; Value = ''; Folder = '' } }
+        if ($null -eq $answer -or "$answer".Trim() -eq '' -or "$answer".Trim() -eq '1') { return $default }
         $answer = "$answer".Trim()
         if ($answer -match '^\d+$' -and [int]$answer -ge 2 -and [int]$answer -le $rows.Count + 1) {
             $name = $rows[[int]$answer - 2].Name
@@ -323,7 +324,7 @@ function Read-LibraryChoice {
         if ($key -eq 'A') { return $null }
         if ($key -eq 'N') {
             $text = & $ReadInput "New folder name under $Drive\ (blank to go back)"
-            if ($null -eq $text) { return @{ Kind = 'movie'; Value = ''; Folder = '' } }
+            if ($null -eq $text) { return $default }
             $text = "$text".Trim()
             if (-not $text) { $show = $true; continue }
             if (Test-GenreFolderName $text) { $c = ConvertTo-LibraryChoice $text; $c.Folder = $text; return $c }

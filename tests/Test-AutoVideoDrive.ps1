@@ -26,10 +26,9 @@ function Import-FunctionFromScript {
     return $fn.Extent.Text
 }
 
-foreach ($name in @('Get-OtherDiscDrives', 'Select-AutoVideoDrive', 'Get-DisconnectedOpticalDrives', 'Get-WindowsOpticalDrives', 'Get-AudioCdShortcutDrive', 'Get-CyanripBusyDrives', 'Get-RipDriveClaimLetters')) {
+foreach ($name in @('Get-OtherDiscDrives', 'Select-AutoVideoDrive', 'Get-DisconnectedOpticalDrives', 'Get-WindowsOpticalDrives', 'Get-AudioCdShortcutDrive', 'Get-AudioCdOffer', 'Get-CyanripBusyDrives', 'Get-RipDriveClaimLetters')) {
     . ([scriptblock]::Create((Import-FunctionFromScript -ScriptPath $ripDiscPath -FunctionName $name)))
 }
-. ([scriptblock]::Create((Import-FunctionFromScript -ScriptPath (Join-Path $repoRoot 'Load-Config.ps1') -FunctionName 'Test-MusicLibraryFolder')))
 
 $script:Passed = 0
 $script:Failed = 0
@@ -138,23 +137,23 @@ Assert-Equal $false $w[0].Busy 'never marked busy (the check is skipped while Ma
 $others = @(Get-OtherDiscDrives -DrvLines $w -CurrentLetter 'D:' -GetDiscType (New-TypeMap @{ 'G:' = 'Audio CD' }))
 Assert-Equal 'G:' $others[0].Letter 'Windows rows work with Get-OtherDiscDrives (the guard''s [D] / other-audio-CD lists)'
 
-Write-Host "`nTest-MusicLibraryFolder" -ForegroundColor Cyan
-Assert-Equal $true (Test-MusicLibraryFolder 'Music') 'Music'
-Assert-Equal $true (Test-MusicLibraryFolder 'Music Videos') 'Music Videos'
-Assert-Equal $true (Test-MusicLibraryFolder 'Live music') 'Live music (any case)'
-Assert-Equal $true (Test-MusicLibraryFolder 'F:\Music\') 'a full path: the folder name counts'
-Assert-Equal $false (Test-MusicLibraryFolder 'Documentaries') 'Documentaries'
-Assert-Equal $false (Test-MusicLibraryFolder 'F:\Music\Concerts') 'only the library folder itself, not a parent'
-Assert-Equal $false (Test-MusicLibraryFolder '') 'no folder (the Movies row)'
+Write-Host "`nGet-AudioCdOffer" -ForegroundColor Cyan
+$om = { param($drive, $vol, $loaded = $true, $silent = $false) [pscustomobject]@{ Drive = $drive; MediaLoaded = $loaded; VolumeName = $vol; Unanswered = $silent } }
+$o = Get-AudioCdOffer -Media @((& $om 'D:' 'MANEATER'), (& $om 'G:' 'Audio CD'))
+Assert-Equal 'G:|D: [MANEATER]' "$($o.Audio -join ',')|$($o.Video -join ',')" 'DVD and audio CD: ask, naming both'
+Assert-Equal $true ($null -eq (Get-AudioCdOffer -Media @((& $om 'D:' 'MANEATER'), (& $om 'G:' 'OTHER')))) 'no audio CD: nothing to ask'
+Assert-Equal $true ($null -eq (Get-AudioCdOffer -Media @((& $om 'D:' '' $false), (& $om 'G:' 'Audio CD')))) 'only an audio CD: the guard handles it'
+Assert-Equal $true ($null -eq (Get-AudioCdOffer -Media @((& $om 'D:' 'MANEATER'), (& $om 'G:' 'Audio CD')) -BusyLetters @('G:'))) 'audio CD already being ripped: not offered'
+$o = Get-AudioCdOffer -Media @((& $om 'D:' '' $true $true), (& $om 'G:' 'Audio CD')) -OtherRipRunning
+Assert-Equal 'G:|' "$($o.Audio -join ',')|$($o.Video -join ',')" 'DVD mid-rip in D:, audio CD in G:: offered'
 
 Write-Host "`nrip-disc.ps1 order" -ForegroundColor Cyan
 $ripText = [IO.File]::ReadAllText($ripDiscPath)
 $preAt = $ripText.IndexOf('# ========== AUDIO CD CHECK BEFORE MAKEMKV ==========')
-$musicAt = $ripText.IndexOf('# ========== MUSIC LIBRARY OFFER ==========')
+$musicAt = $ripText.IndexOf('# ========== AUDIO CD OR VIDEO DISC? ==========')
 $queryAt = $ripText.IndexOf('$drvProc.StartInfo.Arguments = "-r info disc:9999"')
 Assert-Equal $true ($preAt -gt 0 -and $preAt -lt $queryAt) 'the audio CD check runs before the MakeMKV drive query'
-Assert-Equal $true ($musicAt -gt $preAt -and $musicAt -lt $queryAt) 'the music library offer runs before the MakeMKV drive query'
-Assert-Equal $true ($ripText.IndexOf('$script:MusicLibraryChosen = Test-MusicLibraryFolder') -gt 0) 'the library pick sets the music flag'
+Assert-Equal $true ($musicAt -gt 0 -and $musicAt -lt $queryAt) 'the audio-or-video question runs before the MakeMKV drive query'
 
 Write-Host "`nBusy drives (ripaudio already ripping)" -ForegroundColor Cyan
 # The real command line seen 2026-11-22 while ripaudio ripped D:
@@ -170,7 +169,7 @@ Assert-Equal 'D:' (Get-AudioCdShortcutDrive -TargetLetter 'D:' -DiscTypes $two -
 Assert-Equal 'D:' (Get-AudioCdShortcutDrive -TargetLetter 'D:' -DriveGiven -DiscTypes $two -BusyLetters @('D:')) '-Drive D is never second-guessed, even when busy'
 $ripText2 = [IO.File]::ReadAllText($ripDiscPath)
 Assert-Equal $true ($ripText2.Contains('-DiscTypes $winTypes -BusyLetters $cyBusy')) 'the pre-check passes the busy drives'
-Assert-Equal $true ($ripText2.Contains('$freeAudio = @($audioDrives | Where-Object { -not $_.Busy })')) 'the music offer only offers free drives'
+Assert-Equal $true ($ripText.Contains('Get-AudioCdOffer -Media $offerMedia -BusyLetters @(@(Get-CyanripBusyDrives) + @(Get-RipDriveClaimLetters))')) 'the audio-or-video question leaves out busy and claimed drives'
 
 # 2026-11-25: no drive is touched before it is known to be free. The default drive used to be
 # woken (Test-Path D:\) first thing, while ripaudio was ripping D:.

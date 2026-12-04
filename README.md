@@ -162,10 +162,10 @@ If no config file exists, the scripts auto-detect tool locations by searching th
 
 `setup.ps1` (step 5) lists the folders on the output drive and ticks the ones that look like media server (Jellyfin/Plex) libraries: they hold video files, loose or in title folders, or have a library-like name (DVDs, Documentaries, Series, Music ...). Press Enter to accept, or type the numbers you want. The names are saved as `libraryFolders`.
 
-When `rip-disc.ps1` is run without `-OutputDrive`, it asks for the drive and then for the library:
+When `rip-disc.ps1` is run without `-OutputDrive`, it asks for the drive, finds the title, and then asks for the library:
 
 ```
-Which library on F:?
+Which library on F: for Maneater (DVD)?
   [1] Movies - F:\DVDs or F:\Bluray, by disc type  (default)
   [2] F:\Basketball
   [3] F:\Documentaries
@@ -174,7 +174,7 @@ Which library on F:?
   [A] Abort
 ```
 
-Enter keeps the standard movie folder. Documentaries, Tutorials, Fitness, Music and Surf act like the matching switch (`-Documentary` etc.). Series turns on `-Series`. Any other folder is used like `-Genre <folder>`. The prompt is skipped when a type switch was given. Without `libraryFolders` it scans the drive on every run: the folders that look like libraries are listed, and `[O]` shows the rest.
+Enter keeps the standard movie folder, or Series when the disc was recognised as a TV series. With an audio CD in one drive and a DVD or Blu-ray in another, it first asks which one to rip. Documentaries, Tutorials, Fitness, Music and Surf act like the matching switch (`-Documentary` etc.). Series turns on `-Series`. Any other folder is used like `-Genre <folder>`. The prompt is skipped when a type switch was given. Without `libraryFolders` it scans the drive on every run: the folders that look like libraries are listed, and `[O]` shows the rest.
 
 ### Movie folder naming
 
