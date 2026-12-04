@@ -86,6 +86,11 @@
     [Parameter()]
     [string]$Genre = "",
 
+    # Set by this script when it restarts itself on another drive before the library
+    # question has been asked, so the restarted run still asks it. Not for manual use.
+    [Parameter()]
+    [switch]$AskLibrary,
+
     # Whatever the parameters above did not take. A lone -Word is offered as a new
     # -Genre folder; anything else stops the script with an error.
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -137,23 +142,12 @@ if (-not $PSBoundParameters.ContainsKey('OutputDrive')) {
     $script:OutputDriveExplicit = $true
     $script:LaunchParams['OutputDrive'] = $OutputDrive
 
-    # Second step: which library on that drive (Documentaries, Music, Series ...), unless a
-    # type switch (-Series, -Documentary, -Genre, -Basketball ...) already said. Enter keeps
-    # the standard DVDs / Bluray folder. The list is setup.ps1's libraryFolders, else the
-    # drive's own folders. The answer becomes the matching switch, so the continue-rip
-    # command and the [D] restart carry it.
+    # Which library on that drive is asked later, once the disc's title is known (see WHICH
+    # LIBRARY? below), unless a type switch (-Series, -Documentary, -Genre, -Basketball ...)
+    # already said. In LaunchParams so a restart on another drive still asks.
     if (-not ($Series -or $Documentary -or $Tutorial -or $Fitness -or $Music -or $Surf -or $Genre -or $UnknownArgs.Count -gt 0)) {
-        $library = Read-LibraryChoice -Drive ("$OutputDrive".TrimEnd('\').TrimEnd(':').ToUpper() + ':') -Configured $script:Config_LibraryFolders
-        if ($null -eq $library) { Write-Host "Aborted." -ForegroundColor Yellow; exit 0 }
-        switch ($library.Kind) {
-            'series' { $Series = $true; $script:LaunchParams['Series'] = $true }
-            'switch' { Set-Variable -Name $library.Value -Value ([switch]$true); $script:LaunchParams[$library.Value] = $true }
-            'genre'  { $Genre = $library.Value; $script:LaunchParams['Genre'] = $Genre }
-        }
-        if ($library.Folder) { Write-Host "Library: $($library.Folder)" -ForegroundColor Green }
-        # A music library usually means an audio CD - offered ripaudio before MakeMKV runs
-        # (see MUSIC LIBRARY OFFER below; the helper functions are defined further down).
-        $script:MusicLibraryChosen = Test-MusicLibraryFolder -Folder $library.Folder
+        $AskLibrary = [switch]$true
+        $script:LaunchParams['AskLibrary'] = $true
     }
 }
 
@@ -186,15 +180,19 @@ if ($Genre) {
 # already has (see $makemkvOutputDir and the Step 2 composite check below),
 # it only changes where files land and how they're named in Step 3.
 # Plain -Series (fiction TV, no genre flag) is completely unaffected.
-$script:GenreLabel = if ($Documentary) { "Documentary" } elseif ($Tutorial) { "Tutorial" } elseif ($Fitness) { "Fitness" } elseif ($Music) { "Music" } elseif ($Surf) { "Surf" } elseif ($Genre) { $Genre } else { $null }
-$script:GenreFolder = if ($Documentary) { "Documentaries" } elseif ($Tutorial) { "Tutorials" } elseif ($Fitness) { "Fitness" } elseif ($Music) { "Music" } elseif ($Surf) { "Surf" } elseif ($Genre) { $Genre } else { $null }
-$script:IsGenreSeries = $Series -and ($null -ne $script:GenreLabel)
+# Run again (dot-sourced) when the library question picks a type after the title.
+$setContentType = {
+    $script:GenreLabel = if ($Documentary) { "Documentary" } elseif ($Tutorial) { "Tutorial" } elseif ($Fitness) { "Fitness" } elseif ($Music) { "Music" } elseif ($Surf) { "Surf" } elseif ($Genre) { $Genre } else { $null }
+    $script:GenreFolder = if ($Documentary) { "Documentaries" } elseif ($Tutorial) { "Tutorials" } elseif ($Fitness) { "Fitness" } elseif ($Music) { "Music" } elseif ($Surf) { "Surf" } elseif ($Genre) { $Genre } else { $null }
+    $script:IsGenreSeries = $Series -and ($null -ne $script:GenreLabel)
 
-# -Documentary together with an EXPLICIT -Disc N (no -Series, no -Extras) means one part of a
-# multi-disc documentary: the disc's feature is named "<Title>-Part N" and stays in the title
-# folder (Documentaries\<Title>) like a Feature file does, rather than being treated as a
-# Special Features disc. Without an explicit -Disc, -Documentary behaves exactly as before.
-$script:DocumentaryPart = [bool]$Documentary -and (-not $Series) -and (-not $Extras) -and $PSBoundParameters.ContainsKey('Disc')
+    # -Documentary together with an EXPLICIT -Disc N (no -Series, no -Extras) means one part of a
+    # multi-disc documentary: the disc's feature is named "<Title>-Part N" and stays in the title
+    # folder (Documentaries\<Title>) like a Feature file does, rather than being treated as a
+    # Special Features disc. Without an explicit -Disc, -Documentary behaves exactly as before.
+    $script:DocumentaryPart = [bool]$Documentary -and (-not $Series) -and (-not $Extras) -and $script:LaunchParams.ContainsKey('Disc')
+}
+. $setContentType
 
 # ========== STEP TRACKING ==========
 # Define the 4 processing steps
@@ -1742,6 +1740,19 @@ function Get-AudioCdShortcutDrive {
     return ""
 }
 
+# Whether to ask "audio CD or video disc?": @{ Audio = letters; Video = "D: [LABEL]" texts } or
+# $null when there is nothing to choose. -Media is Get-OpticalDriveMedia's answer; a drive
+# that did not answer is being read, so it is neither. With another MakeMKV rip running a
+# listed video disc may be the one being ripped, so an audio CD alone is enough to ask.
+function Get-AudioCdOffer {
+    param([object[]]$Media = @(), [string[]]$BusyLetters = @(), [switch]$OtherRipRunning)
+    $free = @($Media | Where-Object { $_ -and $_.MediaLoaded -and -not $_.Unanswered -and $BusyLetters -notcontains $_.Drive })
+    $audio = @($free | Where-Object { $_.VolumeName -eq 'Audio CD' } | ForEach-Object { $_.Drive })
+    $video = @($free | Where-Object { $_.VolumeName -ne 'Audio CD' } | ForEach-Object { "$($_.Drive)$(if ($_.VolumeName) { " [$($_.VolumeName)]" })" })
+    if ($audio.Count -eq 0 -or ($video.Count -eq 0 -and -not $OtherRipRunning)) { return $null }
+    return @{ Audio = $audio; Video = $(if ($OtherRipRunning) { @() } else { $video }) }
+}
+
 # Runs rip-audio.ps1 from the sibling ripaudio checkout on one drive and exits with its code.
 function Start-RipAudioAndExit {
     param([string]$DriveLetter, [string]$RipAudioDir)
@@ -2366,17 +2377,23 @@ $script:TargetDriveName = ""
 # away. Skipped while another MakeMKV is running (never probe drives mid-rip) - the normal
 # path below, with its own guard, still covers that case.
 $preMkvRunning = @(Get-Process -Name "makemkvcon64", "makemkvcon" -ErrorAction SilentlyContinue).Count -gt 0
-# Music library picked while another rip runs: still offer ripaudio, without probing any
-# drive (2026-11-24: Music picked during a DVD rip went straight to a MakeMKV lookup that
-# waited behind that rip and timed out). ripaudio checks the drive itself.
-if ($DriveIndex -lt 0 -and $preMkvRunning -and $script:MusicLibraryChosen) {
+# ========== AUDIO CD OR VIDEO DISC? ==========
+# An audio CD in one free drive and a video disc in another (or another rip running, when
+# the drives are not probed below): ask which, now, so every later question is about a disc
+# the user knows. Only an audio CD and nothing else goes straight to the guard below. Not
+# asked with -Drive or a type switch. Get-OpticalDriveMedia is safe while a drive is being read.
+if ($AskLibrary -and $DriveIndex -lt 0 -and -not $PSBoundParameters.ContainsKey('Drive')) {
     $ripAudioDir = Get-RipAudioDir
-    if ($ripAudioDir) {
-        Write-Host "`nThat is a music library. Ripping a music CD? ripaudio does those (ripdisc only rips DVDs / Blu-rays)." -ForegroundColor Cyan
-        Write-Host "  (Another MakeMKV rip is running, so drives are not checked here.)" -ForegroundColor DarkGray
-        Write-Host "  [R] Rip a CD in $driveLetter with rip-audio.ps1 now" -ForegroundColor White
-        Write-Host "  Enter: carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
-        if ("$(Read-Host 'Choice')".Trim().ToUpper() -eq 'R') { Start-RipAudioAndExit -DriveLetter $driveLetter -RipAudioDir $ripAudioDir }
+    $offer = if ($ripAudioDir) {
+        $offerMedia = @(try { Get-OpticalDriveMedia } catch { })
+        Get-AudioCdOffer -Media $offerMedia -BusyLetters @(@(Get-CyanripBusyDrives) + @(Get-RipDriveClaimLetters)) -OtherRipRunning:$preMkvRunning
+    } else { $null }
+    if ($offer) {
+        Write-Host "`
+There is an audio CD in $($offer.Audio -join ' and '). ripaudio rips those; ripdisc rips DVDs / Blu-rays." -ForegroundColor Cyan
+        Write-Host "  [R] Rip the audio CD in $($offer.Audio[0]) with ripaudio" -ForegroundColor White
+        Write-Host "  Enter: carry on with the DVD / Blu-ray$(if ($offer.Video.Count -gt 0) { " ($($offer.Video -join ', '))" })" -ForegroundColor Gray
+        if ("$(Read-Host 'Choice')".Trim().ToUpper() -eq 'R') { Start-RipAudioAndExit -DriveLetter $offer.Audio[0] -RipAudioDir $ripAudioDir }
     }
 }
 if ($DriveIndex -lt 0 -and -not $preMkvRunning) {
@@ -2392,37 +2409,6 @@ if ($DriveIndex -lt 0 -and -not $preMkvRunning) {
     $winTypes = @{}
     foreach ($w in $winDrives) {
         $winTypes[$w.Letter] = if ($w.Busy) { 'Audio CD' } else { Get-DiscTypeLabel -DriveLetter $w.Letter }
-    }
-
-    # ========== MUSIC LIBRARY OFFER ==========
-    # A library named like "Music" was picked: most likely an audio CD, so offer ripaudio
-    # first. Enter carries on with ripdisc (a concert DVD / Blu-ray into that library).
-    if ($script:MusicLibraryChosen) {
-        $ripAudioDir = Get-RipAudioDir
-        if ($ripAudioDir) {
-            $audioDrives = @($winDrives | Where-Object { $winTypes[$_.Letter] -eq 'Audio CD' })
-            $freeAudio = @($audioDrives | Where-Object { -not $_.Busy })
-            # The default drive if it is free, else the first free audio CD drive, else (all
-            # busy, or no audio CD seen) the default drive - ripaudio then says what is wrong
-            $offerLetter = if (@($freeAudio | Where-Object { $_.Letter -eq $driveLetter }).Count -gt 0) { $driveLetter }
-                elseif ($freeAudio.Count -gt 0) { $freeAudio[0].Letter } else { $driveLetter }
-            $offerWhat = if ($winTypes[$offerLetter] -eq 'Audio CD') { "the audio CD in $offerLetter" } else { "a CD in $offerLetter" }
-            Write-Host "`nThat is a music library. Ripping a music CD? ripaudio does those (ripdisc only rips DVDs / Blu-rays)." -ForegroundColor Cyan
-            foreach ($b in @($audioDrives | Where-Object { $_.Busy })) {
-                Write-Host "  $($b.Letter) is already being ripped by ripaudio." -ForegroundColor DarkGray
-            }
-            if ($freeAudio.Count -gt 1) {
-                Write-Host "  Audio CDs in: $(($freeAudio | ForEach-Object { $_.Letter }) -join ', ') - run ripaudio again for the others afterwards" -ForegroundColor DarkGray
-            }
-            if ($audioDrives.Count -gt 0 -and $freeAudio.Count -eq 0) {
-                Write-Host "  Every audio CD drive is busy - wait for those rips to finish." -ForegroundColor Yellow
-            } else {
-                Write-Host "  [R] Rip $offerWhat with rip-audio.ps1 now" -ForegroundColor White
-            }
-            Write-Host "  Enter: carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
-            $musicChoice = "$(Read-Host 'Choice')".Trim().ToUpper()
-            if ($musicChoice -eq 'R' -and -not ($audioDrives.Count -gt 0 -and $freeAudio.Count -eq 0)) { Start-RipAudioAndExit -DriveLetter $offerLetter -RipAudioDir $ripAudioDir }
-        }
     }
 
     $audioLetter = Get-AudioCdShortcutDrive -TargetLetter $driveLetter -DriveGiven:$PSBoundParameters.ContainsKey('Drive') `
@@ -2987,7 +2973,7 @@ if ($title -eq "") {
         [pscustomobject]@{ Label = 'Link'; Value = $(if ($picked.ImdbId) { "https://www.imdb.com/title/$($picked.ImdbId)/" }) }
         [pscustomobject]@{ Label = 'About'; Value = "$($picked.Description)" }
         [pscustomobject]@{ Label = 'Format'; Value = $(if ($Bluray) { 'Blu-ray' } else { 'DVD' }) }
-        [pscustomobject]@{ Label = 'Type'; Value = (Get-ContentTypeLabel -IsGenreSeries:$script:IsGenreSeries -GenreLabel $script:GenreLabel -Series:$Series -Bluray:$Bluray) }
+        [pscustomobject]@{ Label = 'Type'; Value = $(if ($Series -or -not $AskLibrary) { Get-ContentTypeLabel -IsGenreSeries:$script:IsGenreSeries -GenreLabel $script:GenreLabel -Series:$Series -Bluray:$Bluray }) }
         [pscustomobject]@{ Label = 'Season'; Value = $(if ($Series -and $Season -gt 0) { "$Season" }) }
         [pscustomobject]@{ Label = 'Disc'; Value = $(if ($Series) { "$Disc" }) }
     )
@@ -3049,6 +3035,40 @@ if ($titleWasGiven) {
         # The log file is not open yet - written out next to the TheDiscDB line
         $script:DiscLabelNote = "Disc label `"$($labelCheck.Label)`" differs from -title `"$title`""
     }
+}
+
+# ========== WHICH LIBRARY? ==========
+# Asked here, with the title and disc format known, not before the disc was read (2026-12-04:
+# the question came first, when the user could not tell what disc it was about). Enter keeps
+# the standard DVDs / Bluray folder, or Series for a disc already taken as a TV series. The
+# list is setup.ps1's libraryFolders, else the drive's own folders. The answer becomes the
+# matching switch, so the continue-rip command and the [E] Edit restart carry it.
+if ($AskLibrary) {
+    while ($true) {
+        $library = Read-LibraryChoice -Drive ("$OutputDrive".TrimEnd('\').TrimEnd(':').ToUpper() + ':') -Configured $script:Config_LibraryFolders `
+            -Series:$Series -For "$title ($(if ($Bluray) { 'Blu-ray' } else { 'DVD' }))"
+        if ($null -eq $library) { Write-Host "Aborted." -ForegroundColor Yellow; exit 0 }
+        if ($library.Kind -ne 'genre' -or (Test-GenreFolderName $library.Value)) { break }
+        Write-Host "'$($library.Value)' cannot be used as a library folder - pick another." -ForegroundColor Red
+    }
+    $wasSeries = [bool]$Series
+    switch ($library.Kind) {
+        'movie'  { $Series = [switch]$false; [void]$script:LaunchParams.Remove('Series') }
+        'series' { $Series = [switch]$true; $script:LaunchParams['Series'] = $true }
+        'switch' { Set-Variable -Name $library.Value -Value ([switch]$true); $script:LaunchParams[$library.Value] = $true }
+        'genre'  { $Genre = $library.Value; $script:LaunchParams['Genre'] = $Genre }
+    }
+    if ($library.Folder) { Write-Host "Library: $($library.Folder)" -ForegroundColor Green }
+    $AskLibrary = [switch]$false
+    [void]$script:LaunchParams.Remove('AskLibrary')
+    if ($Series -and -not $wasSeries) {
+        # Discovery only settles these for a disc it took as a series
+        $seasonInput = "$(Read-Host "Season number (Enter = $(if ($Season -gt 0) { $Season } else { 'none' }))")".Trim()
+        if ($seasonInput -match '^\d{1,2}$') { $Season = [int]$seasonInput }
+        $discInput = "$(Read-Host "Disc number (Enter = $Disc)")".Trim()
+        if ($discInput -match '^\d{1,2}$' -and [int]$discInput -ge 1) { $Disc = [int]$discInput }
+    }
+    . $setContentType
 }
 
 # ========== TITLE VALIDATION ==========

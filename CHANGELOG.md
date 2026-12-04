@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-04 - Library Asked After the Title
+
+### Changed
+- "Which library on F:?" came before the disc had been looked at, so it was not clear which disc, or even whether a DVD or a CD, it was about. It is now asked once the title is accepted and names it: "Which library on F: for Maneater (DVD)?". For a disc recognised as a TV series, Enter means Series. Picking Series for another disc asks for the season and disc number.
+- The ripaudio offer no longer depends on picking a music library. With an audio CD in one free drive and a DVD / Blu-ray in another, or another rip running, the script asks which to rip before anything else about the disc (`Get-AudioCdOffer`). Not asked with `-Drive` or a type switch.
+
 ## 2026-12-01 - A Drive Being Read No Longer Hides the Others
 
 ### Fixed

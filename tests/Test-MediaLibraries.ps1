@@ -137,12 +137,57 @@ try {
     Assert-Equal 'Stuff' $r.Value 'nothing suggested: every folder is listed straight away'
 
     # -----------------------------------------------------------------------
+    Write-Host "`nRead-LibraryChoice for a TV series" -ForegroundColor Cyan
+    $scfg = @('Documentaries', 'Series')
+    $r = Read-LibraryChoice -Drive 'F:' -Configured $scfg -Series -ReadInput (New-InputQueue @('')) 6>$null
+    Assert-True ($r.Kind -eq 'series') 'Enter keeps Series'
+    $r = Read-LibraryChoice -Drive 'F:' -Configured $scfg -Series -ReadInput (New-InputQueue @('2')) 6>$null
+    Assert-True ($r.Kind -eq 'movie') 'Movies is row 2'
+    $r = Read-LibraryChoice -Drive 'F:' -Configured $scfg -Series -ReadInput (New-InputQueue @('3')) 6>$null
+    Assert-True ($r.Kind -eq 'switch' -and $r.Value -eq 'Documentary') 'Documentaries follows; Series is not listed twice'
+    $shown = (Read-LibraryChoice -Drive 'F:' -Configured $scfg -For 'Maneater (DVD)' -ReadInput (New-InputQueue @('')) 6>&1 | Out-String)
+    Assert-True ($shown.Contains('Which library on F: for Maneater (DVD)?')) 'the question names the title and format'
+
+    # -----------------------------------------------------------------------
+    # The real "WHICH LIBRARY?" block and content-type block, run with a scripted answer
+    Write-Host "`nLibrary answer applied after the title" -ForegroundColor Cyan
+    $src = (Get-Content -LiteralPath $ripDiscPath -Raw) -replace '\r', ''
+    $typeAt = $src.IndexOf('$setContentType = {')
+    $typeBlock = $src.Substring($typeAt, $src.IndexOf(". `$setContentType`n", $typeAt) + 18 - $typeAt)
+    $libAt = $src.IndexOf('# ========== WHICH LIBRARY? ==========')
+    $libBlock = $src.Substring($libAt, $src.IndexOf('# ========== TITLE VALIDATION ==========') - $libAt)
+    $runner = Join-Path $root 'library-run.ps1'
+    @(
+        'param($Answer, [switch]$Series, $Inputs)'
+        '$script:LaunchParams = @{ AskLibrary = $true }; $AskLibrary = [switch]$true; $Season = 0; $Disc = 1; $Extras = [switch]$false; $Bluray = [switch]$false'
+        '$Documentary = $Tutorial = $Fitness = $Music = $Surf = [switch]$false; $Genre = ""; $OutputDrive = "F:"; $title = "X"; $script:Config_LibraryFolders = @()'
+        'function Read-LibraryChoice { param($Drive, $Configured, [switch]$Series, $For) $Answer }'
+        '$script:q = [System.Collections.Queue]::new(@($Inputs)); function Read-Host { param($p) if ($script:q.Count) { $script:q.Dequeue() } else { "" } }'
+        'function Test-GenreFolderName { param($n) $true }'
+        $typeBlock, $libBlock
+        '"$([bool]$Series)|$($script:GenreFolder)|$($script:IsGenreSeries)|$Season|$Disc|$(($script:LaunchParams.Keys | Sort-Object) -join ",")"'
+    ) -join "`n" | Set-Content -LiteralPath $runner -Encoding UTF8
+    $apply = { param($kind, $value, [switch]$Series, $inputs = @()) & $runner -Answer @{ Kind = $kind; Value = $value; Folder = $value } -Series:$Series -Inputs $inputs 6>$null }
+    $r = & $apply 'switch' 'Documentary'
+    Assert-True ($r -eq 'False|Documentaries|False|0|1|Documentary') "Documentaries: folder set, carried into a restart ($r)"
+    $r = & $apply 'switch' 'Documentary' -Series
+    Assert-True ($r -eq 'True|Documentaries|True|0|1|Documentary') "Documentaries for a TV series: a documentary box set ($r)"
+    $r = & $apply 'genre' 'Basketball'
+    Assert-True ($r -eq 'False|Basketball|False|0|1|Genre') "own folder ($r)"
+    $r = & $apply 'series' 'Series' -inputs @('3', '2')
+    Assert-True ($r -eq 'True||False|3|2|Series') "Series for another disc: season and disc asked ($r)"
+    $r = & $apply 'movie' '' -Series
+    Assert-True ($r -eq 'False||False|0|1|') "Movies for a disc taken as a series turns series mode off ($r)"
+
+    # -----------------------------------------------------------------------
     Write-Host "`nWiring" -ForegroundColor Cyan
     $ripText = Get-Content -LiteralPath $ripDiscPath -Raw
     $setupText = Get-Content -LiteralPath $setupPath -Raw
     $cfgText = Get-Content -LiteralPath $configPath -Raw
     $askIdx = $ripText.IndexOf('Read-LibraryChoice -Drive')
-    Assert-True ($askIdx -gt $ripText.IndexOf('Read-OutputDrive -Default') -and $askIdx -lt $ripText.IndexOf('$script:GenreLabel = ')) 'rip-disc.ps1 asks after the output drive and before the genre variables are set'
+    Assert-True ($askIdx -gt $ripText.IndexOf('Discovered Metadata') -and $askIdx -lt $ripText.IndexOf('# ========== TITLE VALIDATION')) 'rip-disc.ps1 asks after the title is known and before the folder checks'
+    Assert-True ($ripText.IndexOf('. $setContentType', $askIdx) -gt 0) 'the content type is worked out again after the answer'
+    Assert-True ($ripText.Contains("`$script:LaunchParams['AskLibrary'] = `$true") -and $ripText.Contains("LaunchParams.Remove('AskLibrary')")) 'a restart asks again only if it was not answered'
     Assert-True ($ripText -match "\`$script:LaunchParams\['Genre'\] = \`$Genre" -and $ripText -match "\`$script:LaunchParams\[\`$library\.Value\] = \`$true") 'the choice is carried into the [D] restart'
     Assert-True ($setupText.Contains('libraryFolders = @($libraryFolders)')) 'setup.ps1 saves libraryFolders'
     Assert-True ($setupText.Contains('MediaLibraries.ps1') -and $cfgText.Contains("'MediaLibraries.ps1'")) 'setup.ps1 and Load-Config.ps1 share MediaLibraries.ps1'

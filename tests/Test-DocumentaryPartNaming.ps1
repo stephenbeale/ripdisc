@@ -53,7 +53,7 @@ function Invoke-Decision {
           [bool]$Bluray = $false, [int]$Disc = 1, [bool]$DiscBound = $false)
     $BoundFake = @{}
     if ($DiscBound) { $BoundFake['Disc'] = $Disc }
-    $partLine = (Get-Line $Path '$script:DocumentaryPart = ').Replace('$PSBoundParameters', '$BoundFake')
+    $partLine = (Get-Line $Path '$script:DocumentaryPart = ').Replace('$PSBoundParameters', '$BoundFake').Replace('$script:LaunchParams', '$BoundFake')
     $block = Get-Block $Path '^\$isMainFeatureDisc = ' '^\$featureExcludePattern = '
     $script:DocumentaryPart = $null
     Invoke-Expression $partLine
@@ -113,7 +113,7 @@ try {
 
     $BoundFake = @{ Disc = 2 }
     $Documentary = $true; $Series = $false; $Extras = $false; $Bluray = $false; $Disc = 2
-    Invoke-Expression (Get-Line $p '$script:DocumentaryPart = ').Replace('$PSBoundParameters', '$BoundFake')
+    Invoke-Expression (Get-Line $p '$script:DocumentaryPart = ').Replace('$PSBoundParameters', '$BoundFake').Replace('$script:LaunchParams', '$BoundFake')
     Invoke-Expression (Get-Block $p '^\$isMainFeatureDisc = ' '^\$featureExcludePattern = ')
 
     Invoke-Expression $existsLine
