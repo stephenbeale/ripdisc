@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-05 - Rip ETA: Finish Time on a 24-Hour Clock, Updated Every 10%
+
+### Changed
+- While MakeMKV rips, the bar and the 10% milestone lines show the time left and the local finish time on a 24-hour clock, no seconds: `Left ~35m | will finish at about 14:32` (was `ETA 28m 13s`, counting down every second). A finish after midnight reads `will finish at about 00:15 tomorrow`.
+- The time left and finish time are worked out once per 10% block (at each milestone line) and stay as they are in between; before the first 10% the bar says `Left calculating...`.
+- Elapsed time on the bar and milestone lines, and the "MakeMKV took" duration, drop seconds: `14m`, `1h 05m`, `<1m` (was `14m 05s`). New `Format-RipEtaText`.
+
 ## 2026-12-05 - End Screen: Waffley Removed From the Other-Tools List
 
 ### Changed
