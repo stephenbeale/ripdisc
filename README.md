@@ -809,7 +809,6 @@ Remove-Item 'C:\Video\recovery_{title}_*.ps1' -Force
 
 ## Additional Tools
 
-- **series-cleanup.ps1** - Utility for cleaning up series naming
 - **rename-series.ps1** - Renames series that are ALREADY ripped on disk; dry run by default, `-Apply` to rename. Full usage in [rename-series.ps1](#rename-seriesps1-rename-series-already-ripped-on-disk) below.
 - **continue-rip.ps1** - Resume failed rips from a specific step
 - **undo-rename.ps1** - Reverses a plain `-Series` rename using the Disc folder's `rename-manifest.csv` (see [TV series episode naming](#tv-series-episode-naming--series) above). A copy is placed in every Disc folder automatically; the repo-root copy takes an explicit `-ManifestPath`
@@ -915,7 +914,6 @@ ripdisc/
 ├── SeriesRetroRename.ps1  # Folder discovery/orchestration for rename-series.ps1 (dot-sourced)
 ├── undo-rename.ps1        # Reverses a -Series rename from a rename-manifest.csv
 ├── watch-drives.ps1       # Opens rip-disc.ps1 in a new window when a disc is inserted
-├── series-cleanup.ps1     # Series cleanup utility
 ├── CHANGELOG.md           # Release history
 ├── Roadmap.md             # Open feature requests and backlog
 ├── CLAUDE.md              # Development notes
