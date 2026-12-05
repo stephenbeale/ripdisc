@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-05 - series-cleanup.ps1 Retired
+
+### Removed
+- `series-cleanup.ps1`, from the first commit. It only handled disc folders named like `Show-S01 D01` with the season in the folder name, and renamed every mp4 in the season folder to a bare `S01E01.mp4` without asking, a manifest or an undo: on a folder that was already tidy (titled `S01E01 - <title>` files with Jellyfin artwork) it would have dropped the episode titles and left the artwork unmatched. Use `rename-series.ps1` (dry run by default, manifest and `undo-rename.ps1`).
+
 ## 2026-11-27 - Music Offer Skips Drives a ripaudio Window Has Just Picked
 
 ### Fixed
