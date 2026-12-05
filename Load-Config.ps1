@@ -560,6 +560,144 @@ if (-not (Test-Path $configFilePath)) {
     Write-Host "" -ForegroundColor Yellow
 }
 
+# ========== OPTICAL DRIVES FROM WINDOWS (fast, safe mid-rip) ==========
+# Optical drives and whether each holds a disc, shaped like Win32_CDROMDrive rows (Drive,
+# MediaLoaded, VolumeName) so callers and test seams need not change. Win32_CDROMDrive
+# itself asks every drive's hardware and waits behind a drive MakeMKV is ripping:
+# 2026-11-29, with D: mid-rip it took 13-25 s, so every 5 s bounded call timed out and the
+# run said "no other drive holds a DVD or Blu-ray" with a DVD sitting in G:. Win32_LogicalDisk
+# (DriveType 5 = optical) answered in ~0.3 s then - but not always: 2026-12-01, with MakeMKV
+# retrying unreadable sectors on D:, Win32_LogicalDisk timed out (5 s, "A general error
+# occurred") three times running and the run again said "no other drive holds a DVD or
+# Blu-ray" with Extras Disc 2 in G:. Any query covering every drive waits behind the one
+# being read. So each optical drive is asked on its own, all at once, with a time limit:
+# G: answered in 0.15 s while D: was stuck. A drive that does not answer in time is being
+# read, so it counts as holding a disc (MediaLoaded = $true, no name, Unanswered = $true).
+# The letters come from DriveInfo.GetDrives(), which never touches a disc (~0.1 s).
+# Throws when the drives cannot be listed at all; callers catch. -Roots / -Probe are seams.
+function Get-OpticalDriveMedia {
+    param([int]$TimeoutSec = 4, [string[]]$Roots = $null, [scriptblock]$Probe = $null)
+    if ($null -eq $Roots) {
+        $Roots = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'CDRom' } | ForEach-Object { $_.Name })
+    }
+    $Roots = @($Roots | Where-Object { $_ })
+    if ($Roots.Count -eq 0) { return @() }
+    if ($null -eq $Probe) {
+        if (-not ('RipDiscDriveProbe' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Threading.Tasks;
+public static class RipDiscDriveProbe {
+    // "1|label" = disc, "0|" = no disc, "?|" = did not answer within timeoutMs
+    public static string[] Probe(string[] roots, int timeoutMs) {
+        var tasks = new Task<string>[roots.Length];
+        for (int i = 0; i < roots.Length; i++) {
+            string root = roots[i];
+            tasks[i] = Task.Run(() => {
+                var d = new DriveInfo(root);
+                if (!d.IsReady) return "0|";
+                string label = "";
+                try { label = d.VolumeLabel; } catch { }
+                return "1|" + label;
+            });
+        }
+        try { Task.WaitAll(tasks, timeoutMs); } catch { }
+        var result = new string[roots.Length];
+        for (int i = 0; i < roots.Length; i++) {
+            result[i] = tasks[i].Status == TaskStatus.RanToCompletion ? tasks[i].Result : "?|";
+        }
+        return result;
+    }
+}
+'@
+        }
+        $Probe = { param($r, $ms) [RipDiscDriveProbe]::Probe([string[]]$r, $ms) }
+    }
+    $answers = @(& $Probe $Roots ($TimeoutSec * 1000))
+    return @(for ($i = 0; $i -lt $Roots.Count; $i++) {
+        $a = "$($answers[$i])"
+        $state = if ($a.Length -gt 0) { $a.Substring(0, 1) } else { '?' }
+        [pscustomobject]@{
+            Drive       = "$($Roots[$i])".TrimEnd('\').ToUpper()
+            MediaLoaded = ($state -ne '0')
+            VolumeName  = $(if ($a.Length -gt 2) { $a.Substring(2) } else { "" })
+            Unanswered  = ($state -eq '?')
+        }
+    })
+}
+
+# ========== ANYTHING TO RIP? (before the first question) ==========
+# 2026-11-27: two runs asked for the output drive and library, then stopped: once D: was
+# empty, once D: was busy with another rip and no other drive held a disc. This answers
+# "is there a disc in a drive that is not already being ripped?" from Windows alone, in
+# well under a second, before anything is asked. It counts, it never reads a disc:
+#   Loaded = drives Windows says hold a disc
+#   Busy   = rips running: makemkvcon "mkv" processes (their drive letter is not known here,
+#            only how many) plus drives cyanrip is ripping or a rip-audio.ps1 window claimed
+#   Free   = Loaded - Busy (never below 0)
+# Known = $false when Windows could not be asked; callers then carry on as before.
+# -Drives (objects with Drive, MediaLoaded), -MkvRipCount, -AudioBusyLetters are test seams.
+function Get-FreeDiscSummary {
+    param(
+        [object[]]$Drives = $null,
+        [object]$MkvRipCount = $null,
+        [string[]]$AudioBusyLetters = $null,
+        [string]$ClaimDir = (Join-Path $env:LOCALAPPDATA 'RipTools\drive-claims')
+    )
+    $result = [pscustomobject]@{ Known = $false; Loaded = 0; Busy = 0; Free = 0; LoadedLetters = @() }
+    if ($null -eq $Drives) {
+        try { $Drives = @(Get-OpticalDriveMedia) } catch { return $result }
+    }
+    $Drives = @($Drives | Where-Object { $_ -and "$($_.Drive)" -match '^[A-Za-z]:$' })
+    if ($Drives.Count -eq 0) { return $result }
+    $loaded = @($Drives | Where-Object { $_.MediaLoaded } | ForEach-Object { "$($_.Drive)".ToUpper() } | Sort-Object -Unique)
+
+    if ($null -eq $MkvRipCount) {
+        $MkvRipCount = 0
+        try {
+            $MkvRipCount = @(Get-CimInstance Win32_Process -Filter "Name = 'makemkvcon64.exe' OR Name = 'makemkvcon.exe'" -ErrorAction Stop -OperationTimeoutSec 5 |
+                Where-Object { "$($_.CommandLine)" -match '\smkv\s' }).Count
+        } catch { }
+    }
+    if ($null -eq $AudioBusyLetters) {
+        $AudioBusyLetters = @()
+        try {
+            foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'cyanrip.exe'" -ErrorAction Stop -OperationTimeoutSec 5)) {
+                if ("$($p.CommandLine)" -cmatch '(?:^|\s)-d\s+"?([A-Za-z]):?') { $AudioBusyLetters += "$($Matches[1].ToUpper()):" }
+            }
+        } catch { }
+        # Claims whose owner process is still alive (rip-audio.ps1 claims a drive when picked)
+        if (Test-Path -LiteralPath $ClaimDir) {
+            foreach ($f in @(Get-ChildItem -LiteralPath $ClaimDir -Filter '*.claim' -File -ErrorAction SilentlyContinue)) {
+                $ownerLine = @(Get-Content -LiteralPath $f.FullName -ErrorAction SilentlyContinue) | Where-Object { $_ -match '^Pid=(\d+)$' } | Select-Object -First 1
+                if ($ownerLine -and $ownerLine -match '^Pid=(\d+)$' -and (Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue) -and $f.BaseName -match '^[A-Za-z]$') {
+                    $AudioBusyLetters += "$($f.BaseName.ToUpper()):"
+                }
+            }
+        }
+    }
+    # Only audio rips on drives that hold a disc count (a stale letter must not hide a free disc)
+    $audioBusy = @($AudioBusyLetters | ForEach-Object { "$_".ToUpper() } | Sort-Object -Unique | Where-Object { $loaded -contains $_ })
+
+    $result.Known = $true
+    $result.Loaded = $loaded.Count
+    $result.LoadedLetters = $loaded
+    $result.Busy = [int]$MkvRipCount + $audioBusy.Count
+    $result.Free = [Math]::Max(0, $result.Loaded - $result.Busy)
+    return $result
+}
+
+# Message for Get-FreeDiscSummary when nothing can be ripped, or "" when something can
+# (or Windows could not be asked).
+function Get-NothingToRipMessage {
+    param($Summary)
+    if (-not $Summary -or -not $Summary.Known -or $Summary.Free -gt 0) { return "" }
+    if ($Summary.Loaded -eq 0) { return "No disc in any drive - nothing to rip." }
+    $n = $Summary.Busy
+    return "Every disc in a drive ($($Summary.LoadedLetters -join ', ')) is already being ripped ($n rip$(if ($n -ne 1) { 's' }) running) - nothing new to rip."
+}
+
 # ========== VALIDATION ==========
 if (-not $script:Config_MakeMkvPath) {
     Write-Host "`nERROR: MakeMKV (makemkvcon64.exe) not found." -ForegroundColor Red

@@ -615,11 +615,46 @@ try {
     $continueText = Get-Content -LiteralPath $continuePath -Raw
     Assert-True ($continueText -match 'Invoke-SeriesEpisodeRename[\s\S]{0,600}-AutoAccept:\$Yes') 'continue-rip.ps1 passes -Yes through as -AutoAccept'
     Assert-True ($continueText -match 'if \(\$Yes\) \{[\s\S]{0,400}Get-AutoStartEpisode[\s\S]{0,600}Write-Log "Start episode chosen automatically') 'continue-rip.ps1 -Yes takes the automatic start episode and logs it instead of prompting'
+    # ---------------------------------------------------------------------------
+    Write-Host "`nNever reuse another disc's episode number (Fred Dibnah, 2026-11-29)" -ForegroundColor Cyan
+
+    $fredSeason = Join-Path $tempRoot 'Series\Fred\Season 1'
+    $fredD1 = Join-Path $fredSeason 'Disc1'
+    $fredD2 = Join-Path $fredSeason 'Disc2'
+    New-Item -ItemType Directory -Path $fredD1, $fredD2 -Force | Out-Null
+    Set-Content -Path (Join-Path $fredD1 'Fred-S01-E01.mp4') -Value 'x'
+    Set-Content -Path (Join-Path $fredD2 'B1_t00.mp4') -Value 'x'
+    Set-Content -Path (Join-Path $fredD1 'Fred-S01-E02.mp4') -Value 'x'
+    Set-Content -Path (Join-Path $fredD2 'C1_t01.mp4') -Value 'x'
+    Assert-Equal 2 (Get-SeriesEarlierDiscMaxEpisode -Directory $fredD2 -Title 'Fred' -Season 1) 'Disc 1 (two episodes) reaches E02, seen from Disc 2'
+    Assert-Equal 2 (Get-SeriesEarlierDiscMaxEpisode -Directory $fredD2 -Title 'Fred (2006)' -Season 1) 'Disc 1 named without the year still counts for "Fred (2006)"'
+    Assert-Equal 0 (Get-SeriesEarlierDiscMaxEpisode -Directory $fredSeason -Title 'Fred' -Season 1) 'not a disc folder: 0'
+    $fredResult = Invoke-SeriesEpisodeRename -Directory $fredD2 -Title 'Fred' -Season 1 -StartEpisode 2 `
+        -ReadInput (New-InputQueue @('')) -GetDuration { param($p) 1745 }
+    Assert-Equal 'B1_t00.mp4=Fred-S01-E03.mp4,C1_t01.mp4=Fred-S01-E04.mp4' (($fredResult.Plan | Sort-Object NewName | ForEach-Object { "$($_.OriginalName)=$($_.NewName)" }) -join ',') 'Disc 2 started at E02 by guess (one per disc) moves on to E03/E04, never a second E02'
+    Assert-True (Test-Path -LiteralPath (Join-Path $fredD1 'Fred-S01-E02.mp4')) 'Disc 1''s E02 untouched'
+    Assert-True (@($script:LogLines | Where-Object { $_ -like '*earlier discs reach E02; start moved from E02 to E03*' }).Count -ge 1) 'the move is logged'
+
+    # A later disc never pushes an earlier one (rename-series moved Disc 1's E02 to E06
+    # because Disc 2 held a wrong E02)
+    $lateSeason = Join-Path $tempRoot 'Series\Late\Season 1'
+    New-Item -ItemType Directory -Path (Join-Path $lateSeason 'Disc1'), (Join-Path $lateSeason 'Disc2') -Force | Out-Null
+    Set-Content -Path (Join-Path $lateSeason 'Disc2\Late-S01-E02.mp4') -Value 'x'
+    Assert-Equal 0 (Get-SeriesEarlierDiscMaxEpisode -Directory (Join-Path $lateSeason 'Disc1') -Title 'Late' -Season 1) 'Disc 2''s numbers do not count for Disc 1'
+
+    Write-Host "`nGet-EarlierSeriesDiscFolders (start-episode hint)" -ForegroundColor Cyan
+    $stage = Join-Path $tempRoot 'Video\Fred'
+    New-Item -ItemType Directory -Path (Join-Path $stage 'Disc1'), (Join-Path $stage 'Season1\Disc2') -Force | Out-Null
+    $early = @(Get-EarlierSeriesDiscFolders -Disc 2 -Roots @((Join-Path $tempRoot 'none'), $stage, (Join-Path $stage 'Season1')))
+    Assert-Equal 1 $early.Count 'only the earlier disc (Disc 1 still in staging) is found, not Disc 2 itself'
+    Assert-Equal 1 $early[0].Disc 'its disc number'
+    $early3 = @(Get-EarlierSeriesDiscFolders -Disc 3 -Roots @($stage, (Join-Path $stage 'Season1')))
+    Assert-Equal '2,1' (($early3 | ForEach-Object { $_.Disc }) -join ',') 'nearest disc first'
 } finally {
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-$total = $script:Passed + $script:Failed
+$total =$script:Passed + $script:Failed
 Write-Host "`n$($script:Passed)/$total passed" -ForegroundColor $(if ($script:Failed) { 'Red' } else { 'Green' })
 if ($script:Failed) { exit 1 }
 exit 0
