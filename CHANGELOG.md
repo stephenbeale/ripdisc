@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-05 - Music Library Offer Skips the Drive Being Ripped
+
+### Fixed
+- **Music library picked during a DVD rip offered the drive being ripped.** Real run: Death Rides a Horse ripping D:, audio CD in G:. The offer said "drives are not checked here" and [R] handed D: to rip-audio.ps1, which warned that D: held DEATH_RIDES. The offer now marks busy drives without asking MakeMKV: the running rip's drive from its log or volume label (`Get-MakeMkvBusyDrives`), plus cyanrip and rip-audio claims. New `Select-MusicOfferDrive` picks a free "Audio CD" drive first (the default drive first). MakeMKV never rips an audio CD, so this holds even when a rip's drive cannot be told. Otherwise it picks a free drive, never a busy one; with every drive busy there is no [R]. Checked live with the rip running: D: found busy from its log, G: offered, ~1 s. Seen working on a real run. Test-AutoVideoDrive 101/101; full suite 26 files pass in Windows PowerShell (in pwsh the existing Test-SeriesEpisodeRename failure remains).
+
 ## 2026-12-05 - Rip ETA: Finish Time on a 24-Hour Clock, Updated Every 10%
 
 ### Changed
