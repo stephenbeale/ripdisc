@@ -650,6 +650,29 @@ try {
     Assert-Equal 1 $early[0].Disc 'its disc number'
     $early3 = @(Get-EarlierSeriesDiscFolders -Disc 3 -Roots @($stage, (Join-Path $stage 'Season1')))
     Assert-Equal '2,1' (($early3 | ForEach-Object { $_.Disc }) -join ',') 'nearest disc first'
+
+    Write-Host "`nMissing episode numbers point at -Renumber (The Detectives, 2026-12-01)" -ForegroundColor Cyan
+    Assert-Equal '1' ((Get-SeriesEpisodeGaps -Taken @(2, 3, 4, 5, 6, 7) -StartEpisode 1) -join ',') 'E01 deleted by hand: E01 is the gap'
+    Assert-Equal '3,5' ((Get-SeriesEpisodeGaps -Taken @(1, 2, 4, 6) -StartEpisode 1) -join ',') 'holes in the middle'
+    Assert-Equal '' ((Get-SeriesEpisodeGaps -Taken @(1, 2, 3) -StartEpisode 1) -join ',') 'no gap when the numbers run on'
+    Assert-Equal '' ((Get-SeriesEpisodeGaps -Taken @() -StartEpisode 1) -join ',') 'no named files, no gap'
+    Assert-Equal '' ((Get-SeriesEpisodeGaps -Taken @(5, 6) -StartEpisode ([int]::MaxValue)) -join ',') 'unknown start: no leading gap'
+
+    $detDir = Join-Path $tempRoot 'Series\Det\Disc1'
+    New-Item -ItemType Directory -Path $detDir -Force | Out-Null
+    2..4 | ForEach-Object { Set-Content -LiteralPath (Join-Path $detDir ('Det-S01-E{0:D2}.mp4' -f $_)) -Value 'x' }
+    $detOut = @(Invoke-SeriesEpisodeRename -Directory $detDir -Title 'Det' -Season 1 -StartEpisode 1 `
+        -ReadInput (New-InputQueue @('y')) -GetDuration { param($p) 1740 } 6>&1 | ForEach-Object { "$_" }) -join "`n"
+    Assert-True ($detOut -match 'Missing: E01 \(the named files run E02-E04\)') 'the run names the missing E01'
+    Assert-True ($detOut -match '-Renumber') 'and points at -Renumber'
+    Assert-True (Test-Path -LiteralPath (Join-Path $detDir 'Det-S01-E02.mp4')) 'nothing is renamed by the hint'
+
+    $laterDir = Join-Path $tempRoot 'Series\Later\Disc2'
+    New-Item -ItemType Directory -Path $laterDir -Force | Out-Null
+    5..6 | ForEach-Object { Set-Content -LiteralPath (Join-Path $laterDir ('Later-S01-E{0:D2}.mp4' -f $_)) -Value 'x' }
+    $laterOut = @(Invoke-SeriesEpisodeRename -Directory $laterDir -Title 'Later' -Season 1 -StartEpisode 1 `
+        -ReadInput (New-InputQueue @('y')) -GetDuration { param($p) 1740 } 6>&1 | ForEach-Object { "$_" }) -join "`n"
+    Assert-True ($laterOut -notmatch 'Missing:') 'Disc 2 with no earlier disc renamed: E05-E06 are not "missing E01-E04"'
 } finally {
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
