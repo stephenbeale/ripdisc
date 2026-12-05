@@ -895,6 +895,16 @@ function Invoke-SeriesRenamePlan {
     return [pscustomobject]@{ Renamed = $renamed; Skipped = $skipped }
 }
 
+# Episode numbers missing between -StartEpisode and the highest already-named episode
+# (E01 deleted by hand, E02-E07 left). Empty when the numbers run on without a hole.
+function Get-SeriesEpisodeGaps {
+    param([int[]]$Taken = @(), [int]$StartEpisode = 1)
+    $nums = @($Taken | Sort-Object -Unique)
+    if ($nums.Count -eq 0) { return @() }
+    $from = [math]::Min($StartEpisode, $nums[0])
+    return @($from..$nums[-1] | Where-Object { $nums -notcontains $_ })
+}
+
 # Step 3 entry point for plain -Series. Works on the files in $Directory (the DiscN
 # folder) and leaves them there.
 # Highest episode number already on an EARLIER disc of this season (lower disc number),
@@ -1017,6 +1027,20 @@ function Invoke-SeriesEpisodeRename {
     if ($candidates.Count -eq 0) {
         Write-Host "  No files to rename" -ForegroundColor Gray
         Write-Log "Series rename: no files to rename in $Directory"
+        # Already-named episodes with a hole (E01 deleted, E02-E07 left): say so, or the run
+        # just looks stuck. Only -Renumber shifts files that already have final names.
+        # A hole before the first named file only counts when the start is known: Disc 1 /
+        # a folder that is not a disc, or a start set by the earlier discs. On a later disc
+        # whose earlier discs are not renamed, E05-E06 alone are not "missing E01-E04".
+        $gapStart = if ($disc -le 1 -or $earlierMax -gt 0) { $StartEpisode } else { [int]::MaxValue }
+        $gaps = @(Get-SeriesEpisodeGaps -Taken $takenEpisodes -StartEpisode $gapStart)
+        if ($gaps.Count -gt 0) {
+            $sorted = @($takenEpisodes | Sort-Object -Unique)
+            $missing = ($gaps | ForEach-Object { 'E{0:D2}' -f $_ }) -join ', '
+            Write-Host ("  Missing: {0} (the named files run E{1:D2}-E{2:D2}). Files already named keep their numbers;" -f $missing, $sorted[0], $sorted[-1]) -ForegroundColor Yellow
+            Write-Host "  to close the gap, re-run rename-series.ps1 with -Renumber (preview first, then add -Apply)" -ForegroundColor Yellow
+            Write-Log "Series rename: episode numbers missing in ${Directory}: $missing"
+        }
         return [pscustomobject]@{ Renamed = 0; Skipped = 0; Declined = $false; ManifestPath = $null; Plan = @(); DryRun = [bool]$DryRun }
     }
 

@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-05 - Series Rename Names Missing Episode Numbers
+
+### Added
+- When every file in a disc folder already has its final `S##-E##` name but numbers are missing (E01 deleted by hand, E02-E07 left), the `-Series` rename and `rename-series.ps1` now say `Missing: E01 (the named files run E02-E07)` and point at `rename-series.ps1 -Renumber` instead of just "No files to rename". Nothing is renamed by the hint. A later disc whose earlier discs are not renamed does not count E01-E04 as missing. New `Get-SeriesEpisodeGaps`; Test-SeriesEpisodeRename 188/188.
+
 ## 2026-12-05 - Music Library Offer Skips the Drive Being Ripped
 
 ### Fixed
