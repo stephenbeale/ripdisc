@@ -1627,6 +1627,26 @@ function Get-MakeMkvBusyDrives {
     })
 }
 
+# Which drive the music-library offer hands to ripaudio while another MakeMKV rip runs.
+# -WinDrives are Get-WindowsOpticalDrives rows with Busy already set. A free drive whose
+# Windows label is "Audio CD" wins (the default drive first); MakeMKV can never be ripping
+# an audio CD, so that holds even when a rip's drive could not be told. Else the default
+# drive if free, else the first free drive (ripaudio then says what is in it). Letter is ""
+# when every drive is busy - never offer a busy drive.
+function Select-MusicOfferDrive {
+    param([object[]]$WinDrives = @(), [string]$DefaultLetter)
+    $all = @($WinDrives | Where-Object { $_ })
+    $free = @($all | Where-Object { -not $_.Busy })
+    $freeAudio = @($free | Where-Object { $_.DiscName -eq 'Audio CD' } | ForEach-Object { $_.Letter })
+    $letter = if ($freeAudio -contains $DefaultLetter) { $DefaultLetter }
+        elseif ($freeAudio.Count -gt 0) { $freeAudio[0] }
+        elseif ($all.Count -eq 0) { $DefaultLetter }   # Windows could not be asked: as before
+        elseif (@($free | Where-Object { $_.Letter -eq $DefaultLetter }).Count -gt 0) { $DefaultLetter }
+        elseif ($free.Count -gt 0) { $free[0].Letter }
+        else { "" }
+    return [pscustomobject]@{ Letter = $letter; IsAudio = ($freeAudio -contains $letter); FreeAudio = $freeAudio }
+}
+
 # MakeMKV numbers the connected drives disc:0..N-1. When every drive but one is being ripped
 # and each rip's index is known, the free drive's index is the one number left - no MakeMKV
 # query needed (it would wait behind the running rips). Returns -1 when that cannot be told
@@ -2364,17 +2384,46 @@ $script:TargetDriveName = ""
 # away. Skipped while another MakeMKV is running (never probe drives mid-rip) - the normal
 # path below, with its own guard, still covers that case.
 $preMkvRunning = @(Get-Process -Name "makemkvcon64", "makemkvcon" -ErrorAction SilentlyContinue).Count -gt 0
-# Music library picked while another rip runs: still offer ripaudio, without probing any
-# drive (2026-11-24: Music picked during a DVD rip went straight to a MakeMKV lookup that
-# waited behind that rip and timed out). ripaudio checks the drive itself.
+# Music library picked while another rip runs: still offer ripaudio, without a MakeMKV query
+# (2026-11-24: Music picked during a DVD rip went straight to a MakeMKV lookup that waited
+# behind that rip and timed out). The drive offered must not be the one being ripped
+# (2026-12-05: Death Rides a Horse ripping D:, audio CD in G:, and [R] handed D: to
+# ripaudio). Which drive each rip uses comes from its log / the volume label
+# (Get-MakeMkvBusyDrives), cyanrip and ripaudio claims as in the normal path; the disc
+# labels come from Windows' bounded per-drive query, the same one the next-free-drive
+# check below uses. No disc is read.
 if ($DriveIndex -lt 0 -and $preMkvRunning -and $script:MusicLibraryChosen) {
     $ripAudioDir = Get-RipAudioDir
     if ($ripAudioDir) {
+        $musicDrives = @(Get-WindowsOpticalDrives)
+        $musicRips = @(Get-MakeMkvRips)
+        $musicMkvBusy = @(Get-MakeMkvBusyDrives -Rips $musicRips -LogDir (Join-Path $script:Config_TempRoot 'logs') -WinDrives $musicDrives |
+            Where-Object { $_.Letter } | ForEach-Object { $_.Letter })
+        $musicAudioBusy = @(@(Get-CyanripBusyDrives) + @(Get-RipDriveClaimLetters) | Sort-Object -Unique)
+        foreach ($w in $musicDrives) { if (($musicMkvBusy + $musicAudioBusy) -contains $w.Letter) { $w.Busy = $true } }
+        $pick = Select-MusicOfferDrive -WinDrives $musicDrives -DefaultLetter $driveLetter
         Write-Host "`nThat is a music library. Ripping a music CD? ripaudio does those (ripdisc only rips DVDs / Blu-rays)." -ForegroundColor Cyan
-        Write-Host "  (Another MakeMKV rip is running, so drives are not checked here.)" -ForegroundColor DarkGray
-        Write-Host "  [R] Rip a CD in $driveLetter with rip-audio.ps1 now" -ForegroundColor White
+        foreach ($l in @($musicMkvBusy | Sort-Object -Unique)) {
+            $label = @($musicDrives | Where-Object { $_.Letter -eq $l -and $_.DiscName } | ForEach-Object { " [$($_.DiscName)]" }) -join ''
+            Write-Host "  $l$label is being ripped by MakeMKV." -ForegroundColor DarkGray
+        }
+        foreach ($l in @($musicAudioBusy | Where-Object { $musicMkvBusy -notcontains $_ })) {
+            Write-Host "  $l is already being ripped by ripaudio." -ForegroundColor DarkGray
+        }
+        if ($musicRips.Count -gt @($musicMkvBusy | Sort-Object -Unique).Count) {
+            Write-Host "  (Another MakeMKV rip is running on a drive that could not be told; an audio CD drive is never that one.)" -ForegroundColor DarkGray
+        }
+        if ($pick.FreeAudio.Count -gt 1) {
+            Write-Host "  Audio CDs in: $($pick.FreeAudio -join ', ') - run ripaudio again for the others afterwards" -ForegroundColor DarkGray
+        }
+        if (-not $pick.Letter) {
+            Write-Host "  Every drive is busy - wait for those rips to finish." -ForegroundColor Yellow
+        } else {
+            $what = if ($pick.IsAudio) { "the audio CD in $($pick.Letter)" } else { "a CD in $($pick.Letter)" }
+            Write-Host "  [R] Rip $what with rip-audio.ps1 now" -ForegroundColor White
+        }
         Write-Host "  Enter: carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
-        if ("$(Read-Host 'Choice')".Trim().ToUpper() -eq 'R') { Start-RipAudioAndExit -DriveLetter $driveLetter -RipAudioDir $ripAudioDir }
+        if ("$(Read-Host 'Choice')".Trim().ToUpper() -eq 'R' -and $pick.Letter) { Start-RipAudioAndExit -DriveLetter $pick.Letter -RipAudioDir $ripAudioDir }
     }
 }
 if ($DriveIndex -lt 0 -and -not $preMkvRunning) {

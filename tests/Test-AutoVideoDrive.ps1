@@ -26,7 +26,7 @@ function Import-FunctionFromScript {
     return $fn.Extent.Text
 }
 
-foreach ($name in @('Get-OtherDiscDrives', 'Select-AutoVideoDrive', 'Get-DisconnectedOpticalDrives', 'Get-WindowsOpticalDrives', 'Get-AudioCdShortcutDrive', 'Get-CyanripBusyDrives', 'Get-RipDriveClaimLetters')) {
+foreach ($name in @('Get-OtherDiscDrives', 'Select-AutoVideoDrive', 'Get-DisconnectedOpticalDrives', 'Get-WindowsOpticalDrives', 'Get-AudioCdShortcutDrive', 'Get-CyanripBusyDrives', 'Get-RipDriveClaimLetters', 'Select-MusicOfferDrive', 'Get-MakeMkvBusyDrives')) {
     . ([scriptblock]::Create((Import-FunctionFromScript -ScriptPath $ripDiscPath -FunctionName $name)))
 }
 . ([scriptblock]::Create((Import-FunctionFromScript -ScriptPath (Join-Path $repoRoot 'Load-Config.ps1') -FunctionName 'Test-MusicLibraryFolder')))
@@ -271,6 +271,33 @@ try {
     Assert-Equal 0 @(Get-RipDriveClaimLetters -Dir (Join-Path $claimDir 'none')).Count 'no claim folder: nothing claimed'
 } finally { Remove-Item -LiteralPath $claimDir -Recurse -Force -ErrorAction SilentlyContinue }
 Assert-Equal $true ($ripText3.Contains('@(Get-CyanripBusyDrives) + @(Get-RipDriveClaimLetters)')) 'the music offer treats claimed drives as busy'
+
+Write-Host "`nMusic library while another MakeMKV rip runs (never offer the busy drive)" -ForegroundColor Cyan
+# 2026-12-05 live: Death Rides a Horse ripping D:, audio CD in G:, [R] handed D: to ripaudio
+$w = { param($l, $n, $b = $false) [pscustomobject]@{ Letter = $l; Name = 'GP75N'; DiscName = $n; Busy = $b } }
+$p = Select-MusicOfferDrive -WinDrives @((& $w 'D:' 'DEATH_RIDES' $true), (& $w 'G:' 'Audio CD')) -DefaultLetter 'D:'
+Assert-Equal 'G:' $p.Letter 'default D: is being ripped: the audio CD in G: is offered'
+Assert-Equal $true $p.IsAudio 'G: is offered as the audio CD'
+$p = Select-MusicOfferDrive -WinDrives @((& $w 'D:' 'DEATH_RIDES'), (& $w 'G:' 'Audio CD')) -DefaultLetter 'D:'
+Assert-Equal 'G:' $p.Letter 'rip drive not told: the audio CD still wins (MakeMKV never rips an audio CD)'
+$p = Select-MusicOfferDrive -WinDrives @((& $w 'D:' 'Audio CD'), (& $w 'G:' 'Audio CD'), (& $w 'F:' 'FILM' $true)) -DefaultLetter 'D:'
+Assert-Equal 'D:' $p.Letter 'default drive holds a free audio CD: it is offered first'
+Assert-Equal 'D:,G:' ($p.FreeAudio -join ',') 'both free audio CDs are listed'
+$p = Select-MusicOfferDrive -WinDrives @((& $w 'D:' 'Audio CD' $true), (& $w 'G:' 'Audio CD')) -DefaultLetter 'D:'
+Assert-Equal 'G:' $p.Letter 'audio CD in D: claimed by ripaudio: G: is offered'
+$p = Select-MusicOfferDrive -WinDrives @((& $w 'D:' 'DEATH_RIDES' $true), (& $w 'G:' '')) -DefaultLetter 'D:'
+Assert-Equal 'G:' $p.Letter 'no audio CD seen: the free drive, never the busy default'
+Assert-Equal $false $p.IsAudio 'an unlabelled drive is not called an audio CD'
+$p = Select-MusicOfferDrive -WinDrives @((& $w 'D:' 'DEATH_RIDES' $true), (& $w 'G:' 'Audio CD' $true)) -DefaultLetter 'D:'
+Assert-Equal '' $p.Letter 'every drive busy: nothing offered'
+$p = Select-MusicOfferDrive -WinDrives @() -DefaultLetter 'D:'
+Assert-Equal 'D:' $p.Letter 'Windows could not be asked: the default drive, as before'
+$busy = @(Get-MakeMkvBusyDrives -Rips @([pscustomobject]@{ Index = 0; OutDir = 'C:\Video\Death Rides a Horse\Disc1' }) -LogFiles @() `
+    -WinDrives @((& $w 'D:' 'DEATH_RIDES_A_HORSE'), (& $w 'G:' 'Audio CD')))
+Assert-Equal 'D:' $busy[0].Letter 'the busy drive is told from its volume label when no log names it'
+$ripText4 = [IO.File]::ReadAllText($ripDiscPath)
+Assert-Equal $false ($ripText4.Contains('drives are not checked here')) 'the music offer no longer skips the busy-drive check'
+Assert-Equal $true ($ripText4.Contains('Start-RipAudioAndExit -DriveLetter $pick.Letter')) 'the music offer during a rip hands over the picked drive, not the default'
 
 Write-Host "`n$script:Passed passed, $script:Failed failed" -ForegroundColor $(if ($script:Failed) { 'Red' } else { 'Green' })
 if ($script:Failed) { exit 1 }
