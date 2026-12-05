@@ -326,12 +326,10 @@ function Show-CoffeeBadge {
         ripdisc   = @("  .---.", " / (o) \", " \     /", "  '---'")
         ripaudio  = @("  .---,", "  |   |", " _|  _|", "(_) (_)")
         Flyweight = @(".-----.", "|o|=|o|", "|o|=|o|", "'-----'")
-        Waffley   = @(".-----.", "| ... |", "'--.--'", "   '/")
     }
     foreach ($p in @(
         @("ripaudio", "Rip audio CDs to FLAC or MP3, fully tagged", "https://github.com/stephenbeale/ripaudio"),
-        @("Flyweight", "Cut, annotate and export YouTube videos", "https://github.com/stephenbeale/flyweight"),
-        @("Waffley", "Language game: vocab, verbs, typing, speaking", "https://waffley.app")
+        @("Flyweight", "Cut, annotate and export YouTube videos", "https://github.com/stephenbeale/flyweight")
     )) {
         $ic = $icons[$p[0]]
         & $row $ic[0] 'DarkGreen' $p[0] 'Green'
@@ -3613,12 +3611,12 @@ function ConvertFrom-MakeMkvProgressLine {
     return $null
 }
 
-# Short human-readable duration: "45s", "12m 03s", "1h 05m"
+# Short human-readable duration, no seconds: "<1m", "12m", "1h 05m"
 function Format-RipDuration {
     param([TimeSpan]$Span)
     if ($Span.TotalHours -ge 1) { return ("{0}h {1:00}m" -f [int][math]::Floor($Span.TotalHours), $Span.Minutes) }
-    if ($Span.TotalMinutes -ge 1) { return ("{0}m {1:00}s" -f [int][math]::Floor($Span.TotalMinutes), $Span.Seconds) }
-    return ("{0}s" -f [int][math]::Floor($Span.TotalSeconds))
+    if ($Span.TotalMinutes -ge 1) { return ("{0}m" -f [int][math]::Floor($Span.TotalMinutes)) }
+    return '<1m'
 }
 
 # Linear ETA from elapsed time and overall percent. $null until there's enough to go on.
@@ -3626,6 +3624,21 @@ function Get-RipEta {
     param([TimeSpan]$Elapsed, [int]$TotalPercent)
     if ($TotalPercent -lt 1 -or $TotalPercent -ge 100) { return $null }
     return [TimeSpan]::FromSeconds($Elapsed.TotalSeconds * (100 - $TotalPercent) / $TotalPercent)
+}
+
+# Time left plus the finish time on a 24-hour local clock, no seconds:
+# "~35m | will finish at about 14:32", "~1h 05m | will finish at about 01:10".
+# A finish on a later day says so: "~40m | will finish at about 00:15 tomorrow".
+function Format-RipEtaText {
+    param([TimeSpan]$Remaining, [datetime]$Now = (Get-Date))
+    $finish = $Now + $Remaining
+    $clock = $finish.ToString('HH:mm')
+    $days = ($finish.Date - $Now.Date).Days
+    if ($days -eq 1) { $clock += ' tomorrow' } elseif ($days -gt 1) { $clock += " in $days days" }
+    $mins = [int][math]::Ceiling($Remaining.TotalMinutes)
+    $left = if ($Remaining.TotalMinutes -lt 1) { '<1m' } elseif ($mins -ge 60) { "{0}h {1:00}m" -f [int][math]::Floor($mins / 60), ($mins % 60) } else { "${mins}m" }
+    $approx = if ($left -eq '<1m') { '' } else { '~' }
+    return "$approx$left | will finish at about $clock"
 }
 
 function Stop-WithError {
@@ -3945,6 +3958,7 @@ $wasKilledForAuth = $false
 $progressStartTime = $null
 $lastProgressKey = ""
 $lastMilestone = 0
+$ripEtaText = "calculating..."
 $mkvOperation = ""
 $mkvAction = ""
 $script:RipBarShown = $false
@@ -3984,6 +3998,7 @@ while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
                 $progressStartTime = $null
                 $lastProgressKey = ""
                 $lastMilestone = 0
+                $ripEtaText = "calculating..."
                 Hide-RipProgressBar
                 Write-Host "  $line" -ForegroundColor Cyan
             }
@@ -4001,18 +4016,23 @@ while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
         if ($progressKey -ne $lastProgressKey) {
             $lastProgressKey = $progressKey
             $elapsed = (Get-Date) - $progressStartTime
-            $eta = Get-RipEta -Elapsed $elapsed -TotalPercent $mkvProgress.Total
-            $etaText = if ($eta) { Format-RipDuration $eta } else { "calculating..." }
+            # Time left and finish time are worked out once per 10% block, not on every
+            # progress line, so they hold still in between.
+            $milestone = [int]([math]::Floor($mkvProgress.Total / 10) * 10)
+            $newBlock = $milestone -gt $lastMilestone -and $milestone -lt 100
+            if ($newBlock) {
+                $eta = Get-RipEta -Elapsed $elapsed -TotalPercent $mkvProgress.Total
+                if ($eta) { $ripEtaText = Format-RipEtaText -Remaining $eta }
+            }
             $activity = if ($mkvOperation) { "MakeMKV - $mkvOperation" } else { "MakeMKV" }
             Write-Progress -Id 1 -Activity $activity `
-                -Status "Total $($mkvProgress.Total)% | Elapsed $(Format-RipDuration $elapsed) | ETA $etaText" `
+                -Status "Total $($mkvProgress.Total)% | Elapsed $(Format-RipDuration $elapsed) | Left $ripEtaText" `
                 -PercentComplete ([math]::Min(100, $mkvProgress.Total)) `
                 -CurrentOperation "Current title $($mkvProgress.Current)%$(if ($mkvAction) { " - $mkvAction" })"
             $script:RipBarShown = $true
-            $milestone = [int]([math]::Floor($mkvProgress.Total / 10) * 10)
-            if ($milestone -gt $lastMilestone -and $milestone -lt 100) {
+            if ($newBlock) {
                 $lastMilestone = $milestone
-                $milestoneText = "MakeMKV $milestone% complete - elapsed $(Format-RipDuration $elapsed), ETA ~$etaText"
+                $milestoneText = "MakeMKV $milestone% complete - elapsed $(Format-RipDuration $elapsed), left $ripEtaText"
                 Hide-RipProgressBar
                 Write-Host "  [$(Get-Date -Format 'HH:mm:ss')] $milestoneText" -ForegroundColor Green
                 Write-Log $milestoneText

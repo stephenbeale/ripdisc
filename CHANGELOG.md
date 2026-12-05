@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-05 - Rip ETA: Finish Time on a 24-Hour Clock, Updated Every 10%
+
+### Changed
+- While MakeMKV rips, the bar and the 10% milestone lines show the time left and the local finish time on a 24-hour clock, no seconds: `Left ~35m | will finish at about 14:32` (was `ETA 28m 13s`, counting down every second). A finish after midnight reads `will finish at about 00:15 tomorrow`.
+- The time left and finish time are worked out once per 10% block (at each milestone line) and stay as they are in between; before the first 10% the bar says `Left calculating...`.
+- Elapsed time on the bar and milestone lines, and the "MakeMKV took" duration, drop seconds: `14m`, `1h 05m`, `<1m` (was `14m 05s`). New `Format-RipEtaText`.
+
+## 2026-12-05 - End Screen: Waffley Removed From the Other-Tools List
+
+### Changed
+- The "More free tools by me" section of the end-of-run box (`rip-disc.ps1` and `continue-rip.ps1`) no longer lists Waffley. It now shows ripaudio and Flyweight. The box is still 72 columns and every row is the same width in Windows PowerShell 5.1 and pwsh.
+
+## 2026-12-05 - series-cleanup.ps1 Retired
+
+### Removed
+- `series-cleanup.ps1`, from the first commit. It only handled disc folders named like `Show-S01 D01` with the season in the folder name, and renamed every mp4 in the season folder to a bare `S01E01.mp4` without asking, a manifest or an undo: on a folder that was already tidy (titled `S01E01 - <title>` files with Jellyfin artwork) it would have dropped the episode titles and left the artwork unmatched. Use `rename-series.ps1` (dry run by default, manifest and `undo-rename.ps1`).
 ## 2026-12-01 - A Drive Being Read No Longer Hides the Others
 
 ### Fixed

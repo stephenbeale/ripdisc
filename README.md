@@ -4,6 +4,8 @@
 
 PowerShell and C# tools for automated DVD and Blu-ray disc ripping using MakeMKV and HandBrake.
 
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support%20RipDisc-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/stephenbeale)
+
 ## Video walkthrough
 
 Watch how to use RipDisc:
@@ -807,7 +809,6 @@ Remove-Item 'C:\Video\recovery_{title}_*.ps1' -Force
 
 ## Additional Tools
 
-- **series-cleanup.ps1** - Utility for cleaning up series naming
 - **rename-series.ps1** - Renames series that are ALREADY ripped on disk; dry run by default, `-Apply` to rename. Full usage in [rename-series.ps1](#rename-seriesps1-rename-series-already-ripped-on-disk) below.
 - **continue-rip.ps1** - Resume failed rips from a specific step
 - **undo-rename.ps1** - Reverses a plain `-Series` rename using the Disc folder's `rename-manifest.csv` (see [TV series episode naming](#tv-series-episode-naming--series) above). A copy is placed in every Disc folder automatically; the repo-root copy takes an explicit `-ManifestPath`
@@ -913,7 +914,6 @@ ripdisc/
 ├── SeriesRetroRename.ps1  # Folder discovery/orchestration for rename-series.ps1 (dot-sourced)
 ├── undo-rename.ps1        # Reverses a -Series rename from a rename-manifest.csv
 ├── watch-drives.ps1       # Opens rip-disc.ps1 in a new window when a disc is inserted
-├── series-cleanup.ps1     # Series cleanup utility
 ├── CHANGELOG.md           # Release history
 ├── Roadmap.md             # Open feature requests and backlog
 ├── CLAUDE.md              # Development notes
@@ -931,6 +931,12 @@ ripdisc/
 ## Contributing
 
 New features are added to the PowerShell scripts first. The C# version should be updated to match when possible.
+
+## Support
+
+RipDisc is free and open source. If it has saved you hours of ripping and renaming, a coffee helps keep it going, and is much appreciated but never expected.
+
+<a href="https://buymeacoffee.com/stephenbeale"><img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=&slug=stephenbeale&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff" alt="Buy me a coffee" height="48"></a>
 
 ## License
 

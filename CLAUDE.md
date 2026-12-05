@@ -19,6 +19,61 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
+### 2026-12-02 - Why no resume prompt or clock ETA, partial-save PR #216, combined branch (main = 3a2df27 at start)
+
+**Why the user saw no "continue unfinished rip" prompt and no clock-time ETA:** both are finished but sit in unmerged PRs (#213 resume, #211 ETA clock). Real rips run from the main checkout, which is on `fix/no-disc-guard` (#208) and has neither. Rips started before #213 have no ticket, so they are never offered for resume.
+
+**PR #216 opened** (`fix/partial-makemkv-save`, worktree `ripdisc-partial-save`). Trigger: Extras S2 Disc 1 on 2026-12-01, MakeMKV saved 3 of 6 episodes (t00, t01, t03) and they were silently encoded as E01-E03 (the third is really episode 4). Now Step 1 reads "N titles saved, M failed" (`Get-MakeMkvSaveSummary`, `Get-PartialRipWarning`, `Read-PartialRipChoice` in Load-Config.ps1), beeps, names the failed titles and asks [C] carry on / [S] stop. Also applies after a stuck-sector watchdog kill (total from "Saving N titles"; the newest file is named as probably cut short and kept). Part-written files of failed titles become `.mkv.failed`. The end screen shows INCOMPLETE DISC. There is no in-place [R]etry: S, then rerun. Test-PartialMakeMkvSave 26/26 in powershell.exe and pwsh; the branch's other test files pass (Test-SeriesRetroRename took ~7 min because encodes were using the CPU; it timed out at 150 s first, then 157/157); Test-OutputDriveAndGenre not run. **Not seen on a real damaged disc.**
+
+**Local combined branch (NOT pushed):** `integration/open-prs` in worktree `ripdisc-combined` = origin/main + all seven open PRs, merged in order #208, #210, #211, #212, #214, #213, #216. Conflicts: CHANGELOG.md and CLAUDE.md (union merge, so CHANGELOG entries there are not newest-first), rip-disc.ps1 (#213 vs #212: kept both, unfinished-rip check first, then the numeric-title question), Load-Config.ps1 (#216 vs #212: both functions kept). Edited scripts parse. **The full suite was still running at session close: result unknown, do not claim a pass.** `ripdisc-config.json` not copied there yet.
+
+**Done on F: late on 2026-12-01 (user's request):** Extras Season 0 files `Extras-S02-E06/E07.mp4` renamed to `Extras-S02-D2-Extra10/Extra11.mp4`; `F:\Series\Extras\Season 2\Disc1` renamed to `Disc1-partial`. Disc 1 still needs re-ripping (clean the disc, preferably drive G:). In Disc1-partial, E03 is really episode 4, and episodes 3, 5, 6 are missing.
+
+**Uncommitted in the main checkout (left alone):** SeriesEpisodes.ps1 and tests/Test-SeriesEpisodeRename.ps1 ("Missing: E01..." gap hint); untracked `ripdisc-config.json.bak-20261029`. Live jobs at ~07:20: MakeMKV Sanjuro (D:) and The Hidden Fortress (G:); HandBrake via continue-rip for Throne of Blood and Seven Samurai to E:. Open feature PRs #208, #210, #211, #212, #213, #214, #216 are all unmerged; no release tagged.
+
+### 2026-12-02 - NEXT SESSION items
+
+1. Run/check the full suite on `ripdisc-combined` if its result was not seen (baseline 0 failures); run Test-OutputDriveAndGenre only when no rip is running.
+2. User decision pending: (a) merge all seven PRs (recommended) and switch the main checkout to main once rips finish, keeping the uncommitted gap changes; (b) copy ripdisc-config.json to ripdisc-combined and try it on real discs first; (c) merge only #208, #211, #213. #210 goes with ripaudio #182.
+3. Re-rip Extras Season 2 Disc 1 and fix numbering.
+4. Real-disc checks per PR, including #216's, then v1.1.0.
+5. Decide the fate of the uncommitted gap-hint changes; F:\Series\4\Disc1 cleanup (ask first).
+6. Carry forward the 2026-12-01 and older lists.
+
+### 2026-12-01 - Five feature PRs open, none merged (#208, #211, #212, #213, #214) plus end-screen #210; main = b8e42f7
+
+**Decision (user):** PRs only; merge each after a real-disc test. No tag, no GitHub release. Everything below is **NOT yet run on a real disc** unless stated. Each PR lives in its own sibling worktree (kept in place; the user tests from them). The main checkout stayed on `fix/no-disc-guard` with uncommitted `SeriesEpisodes.ps1` / `tests/Test-SeriesEpisodeRename.ps1` changes (a "Missing: E01..." gap message via `Get-SeriesEpisodeGaps`, origin unknown, not committed, stashed or touched) and the untracked `ripdisc-config.json.bak-20261029`.
+
+**#212 `fix/numeric-series-title` (`..\ripdisc-numeric-title`, e21c0fa):** a real `.\rip-disc.ps1 -Series 4` (Detectives season 4) bound 4 to `-title` (`-Series` is a switch), skipped title discovery and ripped to `F:\Series\4` as `4-S01-E01`. New `Resolve-NumericSeriesTitle` (Load-Config.ps1) asks [S] Season N + find the title (Enter) / [T] keep as title / [A] abort, before the drive prompts; with `-Season` given the choice is [F] find title. Test-NumericSeriesTitle 14/14.
+
+**#211 `feature/rip-eta-clock` (`..\ripdisc-eta-clock`, ddf9a6e):** ETA shown as a 24-hour finish time, "ETA ~18:58 (27m left)" ("tomorrow" past midnight), elapsed without seconds (`Format-RipEtaText`). An earlier session left it uncommitted; committed today. Test-MakeMkvProgress 30/30. Noticed: the first 10% milestone fires during the disc scan ("10% complete, ETA ~1m 12s" at 8 s); idea only, not done.
+
+**#213 `feature/rip-resume-prompt` (`..\ripdisc-resume`, 5577b70):** rip tickets in `%LOCALAPPDATA%\RipTools\rip-tickets` (new `RipTickets.ps1`, shared by rip-disc.ps1 and continue-rip.ps1). Written at Step 1, updated per step / MakeMKV milestone / encode file (`PartialFile`), deleted on a normal end (queue mode too); continue-rip removes it on success. The next run asks before the output-drive prompt (no drive access): [C] continue (continue-rip `-FromStep handbrake/organize/open` via `Get-ContinueRipCommand -AsParams` splat, or rip-disc again for Step 1 with "put the disc back in"), [D] discard (no files touched), [S] skip. Only the half-written MP4 written after the ticket marked it is deleted. Live owners (pid + start time) are never offered. Skipped when input is redirected or `RIPDISC_SKIP_RESUME_CHECK=1`. Also in this PR: typed words (3+ chars) at "Pick a title" run a search (offline they become the title). Test-RipTickets 47/47 (both shells), Test-TitleSuggestions 115/115. Rips interrupted before this change have no ticket. Trigger: the Detectives 19:20 / 19:22 runs left MKVs in `C:\Video\The Detectives\Season3\Disc1`, logs with no end marker.
+
+**#214 `fix/eject-when-skipping` (`..\ripdisc-eject-skip`, d19ce4c):** "[3] Continue with existing files" skipped the eject (it lived inside the rip block). Eject now runs on both paths, not with `-NoEject` or an empty drive. Test-EjectAfterSkip 6/6 (fails on old main).
+
+**#208 `fix/no-disc-guard` (main checkout, now c524e2b, pushed):** `Win32_LogicalDisk` (DriveType 5) timed out 3 x 5 s ("general error") while MakeMKV retried bad sectors on D: (Extras S2 disc 1, MEDIUM ERROR / READ OF SCRAMBLED SECTOR), so a second run said "D: is busy ... no other drive holds a DVD or Blu-ray" with Extras Disc 2 in G:. `Get-OpticalDriveMedia` now probes each optical drive on its own, in parallel, through a C# Task helper (`RipDiscDriveProbe`, Add-Type) with a 4 s limit; letters come from `DriveInfo.GetDrives()`; an unanswered drive counts as MediaLoaded with `Unanswered` true. Live: both drives with labels, ~0.2 s per call, ~2.7 s on the first (compile). Test-NoDiscGuard 37/37, Test-AutoVideoDrive 88/88. Still owed: a real second-window run picking G: while D: rips (and the earlier unticked boxes: all drives empty, explicit empty `-Drive`).
+
+**End screens:** ripdisc #210 (drops Waffley) open; ripaudio #182 drops Waffley AND ripdisc (only Flyweight left; a single entry needs a leading comma `,@(...)`), pushed 62ec756, all five ripaudio scripts render 72 wide. Merge #182 together with #210.
+
+**Release-manager check:** proposed v1.1.0 (last release v1.0.0 on 2026-03-11, 126 commits since). The combined tree of #208, #210-#214 on origin/main b8e42f7: 28 test files, 0 failures (baseline main 24 files, 0 failures). Test-OutputDriveAndGenre NOT run (it runs the real script to MakeMKV's drive lookup and hangs while a real rip runs; one hung run was killed). Earlier failures on the resume branch (Test-DiscoveryScan 4 fails, Sanitization 48/49, SeriesRetroRename no result line) did not reproduce on the combined tree, probably caused by the live rips; re-run when idle. Release notes draft and owed-check list: `C:\Users\sjbeale\.claude\agent-memory\release-manager\`.
+
+**Why "an older version" runs:** the user runs from the main checkout on `fix/no-disc-guard`; local main is behind origin/main; today's work is in sibling worktrees. To try a PR before merge, run from its worktree folder after copying `ripdisc-config.json` there (git-ignored).
+
+**Answered, no code:** "Title #2 (2:51:35) was skipped due to navigation error" is MakeMKV's own wording for a play-all title whose navigation is deliberately broken (copy protection); harmless, the episodes rip separately. Offered, not done: a dim "nothing lost" note under that line.
+
+**Real rips today:** The Detectives (1993, tt0096565) seasons 2-5 to `F:\Series\The Detectives`; Extras (2005, tt0445114) Season 2 Disc 1 (D:, label U5_8247343_A) and Disc 2 (G:, U5_8247343_B, `-Disc 2 -StartEpisode 6`). The accidental `F:\Series\4\Disc1` (Detectives season 4 disc 1 under title "4", files `4-S01-E0N`) still exists: user to check/move it; not touched.
+
+### 2026-12-01 - NEXT SESSION items
+
+1. Real-disc checks per PR: #211 ETA line; #212 `-Series 4` prompt; #213 interrupt a rip then resume, and a typed search at "Pick a title"; #214 eject after [3]; #208 "No disc in any drive" with empty drives, explicit empty `-Drive`, and a second window picking G: while D: rips.
+2. Then merge in this order: #208, #210 (with ripaudio #182), #211, #212, #214, #213, rebasing and reconciling CHANGELOG each time (newest entries on top); full suite before each merge.
+3. Switch the main checkout to main only when no rip is running, keeping the uncommitted SeriesEpisodes gap-message changes; user to decide their fate (own branch, or discard).
+4. When idle, run Test-OutputDriveAndGenre and re-run Test-DiscoveryScan, Sanitization and SeriesRetroRename.
+5. Tag v1.1.0 after some real checks (draft in the release-manager memory folder).
+6. Optional: a dim "nothing lost" note under MakeMKV's "skipped due to navigation error" line; skip the 10% milestone during the disc scan.
+7. `F:\Series\4\Disc1` cleanup: user decision (ask first).
+8. Carry forward the earlier NEXT SESSION lists unchanged (2026-11-27 and older), including the undecided untracked `ripdisc-config.json.bak-20261029` (do not commit, delete or move).
 ### 2026-11-27 (evening) - No-disc guard and "anything to rip?" check (branch `fix/no-disc-guard`, PR open, NOT merged; main = cf257dd)
 
 **Trigger 1:** a real run with D: empty. MakeMKV lists drives, not discs, so the scan found 0 titles and auto-discovery offered title searches. **Fix:** NO DISC GUARD after the audio CD guard and before discovery (also runs with -title). `Get-DriveDiscState` returns 'ok' / 'empty' (Win32_CDROMDrive.MediaLoaded false: "No disc in D: - nothing to rip.", [R] Retry / Enter stop) / 'unreadable' (waits up to 15 s, then [R] Retry / [C] Carry on anyway / Enter stop). Helper `Test-DriveMediaLoaded`.
