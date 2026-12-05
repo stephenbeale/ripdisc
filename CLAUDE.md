@@ -18,6 +18,24 @@ When the user says **"make a workflow"**, execute the full git lifecycle. The wo
 Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
+### 2026-12-05 - No-disc guard (#208) and music offer skips the ripping drive (#221) merged (main = 2b3b011)
+
+**#208 MERGED (2d13823):** `fix/no-disc-guard`; CHANGELOG.md/CLAUDE.md conflicts with main resolved by keeping both; full suite 26/26 in Windows PowerShell. Its "all drives empty" PR box was never ticked (merged at the user's request).
+**#221 MERGED (2b3b011):** trigger: Death Rides a Horse ripping D:, audio CD in G:, Music library picked, [R] handed D: to rip-audio.ps1 (which warned D: held DEATH_RIDES). While another MakeMKV rip runs, the offer now marks busy drives without asking MakeMKV (`Get-MakeMkvBusyDrives` from the running rip's log / volume label, plus cyanrip and rip-audio claims). New `Select-MusicOfferDrive` offers a free "Audio CD" drive first (default first; MakeMKV never rips an audio CD, so this holds even when a rip's drive cannot be told), else a free drive, never a busy one; none means no [R]. Live check with the rip running: D: busy from its log, G: offered, ~1 s. User confirmed on a real run. Test-AutoVideoDrive 101/101.
+**Known failure (pre-existing, also without #221):** in pwsh only, Test-SeriesEpisodeRename "overrides from the edit prompt always win" fails.
+**Worktrees:** `ripdisc-library-order` removed (PR #218 CLOSED unmerged; branch still on GitHub). Kept: `ripdisc-combined` (integration/open-prs, 9 local commits, not pushed), `ripdisc-merge3` (detached, local merges), `ripdisc-eject-skip` (#214), `ripdisc-notes-1204` (#219), `ripdisc-numeric-title` (#212), `ripdisc-partial-save` (#216), `ripdisc-resume` (#213).
+**Other session:** `feature/series-episode-gap-hint` (24d0927, "WIP, not reviewed") was created and pushed by another session from previously uncommitted SeriesEpisodes.ps1 changes; the main checkout is on it. No PR yet; user has not decided.
+**ripaudio (same session):** PR #187 (bordered release-picker table, single release as a one-row table) open, stacked on #183; see ripaudio's CLAUDE.md.
+
+### 2026-12-05 - NEXT SESSION items
+
+1. Decide whether `feature/series-episode-gap-hint` (other session's WIP) gets a PR.
+2. Review/merge open PRs #212, #213, #214, #216, #219; then remove worktrees `ripdisc-combined` and `ripdisc-merge3`.
+3. Investigate the pwsh-only Test-SeriesEpisodeRename failure above.
+4. See ripaudio #187's table on a real CD (ripaudio notes); merge #183 first.
+5. Real check of "No disc in any drive" (#208's unticked box).
+6. Carry forward the earlier NEXT SESSION lists unchanged. Untracked `ripdisc-config.json.bak-20261029` is still undecided (do not commit, delete or move).
+
 
 ### 2026-12-02 - Why no resume prompt or clock ETA, partial-save PR #216, combined branch (main = 3a2df27 at start)
 
