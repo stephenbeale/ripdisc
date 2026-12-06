@@ -322,5 +322,34 @@ Assert-Equal $true ($ripText5.Contains("ContainsKey('OutputDrive') -and -not `$R
 $raAt = $ripText5.IndexOf('if ($RipAudio) {'); $discAt = $ripText5.IndexOf('# ========== AUDIO CD CHECK BEFORE MAKEMKV')
 Assert-Equal $true ($raAt -gt 0 -and $raAt -lt $discAt) '-RipAudio hands over before any MakeMKV query or drive probe'
 
+Write-Host "`nMusic library offer: [R] on Enter or after 10 s, [C] carries on" -ForegroundColor Cyan
+foreach ($name in @('Read-MusicOfferChoice', 'Read-ChoiceWithTimeout')) {
+    . ([scriptblock]::Create((Import-FunctionFromScript -ScriptPath $ripDiscPath -FunctionName $name)))
+}
+function Write-Log { param($m) }
+$realTimed = ${function:Read-ChoiceWithTimeout}
+$script:TimedArgs = $null
+function Read-ChoiceWithTimeout { param($Prompt, $Keys, $Default, $Seconds) $script:TimedArgs = "$Default/$Seconds/$($Keys -join '')"; $script:TimedAnswer }
+$script:TimedAnswer = 'R'
+Assert-Equal 'R' (Read-MusicOfferChoice -CanRip $true 6>$null) 'no answer / Enter: rip the CD with ripaudio'
+Assert-Equal 'R/10/RC' $script:TimedArgs 'the default is R after 10 seconds, keys R and C'
+$script:TimedAnswer = 'C'
+Assert-Equal 'C' (Read-MusicOfferChoice -CanRip $true 6>$null) 'C: carry on with ripdisc'
+$script:TimedArgs = $null
+function Read-Host { param($p) '' }
+Assert-Equal 'C' (Read-MusicOfferChoice -CanRip $false 6>$null) 'nothing to hand over: Enter carries on, no countdown'
+Assert-Equal $null $script:TimedArgs 'nothing to hand over: the timed choice is not used'
+Set-Item function:Read-ChoiceWithTimeout $realTimed
+$redirected = $false; try { [void][Console]::KeyAvailable } catch [System.InvalidOperationException] { $redirected = $true }
+if ($redirected) {
+    function Read-Host { param($p) '' }
+    Assert-Equal 'R' (Read-ChoiceWithTimeout -Prompt 'x' -Keys @('R', 'C') -Default 'R' -Seconds 10) 'piped input, empty answer: the default'
+    function Read-Host { param($p) 'c' }
+    Assert-Equal 'C' (Read-ChoiceWithTimeout -Prompt 'x' -Keys @('R', 'C') -Default 'R' -Seconds 10) 'piped input, c: C'
+}
+Remove-Item Function:\Read-Host
+$timedText = Import-FunctionFromScript -ScriptPath $ripDiscPath -FunctionName 'Read-ChoiceWithTimeout'
+Assert-Equal $true ($timedText -match 'ReadKey\(\$true\)\.Key -eq \[ConsoleKey\]::Enter\) \{ break \}') 'a letter answer swallows the Enter typed after it (it answered ripaudio''s album prompt)'
+
 Write-Host "`n$script:Passed passed, $script:Failed failed" -ForegroundColor $(if ($script:Failed) { 'Red' } else { 'Green' })
 if ($script:Failed) { exit 1 }

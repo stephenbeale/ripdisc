@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-06 - Music Library Offer Rips the CD After 10 s
+
+### Changed
+- The music library offer ("That is a music library. Ripping a music CD?") now counts down and hands the CD to rip-audio.ps1 after 10 s with no answer; Enter does the same. `[C]` carries on with ripdisc (a music DVD / Blu-ray), which Enter used to do. With every audio CD drive busy there is nothing to hand over: no countdown, Enter carries on as before. New `Read-ChoiceWithTimeout` (same as ripaudio's) and `Read-MusicOfferChoice`. Test-AutoVideoDrive 120/120.
+
 ## 2026-12-06 - -RipAudio: Straight to rip-audio.ps1
 
 ### Added

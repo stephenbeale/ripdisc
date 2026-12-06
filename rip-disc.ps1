@@ -1799,6 +1799,66 @@ function Get-AudioCdShortcutDrive {
     return ""
 }
 
+# A one-key choice that picks -Default after -Seconds, with a countdown on the prompt line;
+# a listed key answers at once, Enter takes the default. With console input redirected
+# (tests, piped input) it falls back to Read-Host, where an empty answer or end of input is
+# the default. Same as ripaudio's Read-ChoiceWithTimeout.
+function Read-ChoiceWithTimeout {
+    param([string]$Prompt, [string[]]$Keys, [string]$Default, [int]$Seconds = 10)
+    $keyAvailable = $null
+    try { $keyAvailable = [Console]::KeyAvailable } catch [System.InvalidOperationException] { }
+    if ($null -eq $keyAvailable) {
+        $answer = Read-Host $Prompt
+        if ([string]::IsNullOrWhiteSpace($answer)) { return $Default }
+        return "$answer".Trim().ToUpper()
+    }
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
+        $remaining = [math]::Ceiling($Seconds - $sw.Elapsed.TotalSeconds)
+        Write-Host ("`r{0} - {1} in {2,2}s: " -f $Prompt, $Default, $remaining) -NoNewline -ForegroundColor White
+        if ([Console]::KeyAvailable) {
+            $key = [Console]::ReadKey($true)
+            if ($key.Key -eq [ConsoleKey]::Enter) { Write-Host ""; return $Default }
+            $ch = "$($key.KeyChar)".ToUpper()
+            if ($Keys -contains $ch) {
+                Write-Host $ch
+                # A letter answers at once, but people often type "R" then Enter (as at a
+                # Read-Host prompt). Swallow an Enter that follows within 1.5 s, or it is
+                # left in the buffer and answers the NEXT question: ripaudio's "Album name
+                # (required)" got an empty answer and stopped (2026-12-06).
+                $after = [System.Diagnostics.Stopwatch]::StartNew()
+                while ($after.Elapsed.TotalMilliseconds -lt 1500) {
+                    if ([Console]::KeyAvailable) {
+                        if ([Console]::ReadKey($true).Key -eq [ConsoleKey]::Enter) { break }
+                    } else { Start-Sleep -Milliseconds 50 }
+                }
+                return $ch
+            }
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    Write-Host ""
+    Write-Host "No answer in ${Seconds}s - $Default" -ForegroundColor DarkGray
+    Write-Log "No answer to '$Prompt' in ${Seconds}s - took $Default"
+    return $Default
+}
+
+# The music library offer's question. With a drive to hand over ([R] shown): R on Enter
+# or after 10 s, C carries on with ripdisc (a music DVD / Blu-ray). Without one: Enter
+# carries on. Returns 'R' or 'C'.
+function Read-MusicOfferChoice {
+    param([bool]$CanRip, [int]$Seconds = 10)
+    if (-not $CanRip) {
+        Write-Host "  Enter: carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
+        [void](Read-Host 'Choice')
+        return 'C'
+    }
+    Write-Host "  [C] Carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
+    $c = Read-ChoiceWithTimeout -Prompt 'Choice (R/c)' -Keys @('R', 'C') -Default 'R' -Seconds $Seconds
+    if ($c -eq 'C') { return 'C' }
+    return 'R'
+}
+
 # Runs rip-audio.ps1 from the sibling ripaudio checkout on one drive and exits with its code.
 function Start-RipAudioAndExit {
     param([string]$DriveLetter, [string]$RipAudioDir)
@@ -2476,10 +2536,9 @@ if ($DriveIndex -lt 0 -and $preMkvRunning -and $script:MusicLibraryChosen) {
             Write-Host "  Every drive is busy - wait for those rips to finish." -ForegroundColor Yellow
         } else {
             $what = if ($pick.IsAudio) { "the audio CD in $($pick.Letter)" } else { "a CD in $($pick.Letter)" }
-            Write-Host "  [R] Rip $what with rip-audio.ps1 now" -ForegroundColor White
+            Write-Host "  [R] Rip $what with rip-audio.ps1 now  (Enter, or automatically after 10s)" -ForegroundColor White
         }
-        Write-Host "  Enter: carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
-        if ("$(Read-Host 'Choice')".Trim().ToUpper() -eq 'R' -and $pick.Letter) { Start-RipAudioAndExit -DriveLetter $pick.Letter -RipAudioDir $ripAudioDir }
+        if ((Read-MusicOfferChoice -CanRip ([bool]$pick.Letter)) -eq 'R') { Start-RipAudioAndExit -DriveLetter $pick.Letter -RipAudioDir $ripAudioDir }
     }
 }
 if ($DriveIndex -lt 0 -and -not $preMkvRunning) {
@@ -2499,7 +2558,7 @@ if ($DriveIndex -lt 0 -and -not $preMkvRunning) {
 
     # ========== MUSIC LIBRARY OFFER ==========
     # A library named like "Music" was picked: most likely an audio CD, so offer ripaudio
-    # first. Enter carries on with ripdisc (a concert DVD / Blu-ray into that library).
+    # first: [R] on Enter or after 10 s; [C] carries on with ripdisc (a concert DVD / Blu-ray).
     if ($script:MusicLibraryChosen) {
         $ripAudioDir = Get-RipAudioDir
         if ($ripAudioDir) {
@@ -2520,11 +2579,10 @@ if ($DriveIndex -lt 0 -and -not $preMkvRunning) {
             if ($audioDrives.Count -gt 0 -and $freeAudio.Count -eq 0) {
                 Write-Host "  Every audio CD drive is busy - wait for those rips to finish." -ForegroundColor Yellow
             } else {
-                Write-Host "  [R] Rip $offerWhat with rip-audio.ps1 now" -ForegroundColor White
+                Write-Host "  [R] Rip $offerWhat with rip-audio.ps1 now  (Enter, or automatically after 10s)" -ForegroundColor White
             }
-            Write-Host "  Enter: carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
-            $musicChoice = "$(Read-Host 'Choice')".Trim().ToUpper()
-            if ($musicChoice -eq 'R' -and -not ($audioDrives.Count -gt 0 -and $freeAudio.Count -eq 0)) { Start-RipAudioAndExit -DriveLetter $offerLetter -RipAudioDir $ripAudioDir }
+            $canRip = -not ($audioDrives.Count -gt 0 -and $freeAudio.Count -eq 0)
+            if ((Read-MusicOfferChoice -CanRip $canRip) -eq 'R') { Start-RipAudioAndExit -DriveLetter $offerLetter -RipAudioDir $ripAudioDir }
         }
     }
 
