@@ -219,6 +219,10 @@ Both versions use the same command-line parameters:
 -genre <string>         Any other genre folder: -genre Basketball outputs to Basketball\<Title>.
                         An unknown switch such as -Basketball asks whether to use it as
                         this; answering N rips into the standard DVDs/Bluray folder
+-ripAudio               Audio CD: skip every question and hand a free audio CD drive straight
+                        to rip-audio.ps1 (the ripaudio checkout beside this one), as [R] at
+                        the music library offer does. -drive picks the drive; -outputDrive is
+                        passed on (PowerShell version only)
 -year <YYYY>            Year in the movie / genre-film folder name: "Slow Dance (2014)"
                         (see Movie folder naming; series folders are unchanged)
 -startEpisode <int>     Starting episode number for series (default: 1). For plain -series
@@ -325,6 +329,13 @@ script falls back to querying Windows for the same drive letter before giving up
 **Rip special features (disc 2):**
 ```powershell
 .\rip-disc.ps1 -title "The Matrix" -disc 2
+```
+
+**Rip an audio CD with ripaudio (no questions):**
+```powershell
+.ip-disc.ps1 -RipAudio -OutputDrive F
+# same as: cd ..ipaudio; .ip-audio.ps1 -Drive D -OutputDrive F
+# without -Drive, a free drive holding an audio CD is picked (never one being ripped)
 ```
 
 **Rip a TV series:**

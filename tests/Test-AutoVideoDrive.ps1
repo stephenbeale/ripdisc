@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Logic tests for picking the drive that holds the DVD / Blu-ray when no -Drive is given,
@@ -26,7 +26,7 @@ function Import-FunctionFromScript {
     return $fn.Extent.Text
 }
 
-foreach ($name in @('Get-OtherDiscDrives', 'Select-AutoVideoDrive', 'Get-DisconnectedOpticalDrives', 'Get-WindowsOpticalDrives', 'Get-AudioCdShortcutDrive', 'Get-CyanripBusyDrives', 'Get-RipDriveClaimLetters', 'Select-MusicOfferDrive', 'Get-MakeMkvBusyDrives')) {
+foreach ($name in @('Get-OtherDiscDrives', 'Select-AutoVideoDrive', 'Get-DisconnectedOpticalDrives', 'Get-WindowsOpticalDrives', 'Get-AudioCdShortcutDrive', 'Get-CyanripBusyDrives', 'Get-RipDriveClaimLetters', 'Select-MusicOfferDrive', 'Get-MakeMkvBusyDrives', 'Resolve-RipAudioDrive')) {
     . ([scriptblock]::Create((Import-FunctionFromScript -ScriptPath $ripDiscPath -FunctionName $name)))
 }
 . ([scriptblock]::Create((Import-FunctionFromScript -ScriptPath (Join-Path $repoRoot 'Load-Config.ps1') -FunctionName 'Test-MusicLibraryFolder')))
@@ -298,6 +298,29 @@ Assert-Equal 'D:' $busy[0].Letter 'the busy drive is told from its volume label 
 $ripText4 = [IO.File]::ReadAllText($ripDiscPath)
 Assert-Equal $false ($ripText4.Contains('drives are not checked here')) 'the music offer no longer skips the busy-drive check'
 Assert-Equal $true ($ripText4.Contains('Start-RipAudioAndExit -DriveLetter $pick.Letter')) 'the music offer during a rip hands over the picked drive, not the default'
+
+Write-Host "`n-RipAudio: straight to rip-audio.ps1 (no questions)" -ForegroundColor Cyan
+$r = Resolve-RipAudioDrive -WinDrives @((& $w 'D:' 'DEATH_RIDES' $true), (& $w 'G:' 'Audio CD')) -DriveLetter 'D:'
+Assert-Equal 'G:' $r.Letter 'no -Drive, D: being ripped: the audio CD in G: is handed over'
+$r = Resolve-RipAudioDrive -WinDrives @((& $w 'D:' 'Audio CD'), (& $w 'G:' 'Audio CD')) -DriveLetter 'D:'
+Assert-Equal 'D:' $r.Letter 'no -Drive, both drives hold audio CDs: the default drive first'
+Assert-Equal $true ($r.Message -like '*D:, G:*') 'two audio CDs: says to run again for the other'
+$r = Resolve-RipAudioDrive -WinDrives @((& $w 'D:' 'Audio CD' $true), (& $w 'G:' 'Audio CD' $true)) -DriveLetter 'D:'
+Assert-Equal '' $r.Letter 'every drive busy: nothing handed over'
+Assert-Equal $true ($r.Message -like 'Every drive is busy*') 'every drive busy: says so'
+$r = Resolve-RipAudioDrive -WinDrives @((& $w 'D:' 'Audio CD'), (& $w 'G:' 'Audio CD')) -DriveLetter 'g' -DriveGiven
+Assert-Equal 'G:' $r.Letter '-Drive g: G: is used even though D: also holds an audio CD'
+$r = Resolve-RipAudioDrive -WinDrives @((& $w 'D:' 'Audio CD' $true), (& $w 'G:' 'Audio CD')) -DriveLetter 'D:' -DriveGiven
+Assert-Equal '' $r.Letter '-Drive D: while D: is being ripped: refused, never a busy drive'
+Assert-Equal $true ($r.Message -like 'D: is already being ripped*') '-Drive busy: names the drive'
+$r = Resolve-RipAudioDrive -WinDrives @() -DriveLetter 'D:' -DriveGiven
+Assert-Equal 'D:' $r.Letter '-Drive given, Windows could not be asked: that drive (ripaudio checks it)'
+$r = Resolve-RipAudioDrive -WinDrives @() -DriveLetter 'D:'
+Assert-Equal 'D:' $r.Letter 'no -Drive, Windows could not be asked: the default drive'
+$ripText5 = [IO.File]::ReadAllText($ripDiscPath)
+Assert-Equal $true ($ripText5.Contains("ContainsKey('OutputDrive') -and -not `$RipAudio")) '-RipAudio skips the output drive and library questions'
+$raAt = $ripText5.IndexOf('if ($RipAudio) {'); $discAt = $ripText5.IndexOf('# ========== AUDIO CD CHECK BEFORE MAKEMKV')
+Assert-Equal $true ($raAt -gt 0 -and $raAt -lt $discAt) '-RipAudio hands over before any MakeMKV query or drive probe'
 
 Write-Host "`n$script:Passed passed, $script:Failed failed" -ForegroundColor $(if ($script:Failed) { 'Red' } else { 'Green' })
 if ($script:Failed) { exit 1 }
