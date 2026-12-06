@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-06 - -RipAudio: Straight to rip-audio.ps1
+
+### Added
+- `rip-disc.ps1 -RipAudio [-OutputDrive F] [-Drive G]` skips the output drive, library and music offer questions and hands an audio CD drive straight to rip-audio.ps1, as `f`, `5`, `r` at those prompts did. Without `-Drive` it picks like the music offer: a free "Audio CD" drive first (the default drive first), never a drive being ripped by MakeMKV or ripaudio; with every drive busy it stops and says so. `-Drive` naming a busy drive is refused. No MakeMKV query and no disc read. `-OutputDrive` is passed on; without it ripaudio decides. The busy-drive lookup is now shared with the music offer (`Get-MusicDriveState`); new `Resolve-RipAudioDrive`. Checked live with ripaudio ripping D: and G:: both busy, nothing handed over, ~3 s. Test-AutoVideoDrive 113/113.
+
 ## 2026-12-05 - Series Rename Names Missing Episode Numbers
 
 ### Added
