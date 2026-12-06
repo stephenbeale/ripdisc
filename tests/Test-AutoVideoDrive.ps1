@@ -348,6 +348,8 @@ if ($redirected) {
     Assert-Equal 'C' (Read-ChoiceWithTimeout -Prompt 'x' -Keys @('R', 'C') -Default 'R' -Seconds 10) 'piped input, c: C'
 }
 Remove-Item Function:\Read-Host
+$timedText = Import-FunctionFromScript -ScriptPath $ripDiscPath -FunctionName 'Read-ChoiceWithTimeout'
+Assert-Equal $true ($timedText -match 'ReadKey\(\$true\)\.Key -eq \[ConsoleKey\]::Enter\) \{ break \}') 'a letter answer swallows the Enter typed after it (it answered ripaudio''s album prompt)'
 
 Write-Host "`n$script:Passed passed, $script:Failed failed" -ForegroundColor $(if ($script:Failed) { 'Red' } else { 'Green' })
 if ($script:Failed) { exit 1 }
