@@ -4,6 +4,21 @@
     then writes a ripdisc-config.json so the ripping scripts work out of the box.
 #>
 
+# Files downloaded as a GitHub ZIP carry Windows' "Mark of the Web" (Zone.Identifier),
+# which makes PowerShell refuse to load them later ("... is not digitally signed. You
+# cannot run this script on the current system.") under the common RemoteSigned policy.
+# Start.bat already clears this before calling setup.ps1, but do it here too for anyone
+# who ran `.\setup.ps1` directly (the "already familiar with PowerShell" path), so every
+# other script in the folder - rip-disc.ps1, continue-rip.ps1, etc. - works once this
+# setup run finishes, without the user ever seeing the error.
+try {
+    Get-ChildItem -Path $PSScriptRoot -Recurse -Include *.ps1, *.psm1 -ErrorAction Stop |
+        Unblock-File -ErrorAction SilentlyContinue
+} catch {
+    # Non-fatal - e.g. a read-only or network volume that doesn't support the
+    # Zone.Identifier alternate data stream. Setup continues either way.
+}
+
 $configPath = Join-Path $PSScriptRoot "ripdisc-config.json"
 
 Write-Host "`n========================================" -ForegroundColor Cyan
