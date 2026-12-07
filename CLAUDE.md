@@ -18,6 +18,54 @@ When the user says **"make a workflow"**, execute the full git lifecycle. The wo
 Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
+
+### 2026-12-07 - Unblock Downloaded Scripts on First Run (branch `fix/unblock-downloaded-scripts-on-first-run`)
+
+Trigger: GitHub traffic (Insights > Traffic) showed real outside visitors beyond the
+user and their one known collaborator - mostly their own YouTube video and Reddit
+comments driving clicks, but one genuine stranger (replying to the user's own YouTube
+comment) reported a PowerShell "unblock file error" after following the README's
+Getting Started steps. Diagnosed before any log/repro was available, from the project's
+own files: a GitHub ZIP download tags every extracted file with Windows' Mark of the
+Web, and PowerShell refuses to load a blocked+unsigned script under `RemoteSigned`
+("... is not digitally signed. You cannot run this script..."). `Start.bat` already
+neutralizes this for `setup.ps1` itself (`-ExecutionPolicy Bypass`), but nothing
+unblocked `rip-disc.ps1`/`continue-rip.ps1`/etc. before README step 3 tells the user to
+run them directly in a plain PowerShell window.
+
+**Fix:** `Start.bat` runs `Get-ChildItem -Recurse -Include *.ps1,*.psm1 | Unblock-File`
+(under Bypass) before launching `setup.ps1`. `setup.ps1` does the same for itself in a
+non-fatal `try`/`catch`, covering the "run `.\setup.ps1` directly" shortcut. The
+"skip setup entirely" shortcut has no code path to fix it from (the user's very first
+action is the blocked script itself) - covered instead by a new README Troubleshooting
+subsection with the exact error text and the one-line manual fix / `-ExecutionPolicy
+Bypass` alternative. New `tests/Test-UnblockOnFirstRun.ps1` (13/13): extracts the real
+`try`/`catch` from `setup.ps1` via the parser and runs it against a temp dir; confirmed
+live on this (Linux) host that `Unblock-File` itself throws "The cmdlet does not support
+Linux" and the `try`/`catch` swallows it without halting setup, which is exactly the
+same shape of protection a Windows-only edge case (FAT32/network volume, no ADS
+support) would need.
+
+**Testing status:** `pwsh` 7.4.6, this (non-Windows) session only. Parser: 0 errors.
+Full suite run via `git stash` before/after: identical 11 pre-existing failures both
+times (registry drives, `$env:LOCALAPPDATA`, spawning `powershell.exe` - all
+Windows-only gaps, none caused by this change). **Not exercised on real Windows** -
+`Unblock-File`/Zone.Identifier is NTFS-only and this sandbox cannot reproduce the actual
+bug mechanism at all, only the script logic around it. Real confirmation needs: download
+the ZIP (not `git clone`, which never sets Mark of the Web) on a Windows machine,
+extract, run `Start.bat`, then open a **new** plain PowerShell window and run
+`.\rip-disc.ps1` directly - should no longer show the "not digitally signed" error.
+
+**Outstanding Work for Future Sessions:**
+- Real-Windows confirmation of this fix (see above).
+- The stranger's original report (ripping Workaholics S1, NTSC, UK, episode 1 repeating
+  a chunk right at the old ad-break point) is a SEPARATE, unrelated issue - almost
+  certainly baked into that disc's own broadcast-master content, not a ripdisc bug. Not
+  investigated further this session; no reply was sent (user declined).
+- CLAUDE.md session notes here had a one-entry gap before this (last entry was
+  2026-12-05; CHANGELOG.md's 2026-12-06 `-RipAudio` entry has no matching CLAUDE.md
+  note) - not backfilled this session, out of scope for this fix.
+
 ### 2026-12-05 - No-disc guard (#208) and music offer skips the ripping drive (#221) merged (main = 2b3b011)
 
 **#208 MERGED (2d13823):** `fix/no-disc-guard`; CHANGELOG.md/CLAUDE.md conflicts with main resolved by keeping both; full suite 26/26 in Windows PowerShell. Its "all drives empty" PR box was never ticked (merged at the user's request).

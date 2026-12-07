@@ -135,6 +135,20 @@ That's it. Insert a disc, run the script, and it handles ripping, encoding, and 
 
 Run `.\setup.ps1` directly instead of the bat file. Or skip setup entirely — the scripts auto-detect tool locations and fall back to sensible defaults.
 
+### Troubleshooting: "... is not digitally signed. You cannot run this script ..."
+
+Files downloaded from GitHub as a ZIP get tagged by Windows as "from the internet," and PowerShell refuses to run them like that under the common `RemoteSigned` policy. `Start.bat` and `setup.ps1` both clear this automatically, so following the steps above you shouldn't see it — but if you skipped setup entirely and ran `.\rip-disc.ps1` straight away, fix it once with:
+
+```powershell
+Get-ChildItem -Recurse -Include *.ps1,*.psm1 | Unblock-File
+```
+
+Or, to run a single command without unblocking anything:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\rip-disc.ps1 -title "The Matrix"
+```
+
 ### C# Version
 
 ```bash
