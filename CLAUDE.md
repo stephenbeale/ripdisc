@@ -37,6 +37,26 @@ behind a feature or fix; only the current notes are kept here.
 6. Carry forward the earlier NEXT SESSION lists unchanged. Untracked `ripdisc-config.json.bak-20261029` is still undecided (do not commit, delete or move).
 
 
+### 2026-12-04 - Library question after the title (PR #218); ripaudio work was the main thread (main = 73e897c)
+
+**PR #218 OPEN, not merged** (`feature/library-after-title`, 6a183e3, worktree `ripdisc-library-order`). Base is `fix/no-disc-guard` (stacked on #208). Change its base to `main` before #208's branch is deleted, or GitHub may auto-close it. The library question now comes after the title: internal `-AskLibrary` switch carried in `$script:LaunchParams`; `Read-LibraryChoice` gained `-Series` and `-For "Title (DVD)"`; `Get-AudioCdOffer` asks audio CD or video before the title and replaces the music-library offer. 26 test files pass in Windows PowerShell; in pwsh Test-SeriesEpisodeRename "overrides from the edit prompt always win" fails with or without the change. Merges cleanly with ripdisc's local `integration/open-prs` (worktree `ripdisc-combined`). **Not run on a real disc, and NOT in the main checkout the user runs.**
+
+**Open ripdisc PRs (all unmerged):** #208, #210, #211, #212, #213, #214, #216, #218.
+
+**Main checkout state (left alone):** on `fix/no-disc-guard`, uncommitted SeriesEpisodes.ps1 and tests/Test-SeriesEpisodeRename.ps1 edits that this session did not make (owner unknown; the 2026-12-02 notes say they are the "Missing: E01..." gap hint). Untracked `ripdisc-config.json.bak-20261029` still undecided (do not commit, delete or move). `integration/open-prs` in `ripdisc-combined` is local only.
+
+**ripaudio:** the rest of this session was in the ripaudio repo (PRs #183, #184, #185). See ripaudio's CLAUDE.md under 2026-12-04. The main ripaudio checkout is on its local-only `integration/open-prs`.
+
+### 2026-12-04 - NEXT SESSION items
+
+1. Chris Rea "God's Great Banana Skin" move and tag (ripaudio notes; needs the user's OK).
+2. Put #218 into the main ripdisc checkout (needs the user's OK), keeping the uncommitted edits there.
+3. Check the Toploader "Onka's Big Moka" rip (ripaudio).
+4. Real-disc checks for #218 and the 2026-12-02 list.
+5. Merge when the user wants: ripdisc #208 then #218 (retarget to main first), and ripaudio #180, #183, #184, #185.
+6. Find out who owns the uncommitted SeriesEpisodes.ps1 edits.
+7. Carry forward the 2026-12-02 and older lists unchanged.
+
 ### 2026-12-02 - Why no resume prompt or clock ETA, partial-save PR #216, combined branch (main = 3a2df27 at start)
 
 **Why the user saw no "continue unfinished rip" prompt and no clock-time ETA:** both are finished but sit in unmerged PRs (#213 resume, #211 ETA clock). Real rips run from the main checkout, which is on `fix/no-disc-guard` (#208) and has neither. Rips started before #213 have no ticket, so they are never offered for resume.
