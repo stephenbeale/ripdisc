@@ -4,7 +4,7 @@
     Logic tests for "-Documentary -Disc N" part naming ("<Title>-Part N" in the title folder).
 
 .DESCRIPTION
-    Lifts the real decision block ($script:DocumentaryPart, $isMainFeatureDisc, $featurePattern,
+    Lifts the real decision block ($script:FeaturePart, $isMainFeatureDisc, $featurePattern,
     $featureSuffix, $featureExcludePattern) and the real Step 3 selection lines out of
     rip-disc.ps1 / continue-rip.ps1 at run time and executes them, so the tests cannot drift
     from the shipped code. No disc, MakeMKV or HandBrake needed; filesystem cases use a temp
@@ -50,15 +50,15 @@ function Get-Line {
 # Evaluate the decision block with given switch values. PSBoundParameters is faked as a hashtable.
 function Invoke-Decision {
     param([string]$Path, [bool]$Documentary = $false, [bool]$Series = $false, [bool]$Extras = $false,
-          [bool]$Bluray = $false, [int]$Disc = 1, [bool]$DiscBound = $false)
+          [bool]$Bluray = $false, [int]$Disc = 1, [bool]$DiscBound = $false, [bool]$FilmPart = $false)
     $BoundFake = @{}
     if ($DiscBound) { $BoundFake['Disc'] = $Disc }
-    $partLine = (Get-Line $Path '$script:DocumentaryPart = ').Replace('$PSBoundParameters', '$BoundFake')
+    $partLine = (Get-Line $Path '$script:FeaturePart = ').Replace('$PSBoundParameters', '$BoundFake')
     $block = Get-Block $Path '^\$isMainFeatureDisc = ' '^\$featureExcludePattern = '
-    $script:DocumentaryPart = $null
+    $script:FeaturePart = $null
     Invoke-Expression $partLine
     Invoke-Expression $block
-    return [pscustomobject]@{ Part = $script:DocumentaryPart; Main = $isMainFeatureDisc; Pattern = $featurePattern; Suffix = $featureSuffix; Exclude = $featureExcludePattern }
+    return [pscustomobject]@{ Part = $script:FeaturePart; Main = $isMainFeatureDisc; Pattern = $featurePattern; Suffix = $featureSuffix; Exclude = $featureExcludePattern }
 }
 
 foreach ($name in $scripts.Keys) {
@@ -92,6 +92,20 @@ foreach ($name in $scripts.Keys) {
 
     $r = Invoke-Decision $p -Bluray $true
     Assert-Equal '-Feature-BluRay' $r.Suffix '-Bluray movie still gets -Feature-BluRay'
+
+    $r = Invoke-Decision $p -FilmPart $true -Disc 2 -DiscBound $true
+    Assert-Equal $true $r.Part '-FilmPart -Disc 2 (a film split across discs) is a part'
+    Assert-Equal $true $r.Main '... organised as a main-file disc (stays in the film folder, not extras)'
+    Assert-Equal '-Part 2' $r.Suffix '... named -Part 2'
+
+    $r = Invoke-Decision $p -FilmPart $true -Bluray $true -Disc 2 -DiscBound $true
+    Assert-Equal '-Part 2' $r.Suffix '-FilmPart -Bluray is still -Part 2 (parts stack in Jellyfin)'
+
+    $r = Invoke-Decision $p -FilmPart $true -Extras $true -Disc 2 -DiscBound $true
+    Assert-Equal $false $r.Part '-FilmPart -Extras is an extras disc, not a part'
+
+    $r = Invoke-Decision $p -FilmPart $true -Series $true -Disc 2 -DiscBound $true
+    Assert-Equal $false $r.Part '-FilmPart -Series is ignored for series'
 }
 
 # Filesystem behaviour using the real selection lines from rip-disc.ps1
@@ -113,7 +127,8 @@ try {
 
     $BoundFake = @{ Disc = 2 }
     $Documentary = $true; $Series = $false; $Extras = $false; $Bluray = $false; $Disc = 2
-    Invoke-Expression (Get-Line $p '$script:DocumentaryPart = ').Replace('$PSBoundParameters', '$BoundFake')
+    $FilmPart = $false
+    Invoke-Expression (Get-Line $p '$script:FeaturePart = ').Replace('$PSBoundParameters', '$BoundFake')
     Invoke-Expression (Get-Block $p '^\$isMainFeatureDisc = ' '^\$featureExcludePattern = ')
 
     Invoke-Expression $existsLine
@@ -135,7 +150,10 @@ try {
 # continue-rip command carries -Disc for a documentary part, even Disc 1
 Write-Host "`nContinue command" -ForegroundColor Cyan
 $src = Get-Content -Raw -LiteralPath $scripts['rip-disc.ps1']
-Assert-Equal $true ($src.Contains('if ($Disc -ne 1 -or $script:DocumentaryPart)')) 'rip-disc.ps1 emits -Disc for explicit documentary parts so the resume keeps the naming'
+Assert-Equal $true ($src.Contains('if ($Disc -ne 1 -or $script:FeaturePart)')) 'rip-disc.ps1 emits -Disc for explicit documentary parts so the resume keeps the naming'
+
+Assert-Equal $true ($src.Contains('if ($FilmPart) { $parts.Add("-FilmPart") }')) 'rip-disc.ps1 carries -FilmPart into the continue-rip command'
+Assert-Equal $true ($src.Contains('-FilmPart:$FilmPart')) '... and passes it at the call site'
 
 $total = $script:Passed + $script:Failed
 Write-Host "`n$($script:Passed)/$total passed" -ForegroundColor $(if ($script:Failed) { 'Red' } else { 'Green' })

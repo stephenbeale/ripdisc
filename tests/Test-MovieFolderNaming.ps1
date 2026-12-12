@@ -291,6 +291,8 @@ try {
     # The existing-folder duplicate check (its own tests: Test-ExistingFolderCheck.ps1)
     # would stop at its prompt here; these tests are about the clash guard after it.
     function Get-FolderVideoFiles { @() }
+    function Get-DiscTitleDurations { @() }   # no disc lengths: the film-part question is not asked
+    function Test-ShouldAskFilmPart { $false }
     function Get-TMDbTitleCandidates { @() }
     function Get-ImdbTitleCandidates { @() }
     . ([scriptblock]::Create((Import-FunctionFromScript $ripDiscPath 'Test-OnlineOnce')))
@@ -301,7 +303,8 @@ try {
         param([string]$T, $Pick = $null, [string]$Y = '', [int]$D = 1, [switch]$X, [string]$Naming = 'title', [string]$YearAnswer = '',
               [switch]$BD, [switch]$Doc, [switch]$Part)
         $script:Config_MovieFolderNaming = $Naming
-        $script:DocumentaryPart = [bool]$Part
+        $script:FeaturePart = [bool]$Part
+        $script:LaunchParams = @{}
         $script:YearAnswer = $YearAnswer
         function Read-FolderYear { param($Title, $Candidates, $Search) $script:YearAnswer }
         $title = $T; $safeTitle = $T; $picked = $Pick; $Year = $Y; $Disc = $D; $Extras = [bool]$X
@@ -320,6 +323,17 @@ try {
     Assert-Equal 'Scarface (1932)' (Invoke-FolderChoice -T 'Scarface' -Pick $pick1932) 'an empty "Scarface (1932)" folder is reused'
     Set-Content -LiteralPath (Join-Path $dvds 'Scarface (1932)\Scarface (1932)-Feature.mp4') -Value 'x'
     Assert-Equal 'Scarface (1932)' (Invoke-FolderChoice -T 'Scarface' -Pick $pick1932 -D 2) 'Disc 2 of the 1932 film goes to its own folder'
+    # 1900 (1976), 2026-12-12: Disc 2 is the second half of the film. Answered [P], it goes
+    # beside Disc 1's Feature as a part (the clash check then looks for -Part 2 only)
+    function Test-ShouldAskFilmPart { $true }
+    function Read-FilmPartChoice { 'part' }
+    Assert-Equal 'Scarface (1932)' (Invoke-FolderChoice -T 'Scarface' -Pick $pick1932 -D 2) 'Disc 2 answered "Part 2 of the film" goes beside the Feature'
+    Assert-Equal $true $script:FeaturePart '... and is ripped as Part 2'
+    Assert-Equal $true $script:LaunchParams['FilmPart'] '... and an [E] Edit restart keeps -FilmPart'
+    function Read-FilmPartChoice { 'extras' }
+    $null = Invoke-FolderChoice -T 'Scarface' -Pick $pick1932 -D 2
+    Assert-Equal $false $script:FeaturePart 'Enter at the question keeps the special-features disc'
+    function Test-ShouldAskFilmPart { $false }
     Assert-Equal 'Scarface (1932)' (Invoke-FolderChoice -T 'Scarface' -Pick $pick1932 -X) '-Extras of the 1932 film goes to its own folder'
     Assert-Equal 'REFUSED' (Invoke-FolderChoice -T 'Scarface' -Pick $pick1932) 'both folders hold a Feature: refuses before ripping'
     Assert-Equal 'REFUSED' (Invoke-FolderChoice -T 'Scarface' -Y '1932') '-Year to a folder that holds a Feature: refuses'
@@ -349,7 +363,7 @@ try {
         foreach ($case in @(@{ BD = $false; Part = $false; D = 1; Own = 'Cream-Feature.mp4'; Other = 'Cream-Feature-BluRay.mp4' },
                             @{ BD = $true; Part = $false; D = 1; Own = 'Cream-Feature-BluRay.mp4'; Other = 'Cream-Feature.mp4' },
                             @{ BD = $false; Part = $true; D = 2; Own = 'Metal-Part 2.mp4'; Other = 'Metal-Part 1.mp4' })) {
-            $Bluray = $case.BD; $Disc = $case.D; $script:DocumentaryPart = $case.Part
+            $Bluray = $case.BD; $Disc = $case.D; $script:FeaturePart = $case.Part
             . $patBlock
             $label = "$leaf $(if ($case.Part) { 'part' } elseif ($case.BD) { 'Blu-ray' } else { 'DVD' })"
             Assert-True ($case.Own -match $featurePattern) "$label`: its own main file counts as done"

@@ -541,6 +541,63 @@ function Get-ExistingFeatureFile {
     return $null
 }
 
+# A film split across discs (Dances with Wolves, Gettysburg, 1900): Disc 2+ holds the rest of
+# the film, not special features. Asked about a Disc 2+ movie only when it holds a title at
+# least this long - special-features discs rarely do.
+$script:FilmPartMinSeconds = 45 * 60
+
+# Whether to ask "is this disc Part N of the film?": a plain movie / genre film Disc 2+, not
+# -Extras, not -Series, not already a part (-FilmPart, or -Documentary -Disc N), with a title
+# of at least $script:FilmPartMinSeconds on it.
+function Test-ShouldAskFilmPart {
+    param([int]$Disc, [switch]$Series, [switch]$Extras, [switch]$FeaturePart, [int]$LongestSeconds = 0)
+    if ($Disc -lt 2 -or $Series -or $Extras -or $FeaturePart) { return $false }
+    return $LongestSeconds -ge $script:FilmPartMinSeconds
+}
+
+# Asks whether a Disc 2+ with a film-length title is Part N of the film or a special-features
+# disc. Returns 'part', 'extras' or 'abort'. End of input aborts (never silently rips).
+function Read-FilmPartChoice {
+    param([int]$Disc, [int]$LongestSeconds, [string]$Title = "",
+        [scriptblock]$ReadInput = { param($p) Read-Host $p })
+    $ts = [TimeSpan]::FromSeconds($LongestSeconds)
+    $len = "{0}:{1:00}:{2:00}" -f [int][math]::Floor($ts.TotalHours), $ts.Minutes, $ts.Seconds
+    $name = if ($Title) { $Title } else { "<Title>" }
+    Write-Host "`nDisc $Disc holds a $len title - as long as a film. Is it Part $Disc of the film itself?" -ForegroundColor Cyan
+    Write-Host "  (Long films such as Dances with Wolves or Gettysburg are split across two discs.)" -ForegroundColor Gray
+    while ($true) {
+        Write-Host "  [P]     Yes - Part $Disc of the film: saved as `"$name-Part $Disc`" beside Disc 1, and Disc 1's" -ForegroundColor White
+        Write-Host "          `"-Feature`" file becomes `"-Part 1`" so Jellyfin plays the parts as one film" -ForegroundColor White
+        Write-Host "  [Enter] No - a special-features disc (extras)" -ForegroundColor White
+        Write-Host "  [A]     Abort (nothing ripped)" -ForegroundColor Gray
+        $answer = & $ReadInput "Choice"
+        if ($null -eq $answer) { return 'abort' }
+        switch ("$answer".Trim().ToUpper()) {
+            '' { return 'extras' }
+            'P' { return 'part' }
+            'A' { return 'abort' }
+            default { Write-Host "Please answer P, Enter or A." -ForegroundColor Yellow }
+        }
+    }
+}
+
+# Part 2+ of a film split across discs: Disc 1 was ripped as "<Name>-Feature.mp4" (or
+# "-Feature-BluRay" for -Bluray), which Jellyfin would show as a separate film from
+# "<Name>-Part 2.mp4". Renames it to "<Name>-Part 1.<ext>" so Jellyfin stacks the parts into
+# one film. Does nothing when a Part 1 already exists or there is no Feature. Returns
+# "old -> new" when it renamed, else $null. Rename errors are thrown to the caller.
+function Rename-FeatureToPartOne {
+    param([string]$FolderPath, [switch]$Bluray)
+    if (-not $FolderPath -or -not (Test-Path -LiteralPath $FolderPath -PathType Container)) { return $null }
+    if (Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Part 1)) { return $null }
+    $feature = Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Bluray:$Bluray)
+    if (-not $feature) { return $null }
+    $newName = $feature -replace '-Feature(-BluRay)?(\.[^.]+)$', '-Part 1$2'
+    if ($newName -eq $feature -or (Test-Path -LiteralPath (Join-Path $FolderPath $newName))) { return $null }
+    Rename-Item -LiteralPath (Join-Path $FolderPath $feature) -NewName $newName -ErrorAction Stop
+    return "$feature -> $newName"
+}
+
 # Names of the image files already in $Dir (empty when it does not exist). Taken before
 # a run so Step 3's image clean-up only removes images that appeared during the run and
 # never an existing film's Jellyfin artwork (folder.jpg, backdrop.jpg ...) when a Disc 2,

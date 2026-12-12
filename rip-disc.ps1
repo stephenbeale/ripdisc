@@ -44,6 +44,13 @@
     [Parameter()]
     [switch]$Surf,
 
+    # The film itself is split across discs (Dances with Wolves, Gettysburg, 1900): this
+    # -Disc N holds Part N of the film, not special features. Named "<Title>-Part N" in the
+    # film's folder; Part 2+ also renames Disc 1's "<Title>-Feature" to "<Title>-Part 1" so
+    # Jellyfin plays the parts as one film.
+    [Parameter()]
+    [switch]$FilmPart,
+
     [Parameter()]
     [int]$StartEpisode = 1,
 
@@ -197,11 +204,11 @@ $script:GenreLabel = if ($Documentary) { "Documentary" } elseif ($Tutorial) { "T
 $script:GenreFolder = if ($Documentary) { "Documentaries" } elseif ($Tutorial) { "Tutorials" } elseif ($Fitness) { "Fitness" } elseif ($Music) { "Music" } elseif ($Surf) { "Surf" } elseif ($Genre) { $Genre } else { $null }
 $script:IsGenreSeries = $Series -and ($null -ne $script:GenreLabel)
 
-# -Documentary together with an EXPLICIT -Disc N (no -Series, no -Extras) means one part of a
-# multi-disc documentary: the disc's feature is named "<Title>-Part N" and stays in the title
-# folder (Documentaries\<Title>) like a Feature file does, rather than being treated as a
-# Special Features disc. Without an explicit -Disc, -Documentary behaves exactly as before.
-$script:DocumentaryPart = [bool]$Documentary -and (-not $Series) -and (-not $Extras) -and $PSBoundParameters.ContainsKey('Disc')
+# One part of a film or documentary split across discs: -FilmPart, or -Documentary together
+# with an EXPLICIT -Disc N (no -Series, no -Extras). The disc's feature is named
+# "<Title>-Part N" and stays in the title folder like a Feature file does, rather than being
+# treated as a Special Features disc. Without either, -Disc 2+ is special features as before.
+$script:FeaturePart = (-not $Series) -and (-not $Extras) -and ([bool]$FilmPart -or ([bool]$Documentary -and $PSBoundParameters.ContainsKey('Disc')))
 
 # ========== STEP TRACKING ==========
 # Define the 4 processing steps
@@ -242,7 +249,7 @@ function Get-TitleSummary {
         }
     } elseif ($Extras) {
         $summary += " (Extras)"
-    } elseif ($script:DocumentaryPart) {
+    } elseif ($script:FeaturePart) {
         $summary += " (Part $Disc)"
     } elseif ($Disc -gt 1) {
         $summary += " (Disc $Disc - Special Features)"
@@ -3267,16 +3274,52 @@ if (-not $Series) {
     # "Title (Year)" folder. Show a table of the disc's titles against the folder's files
     # (same length = probably the same title) before anything is ripped, and let the user
     # open the suspected duplicates, rip a different edition under its own name, or stop.
+    # This disc's title lengths ({ Seconds; Source }), read once for the two checks below.
+    # The drive letter is only trusted when -Drive was given or no -DriveIndex was used.
+    $discSecs = $null
+    $readDiscSecs = {
+        $secs = @()
+        if ($DriveIndex -lt 0 -or ($script:LaunchParams -and $script:LaunchParams.ContainsKey('Drive'))) { $secs = @(Get-DiscTitleDurations -DriveRoot "$driveLetter\" -Detailed) }
+        if ($secs.Count -eq 0 -and $discInfo -and -not $discInfo.Fast) {
+            $i = 0; $secs = @($discInfo.Titles | ForEach-Object { $i++; [pscustomobject]@{ Seconds = (ConvertTo-DurationSeconds $_.Duration); Source = "MakeMKV title $i" } })
+        }
+        , $secs
+    }
+
+    # ========== FILM SPLIT ACROSS DISCS? ==========
+    # Disc 2 of Dances with Wolves / Gettysburg / 1900 is the rest of the film, not special
+    # features; ripped as special features it went into a separate folder (1900, 2026-12-12).
+    # A Disc 2+ holding a film-length title asks; -FilmPart skips the question.
+    if ($Disc -ge 2 -and -not $Series -and -not $Extras -and -not $script:FeaturePart) {
+        $discSecs = & $readDiscSecs
+        $longest = [int](@($discSecs | ForEach-Object { $_.Seconds }) + 0 | Measure-Object -Maximum).Maximum
+        if (Test-ShouldAskFilmPart -Disc $Disc -LongestSeconds $longest) {
+            $partChoice = Read-FilmPartChoice -Disc $Disc -LongestSeconds $longest -Title $script:MediaFolderName
+            if ($partChoice -eq 'abort') {
+                Write-Host "Aborted - nothing was ripped." -ForegroundColor Yellow
+                exit 0
+            } elseif ($partChoice -eq 'part') {
+                $FilmPart = [switch]$true
+                $script:FeaturePart = $true
+                $script:LaunchParams['FilmPart'] = $true
+                Write-Host "Ripping Disc $Disc as Part $Disc of the film" -ForegroundColor Green
+            }
+        }
+    }
+
     if (-not $script:IsGenreSeries) {
         $existingDir = Join-Path $movieParentDir $script:MediaFolderName
         $existingFiles = @(Get-FolderVideoFiles -Folder $existingDir)
         if ($existingFiles.Count -gt 0) {
-            $discSecs = @()
-            if ($DriveIndex -lt 0 -or $PSBoundParameters.ContainsKey('Drive')) { $discSecs = @(Get-DiscTitleDurations -DriveRoot "$driveLetter\" -Detailed) }
-            if ($discSecs.Count -eq 0 -and $discInfo -and -not $discInfo.Fast) {
-                $i = 0; $discSecs = @($discInfo.Titles | ForEach-Object { $i++; [pscustomobject]@{ Seconds = (ConvertTo-DurationSeconds $_.Duration); Source = "MakeMKV title $i" } })
-            }
+            if ($null -eq $discSecs) { $discSecs = & $readDiscSecs }
             $comparison = Compare-DiscToFolder -DiscTitles $discSecs -Files $existingFiles
+        }
+        if ($existingFiles.Count -gt 0 -and $script:FeaturePart -and $comparison.Matched -eq 0) {
+            # Part N goes beside Part 1 / the Feature on purpose: nothing on this disc is
+            # already there, so there is nothing to ask
+            Write-Host "`n$existingDir exists - Part $Disc goes beside the earlier part(s); none of this disc's titles is there yet." -ForegroundColor Gray
+            $script:ExistingFolderNote = "Existing folder $existingDir`: film part $Disc, no disc title matched existing files"
+        } elseif ($existingFiles.Count -gt 0) {
             Show-DiscFolderComparison -Comparison $comparison -Folder $existingDir -NoDiscLengths:($discSecs.Count -eq 0)
             $folderChoice = Read-ExistingFolderChoice -Comparison $comparison -Folder $existingDir
             $script:ExistingFolderNote = "Existing folder $existingDir`: $($comparison.Matched) of $(@($comparison.Rows).Count) disc title(s) matched existing files by length; choice: $folderChoice"
@@ -3296,8 +3339,8 @@ if (-not $Series) {
     # A main-feature disc (Disc 1 / a documentary part) must not land in a folder that
     # already has its Feature (or this Part): checked now, before anything is ripped.
     # Falls back to "Title (Year)" (picked year, else asked), and stops if that clashes too.
-    if (-not $Extras -and (($Disc -eq 1) -or $script:DocumentaryPart)) {
-        $clashPattern = Get-FeatureNamePattern -Bluray:$Bluray -Part $(if ($script:DocumentaryPart) { $Disc } else { 0 })
+    if (-not $Extras -and (($Disc -eq 1) -or $script:FeaturePart)) {
+        $clashPattern = Get-FeatureNamePattern -Bluray:$Bluray -Part $(if ($script:FeaturePart) { $Disc } else { 0 })
         $clashFile = Get-ExistingFeatureFile -FolderPath (Join-Path $movieParentDir $script:MediaFolderName) -Pattern $clashPattern
         if ($clashFile) {
             Write-Host "`n$movieParentDir\$($script:MediaFolderName) already holds $clashFile - this disc will NOT be put there." -ForegroundColor Yellow
@@ -3387,7 +3430,7 @@ $outputFolderPreview = if ($script:IsGenreSeries) { "$previewDrive\$($script:Gen
     elseif ($Series) { "$previewDrive\Series\$safeTitle$previewSeason\Disc$Disc" }
     else { Join-Path $movieParentDir $script:MediaFolderName }
 if ($Extras -and -not $Series) { $outputFolderPreview = Join-Path $outputFolderPreview "extras" }
-$discTypeLabel = if ($Extras) { "Extras" } elseif ($Disc -eq 1) { "Main Feature" } else { "Special Features" }
+$discTypeLabel = if ($Extras) { "Extras" } elseif ($script:FeaturePart) { "Part $Disc of the film" } elseif ($Disc -eq 1) { "Main Feature" } else { "Special Features" }
 $discPart = "$discTypeLabel$(if (-not $Extras) { " (Disc $Disc)" })"
 $seasonTagPreview = if ($Season -gt 0) { "S{0:D2}" -f $Season } else { "" }
 $readyType = if ($script:IsGenreSeries) {
@@ -3439,7 +3482,7 @@ if ($Series) {
     $windowTitle += " Disc $Disc"
 } else {
     $windowTitle = "$title"
-    if ($Extras -or ($Disc -gt 1 -and -not $script:DocumentaryPart)) { $windowTitle += "-extras" }
+    if ($Extras -or ($Disc -gt 1 -and -not $script:FeaturePart)) { $windowTitle += "-extras" }
 }
 $host.UI.RawUI.WindowTitle = $windowTitle
 
@@ -3569,7 +3612,7 @@ $script:LogFile = Join-Path $logDir "${safeTitle}_${logDiscLabel}_${logTimestamp
 Write-Log "========== RIP SESSION STARTED =========="
 Write-Log "Title: $title"
 Write-Log "Type: $(Get-ContentTypeLabel -IsGenreSeries:$script:IsGenreSeries -GenreLabel $script:GenreLabel -Series:$Series -Bluray:$Bluray)"
-Write-Log "Disc: $Disc$(if ($Extras) { ' (Extras)' } elseif ($script:DocumentaryPart) { " (Part $Disc)" } elseif ($Disc -gt 1 -and -not $Series) { ' (Special Features)' })"
+Write-Log "Disc: $Disc$(if ($Extras) { ' (Extras)' } elseif ($script:FeaturePart) { " (Part $Disc)" } elseif ($Disc -gt 1 -and -not $Series) { ' (Special Features)' })"
 if ($Series -and $Season -gt 0) {
     Write-Log "Season: $Season"
 }
@@ -3648,7 +3691,9 @@ function Get-ContinueRipCommand {
         [switch]$NoDiscDb,
         # Year in a movie / genre-film folder name ("Slow Dance (2014)"), so
         # continue-rip.ps1 rebuilds the same folder path.
-        [string]$Year = ""
+        [string]$Year = "",
+        # The disc is Part N of a film split across discs (-FilmPart, or answered [P])
+        [switch]$FilmPart
     )
 
     # Step 1 (MakeMKV rip) has no continue-rip.ps1 equivalent - only 2/3/4 can be resumed.
@@ -3667,9 +3712,10 @@ function Get-ContinueRipCommand {
     $parts.Add("-FromStep $($stepToFromStep[$firstRemaining])")
     if ($Series) { $parts.Add("-Series") }
     if ($Season -gt 0) { $parts.Add("-Season $Season") }
-    if ($Disc -ne 1 -or $script:DocumentaryPart) { $parts.Add("-Disc $Disc") }
+    if ($Disc -ne 1 -or $script:FeaturePart) { $parts.Add("-Disc $Disc") }
     if ($OutputDrive) { $parts.Add("-OutputDrive $OutputDrive") }
     if ($Extras) { $parts.Add("-Extras") }
+    if ($FilmPart) { $parts.Add("-FilmPart") }
     if ($Bluray) { $parts.Add("-Bluray") }
     if ($Documentary) { $parts.Add("-Documentary") }
     if ($Tutorial) { $parts.Add("-Tutorial") }
@@ -3831,7 +3877,7 @@ function Stop-WithError {
             -Fitness:$Fitness -Music:$Music -Surf:$Surf -Genre $Genre -StartEpisode $StartEpisode `
             -EpisodeNames $EpisodeNames -NoSound:$NoSound -StartEpisodeExplicit:$script:StartEpisodeExplicit `
             -DiscDbHash $(if ($script:DiscDbLookup) { $script:DiscDbLookup.ContentHash } else { "" }) -NoDiscDb:$NoDiscDb `
-            -Year $script:FolderYear
+            -Year $script:FolderYear -FilmPart:$FilmPart
         if ($continueCommand) {
             Write-Host "`n--- RETRY WITH continue-rip.ps1 ---" -ForegroundColor Cyan
             Write-Host "The MakeMKV rip already completed - resume from here instead of re-ripping the disc:" -ForegroundColor Gray
@@ -3871,14 +3917,14 @@ function Stop-WithError {
 $contentType = Get-ContentTypeLabel -IsGenreSeries:$script:IsGenreSeries -GenreLabel $script:GenreLabel -Series:$Series -Bluray:$Bluray
 # Genre types (Documentary/Tutorial/Fitness/Music/Surf) are treated like movies for file organization (Feature file, extras subfolder)
 # unless combined with -Series (genre series / box sets), which are organized like Series: every file is an episode, none is "the Feature"
-$isMainFeatureDisc = (-not $Series) -and (($Disc -eq 1) -or $script:DocumentaryPart) -and (-not $Extras)
+$isMainFeatureDisc = (-not $Series) -and (($Disc -eq 1) -or $script:FeaturePart) -and (-not $Extras)
 $script:ForeignFeature = $false
-# Naming of the main file: "<Title>-Feature[-BluRay]" normally, "<Title>-Part N" for a documentary part.
+# Naming of the main file: "<Title>-Feature[-BluRay]" normally, "<Title>-Part N" for one part of a film split across discs.
 # $featurePattern is THIS run's name only, so a DVD "-Feature" and a Blu-ray "-Feature-BluRay"
 # can share a (genre) folder as two versions. $featureExcludePattern keeps every existing main
 # file - earlier parts, either version's Feature - from being picked as this disc's largest
 # file or swept into extras.
-if ($script:DocumentaryPart) {
+if ($script:FeaturePart) {
     $featurePattern = Get-FeatureNamePattern -Part $Disc
     $featureSuffix = "-Part $Disc"
 } else {
@@ -3929,7 +3975,7 @@ if ($Series) {
     }
     Write-Host "Disc: $Disc" -ForegroundColor White
 } else {
-    Write-Host "Disc: $Disc$(if ($Extras) { ' (Extras)' } elseif ($script:DocumentaryPart) { " (Part $Disc)" } elseif ($Disc -gt 1) { ' (Special Features)' })"-ForegroundColor White
+    Write-Host "Disc: $Disc$(if ($Extras) { ' (Extras)' } elseif ($script:FeaturePart) { " (Part $Disc)" } elseif ($Disc -gt 1) { ' (Special Features)' })"-ForegroundColor White
 }
 Write-Host "MakeMKV Output: $makemkvOutputDir" -ForegroundColor White
 Write-Host "Final Output: $finalOutputDir" -ForegroundColor White
@@ -5270,6 +5316,20 @@ if ($script:IsGenreSeries) {
             $script:ForeignFeature = $true
             Write-Host "WARNING: $($featureExists.Name) was already in this folder - this disc's files are left unsorted here for you to check" -ForegroundColor Red
             Write-Log "WARNING: existing feature $($featureExists.Name) found; new files not renamed or moved to extras"
+        }
+        # Part 2+ of a film split across discs: Disc 1's "-Feature" becomes "-Part 1" so
+        # Jellyfin stacks the parts into one film
+        if ($script:FeaturePart -and $Disc -ge 2 -and -not $script:ForeignFeature) {
+            try {
+                $partOneRename = Rename-FeatureToPartOne -FolderPath $finalOutputDir -Bluray:$Bluray
+                if ($partOneRename) {
+                    Write-Host "Disc 1's file renamed so Jellyfin plays the parts as one film: $partOneRename" -ForegroundColor Green
+                    Write-Log "Part 1 rename: $partOneRename"
+                }
+            } catch {
+                Write-Host "WARNING: could not rename Disc 1's Feature file to -Part 1: $_ - rename it by hand" -ForegroundColor Yellow
+                Write-Log "WARNING: Part 1 rename failed: $_"
+            }
         }
     } else {
         Write-Host "`nSkipping Feature rename (Special Features disc)" -ForegroundColor Gray
