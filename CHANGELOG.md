@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-12 - Films Split Across Discs (`-FilmPart`)
+
+### Added
+- Trigger: `.ip-disc.ps1 -Title "1900 (1976)" -Disc 2`. Disc 2 holds the second half of the film (2:27:28), but a movie Disc 2 was always a special-features disc. The existing-folder table showed Disc 1's `-Feature` and offered no fitting choice, so `[E]` edition "Disc 2" put the rest of the film in a separate `1900 (1976) - Disc 2` folder. Long films such as Dances with Wolves and Gettysburg have the same layout.
+- `-FilmPart` on `rip-disc.ps1` and `continue-rip.ps1`: this `-Disc N` is Part N of the film. Its main file is `<Title>-Part N` in the film's folder (the naming `-Documentary -Disc N` already used), and other titles go to `extras`. On Part 2 or later, Step 3 renames Disc 1's `<Title>-Feature` (`-Feature-BluRay` with `-Bluray`) to `<Title>-Part 1` so Jellyfin stacks the parts into one film (`Rename-FeatureToPartOne`; an existing `-Part 1` is never overwritten; a failed rename is a warning).
+- Without `-FilmPart`, a movie Disc 2+ (not `-Extras`, not `-Series`) holding a title of 45 minutes or more asks before the existing-folder check: `[P]` Part N of the film / Enter special features (as before) / `[A]` abort (`Test-ShouldAskFilmPart`, `Read-FilmPartChoice` in Load-Config.ps1). `[P]` is kept through an `[E] Edit` restart and in the continue-rip command. For a part, the existing-folder table is skipped when no disc title matches a file there. "Ready to rip" says "Part N of the film".
+- `$script:DocumentaryPart` is now `$script:FeaturePart` (documentary parts or `-FilmPart`).
+
+**Testing status:** new tests/Test-FilmPart.ps1 31/31; Test-DocumentaryPartNaming 44/44 (6 new); Test-MovieFolderNaming 179/179 (4 new: [P] puts Disc 2 beside the Feature, Enter keeps special features). **Not run on a real disc.** The C# RipDisc.exe has no `-FilmPart`.
+
 ## 2026-12-07 - Unblock Downloaded Scripts on First Run
 
 ### Fixed

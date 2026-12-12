@@ -41,6 +41,13 @@
     [Parameter()]
     [switch]$Surf,
 
+    # The film itself is split across discs (Dances with Wolves, Gettysburg, 1900): this
+    # -Disc N holds Part N of the film, not special features. Named "<Title>-Part N" in the
+    # film's folder; Part 2+ also renames Disc 1's "<Title>-Feature" to "<Title>-Part 1" so
+    # Jellyfin plays the parts as one film.
+    [Parameter()]
+    [switch]$FilmPart,
+
     [Parameter()]
     [int]$StartEpisode = 1,
 
@@ -127,11 +134,11 @@ $script:GenreLabel = if ($Documentary) { "Documentary" } elseif ($Tutorial) { "T
 $script:GenreFolder = if ($Documentary) { "Documentaries" } elseif ($Tutorial) { "Tutorials" } elseif ($Fitness) { "Fitness" } elseif ($Music) { "Music" } elseif ($Surf) { "Surf" } elseif ($Genre) { $Genre } else { $null }
 $script:IsGenreSeries = $Series -and ($null -ne $script:GenreLabel)
 
-# -Documentary together with an EXPLICIT -Disc N (no -Series, no -Extras) means one part of a
-# multi-disc documentary: the disc's feature is named "<Title>-Part N" and stays in the title
-# folder (Documentaries\<Title>) like a Feature file does, rather than being treated as a
-# Special Features disc. Without an explicit -Disc, -Documentary behaves exactly as before.
-$script:DocumentaryPart = [bool]$Documentary -and (-not $Series) -and (-not $Extras) -and $PSBoundParameters.ContainsKey('Disc')
+# One part of a film or documentary split across discs: -FilmPart, or -Documentary together
+# with an EXPLICIT -Disc N (no -Series, no -Extras). The disc's feature is named
+# "<Title>-Part N" and stays in the title folder like a Feature file does, rather than being
+# treated as a Special Features disc. Without either, -Disc 2+ is special features as before.
+$script:FeaturePart = (-not $Series) -and (-not $Extras) -and ([bool]$FilmPart -or ([bool]$Documentary -and $PSBoundParameters.ContainsKey('Disc')))
 
 # ========== STEP DEFINITIONS ==========
 $script:AllSteps = @(
@@ -951,13 +958,13 @@ function Stop-WithError {
 
 $contentType = Get-ContentTypeLabel -IsGenreSeries:$script:IsGenreSeries -GenreLabel $script:GenreLabel -Series:$Series -Bluray:$Bluray
 # Re-evaluate: the interactive prompts above can set -Documentary/-Series after the early definition.
-$script:DocumentaryPart = [bool]$Documentary -and (-not $Series) -and (-not $Extras) -and $PSBoundParameters.ContainsKey('Disc')
-$isMainFeatureDisc = (-not $Series) -and (($Disc -eq 1) -or $script:DocumentaryPart) -and (-not $Extras)
-# Naming of the main file: "<Title>-Feature[-BluRay]" normally, "<Title>-Part N" for a documentary part.
+$script:FeaturePart = (-not $Series) -and (-not $Extras) -and ([bool]$FilmPart -or ([bool]$Documentary -and $PSBoundParameters.ContainsKey('Disc')))
+$isMainFeatureDisc = (-not $Series) -and (($Disc -eq 1) -or $script:FeaturePart) -and (-not $Extras)
+# Naming of the main file: "<Title>-Feature[-BluRay]" normally, "<Title>-Part N" for one part of a film split across discs.
 # Same rules as rip-disc.ps1: $featurePattern is THIS run's name only (DVD and Blu-ray versions can
 # share a genre folder); $featureExcludePattern keeps every existing main file out of the largest-file
 # pick and out of extras.
-if ($script:DocumentaryPart) {
+if ($script:FeaturePart) {
     $featurePattern = Get-FeatureNamePattern -Part $Disc
     $featureSuffix = "-Part $Disc"
 } else {
@@ -1869,6 +1876,20 @@ if ($StartFromStepNumber -le 3) {
                 $script:ForeignFeature = $true
                 Write-Host "WARNING: $($featureExists.Name) was already in this folder - this disc's files are left unsorted here for you to check" -ForegroundColor Red
                 Write-Log "WARNING: existing feature $($featureExists.Name) found; new files not renamed or moved to extras"
+            }
+            # Part 2+ of a film split across discs: Disc 1's "-Feature" becomes "-Part 1" so
+            # Jellyfin stacks the parts into one film
+            if ($script:FeaturePart -and $Disc -ge 2 -and -not $script:ForeignFeature) {
+                try {
+                    $partOneRename = Rename-FeatureToPartOne -FolderPath $finalOutputDir -Bluray:$Bluray
+                    if ($partOneRename) {
+                        Write-Host "Disc 1's file renamed so Jellyfin plays the parts as one film: $partOneRename" -ForegroundColor Green
+                        Write-Log "Part 1 rename: $partOneRename"
+                    }
+                } catch {
+                    Write-Host "WARNING: could not rename Disc 1's Feature file to -Part 1: $_ - rename it by hand" -ForegroundColor Yellow
+                    Write-Log "WARNING: Part 1 rename failed: $_"
+                }
             }
         } else {
             Write-Host "`nSkipping Feature rename (Special Features disc)" -ForegroundColor Gray
