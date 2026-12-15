@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-15 - Simple Windows App (RipDiscGui.exe)
+
+### Added
+- New `RipDisc.WinForms` project builds `RipDiscGui.exe`: a window over the same C# pipeline as `RipDisc.exe`. Fields for title, TV series + season, disc number, disc drive and output drive (listed from Windows with disc label / free space), Queue and Blu-ray options; Start rip, Cancel (stops MakeMKV/HandBrake through the pipeline's CancellationToken), Process queue and Open logs; a coloured log of everything the pipeline and the tools print. Pipeline questions open a Yes/No or pick-list dialog; a closed dialog or window is never taken as yes. Closing the window mid-rip asks, then cancels cleanly before closing.
+- The title is filled from the disc's volume label (new `DiscLabel` in RipDisc.Core, a port of `Clean-DiscName` in rip-disc.ps1) when the window opens, when another drive is picked and when a disc is inserted or ejected. A typed title is never replaced automatically; the **From disc** button always fills. `S2D3` / `Season 2 Disc 3` labels tick TV series and set season and disc. Generic labels (Audio CD, DVD_VIDEO, BDROM, ...) are ignored. Unlike the PowerShell version, separate `S1` / `D2` tokens are also removed ("SILICON VALLEY S1 D2" -> "Silicon Valley"). Labels are read off the UI thread with a 3 s limit, so a drive busy with another rip shows "(busy, not answering)"; MakeMKV is never asked.
+- Same feature set as `RipDisc.exe`: none of the PowerShell-only features (title discovery, series episode naming, music-CD offer, resume).
+
+**Testing status:** builds with 0 warnings; C# tests 79/79 (16 new `DiscLabelTests`). The window was opened and screenshotted on this machine: real disc `DIRE_STRAITS` in D: filled the title "Dire Straits". **No rip started from the app yet; disc insert/eject refresh not seen live.**
+
 ## 2026-12-07 - Unblock Downloaded Scripts on First Run
 
 ### Fixed
