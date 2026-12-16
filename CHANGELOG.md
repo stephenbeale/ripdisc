@@ -17,6 +17,47 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - RipDiscGui.exe treated a music CD like any disc: "From disc" said the label "Audio CD" does not name the title, and Start rip would have sent the CD to MakeMKV, which cannot rip music CDs. The drive list now marks each disc (music CD, DVD, Blu-ray); with a music CD selected, the status bar says so, and From disc or Start rip asks "Start ripaudio for D: now?" and opens `rip-audio.ps1 -Drive D` in its own PowerShell window (`-OutputDrive` only when changed from the config default). Without a ripaudio checkout beside ripdisc it shows the command to paste. MakeMKV is never started for a music CD. Drives another rip is using (a live ripaudio claim, or a running cyanrip's `-d X:`) show as busy and are never read, ripped or offered to ripaudio; new `BusyDrives` (port of Get-RipDriveClaimLetters / Get-CyanripBusyDrives). New `RipDisc.Core` `DiscType` (port of Get-DiscTypeLabel: "Audio CD" label or .cda files, BDMV, VIDEO_TS) and `RipAudioLauncher`. C# tests 113/113 (34 new). Checked on this PC: audio CDs in D: and G: detected in under 0.1 s, ripaudio found; the dialog not yet seen on screen.
 
+## 2026-12-12 - Films Split Across Discs (`-FilmPart`)
+
+### Added
+- Trigger: `.ip-disc.ps1 -Title "1900 (1976)" -Disc 2`. Disc 2 holds the second half of the film (2:27:28), but a movie Disc 2 was always a special-features disc. The existing-folder table showed Disc 1's `-Feature` and offered no fitting choice, so `[E]` edition "Disc 2" put the rest of the film in a separate `1900 (1976) - Disc 2` folder. Long films such as Dances with Wolves and Gettysburg have the same layout.
+- `-FilmPart` on `rip-disc.ps1` and `continue-rip.ps1`: this `-Disc N` is Part N of the film. Its main file is `<Title>-Part N` in the film's folder (the naming `-Documentary -Disc N` already used), and other titles go to `extras`. On Part 2 or later, Step 3 renames Disc 1's `<Title>-Feature` (`-Feature-BluRay` with `-Bluray`) to `<Title>-Part 1` so Jellyfin stacks the parts into one film (`Rename-FeatureToPartOne`; an existing `-Part 1` is never overwritten; a failed rename is a warning).
+- Without `-FilmPart`, a movie Disc 2+ (not `-Extras`, not `-Series`) holding a title of 45 minutes or more asks before the existing-folder check: `[P]` Part N of the film / Enter special features (as before) / `[A]` abort (`Test-ShouldAskFilmPart`, `Read-FilmPartChoice` in Load-Config.ps1). `[P]` is kept through an `[E] Edit` restart and in the continue-rip command. For a part, the existing-folder table is skipped when no disc title matches a file there. "Ready to rip" says "Part N of the film".
+- `$script:DocumentaryPart` is now `$script:FeaturePart` (documentary parts or `-FilmPart`).
+
+**Testing status:** new tests/Test-FilmPart.ps1 31/31; Test-DocumentaryPartNaming 44/44 (6 new); Test-MovieFolderNaming 179/179 (4 new: [P] puts Disc 2 beside the Feature, Enter keeps special features). **Not run on a real disc.** The C# RipDisc.exe has no `-FilmPart`.
+
+## 2026-12-06 - Music Library Offer Rips the CD After 10 s
+
+### Changed
+- The music library offer ("That is a music library. Ripping a music CD?") now counts down and hands the CD to rip-audio.ps1 after 10 s with no answer; Enter does the same. `[C]` carries on with ripdisc (a music DVD / Blu-ray), which Enter used to do. With every audio CD drive busy there is nothing to hand over: no countdown, Enter carries on as before. New `Read-ChoiceWithTimeout` (same as ripaudio's) and `Read-MusicOfferChoice`. Test-AutoVideoDrive 120/120.
+
+## 2026-12-02 - A Partly Failed Rip Stops and Asks
+
+### Fixed
+- When MakeMKV saved some titles but not all (read errors), `rip-disc.ps1` encoded what there was as if it were the whole disc. Extras Series 2 Disc 1 lost 3 of its 6 episodes this way and episode 4 was named E03. Step 1 now reads MakeMKV's "N titles saved, M failed" summary, beeps, names the titles that failed and asks `[C]` carry on or `[S]` stop before encoding. The warning is logged and repeated on the end screen.
+- The same prompt appears when the stuck-sector watchdog stops MakeMKV: the missing count comes from "Saving N titles", and the file being written at the time is named as probably cut short (it is kept).
+- A part-written MKV for a failed title is renamed to `.mkv.failed`, so it is never encoded.
+- Tests: new `tests/Test-PartialMakeMkvSave.ps1`. **Not yet seen on a real damaged disc.**
+
+## 2026-12-01 - "Your Rip Didn't Finish - Continue Now?"; Typed Words Search the Pick List
+
+### Added
+- **Unfinished rips are offered on the next run.** `rip-disc.ps1` keeps a rip ticket (`%LOCALAPPDATA%\RipToolsip-tickets\<id>.json`: title, settings, step, the file being encoded, process id) from Step 1 until the run ends normally. A ticket whose process has gone (Ctrl+C, window closed, crash, error) is an unfinished rip: the next run asks before the output drive prompt, with no drive access, so it works with every drive empty. [C] (Enter) continues it (`continue-rip.ps1 -FromStep handbrake/organize/open` with the rip's own parameters, or `rip-disc.ps1` again if MakeMKV was still ripping), [D] forgets it (no files touched), [S] skips. A half-written MP4 named in the ticket is deleted before encoding resumes, since `continue-rip.ps1` would otherwise take it as already encoded; only a file written after the ticket marked it. Rips running in other windows are never offered (process id + start time). `continue-rip.ps1` deletes the ticket when it finishes. Skipped when input is redirected or with `RIPDISC_SKIP_RESUME_CHECK=1`. New `RipTickets.ps1` (shared); `Get-ContinueRipCommand -AsParams`; tests/Test-RipTickets.ps1 47/47.
+
+### Changed
+- At "Pick a title", typed words (3+ characters, e.g. `the detectives 1993`) search straight away instead of "Invalid choice"; offline they are taken as the title. The prompt says "or type words to search". Test-TitleSuggestions 115/115.
+
+## 2026-12-01 - Disc Ejected Even When the Rip Is Skipped
+
+### Fixed
+- Picking `[3] Continue with existing files` at the "Directory already exists" prompt skipped the MakeMKV rip and the eject with it, so the disc stayed in the drive. The eject now runs after Step 1 either way (still not with `-NoEject`, and not when the drive is empty). tests/Test-EjectAfterSkip.ps1 6/6.
+
+## 2026-12-01 - `-Series 4` Asks Whether 4 Is the Season
+
+### Fixed
+- `rip-disc.ps1 -Series 4` put the 4 in `-title` (`-Series` takes no value), so the rip went to `F:\Series\4` as `4-S01-E01.mp4` and no title was looked up. A one- or two-digit title with `-Series` now asks first, before the drive prompts: `[S] Season 4, find the title from the disc` (Enter) / `[T] Keep "4" as the title` (for shows like *24*) / `[A] Abort`. With `-Season` already given, the first option is `[F] Find the title from the disc`. New `Resolve-NumericSeriesTitle` in Load-Config.ps1; tests/Test-NumericSeriesTitle.ps1 14/14.
+
 ## 2026-12-16 - End Screen: Flyweight Wording
 
 ### Changed
