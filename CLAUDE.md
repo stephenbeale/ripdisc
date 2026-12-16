@@ -18,6 +18,71 @@ When the user says **"make a workflow"**, execute the full git lifecycle. The wo
 Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
+
+### 2026-12-15 - Simple Windows app RipDiscGui.exe (PR #228 MERGED, main = 1f56f53)
+
+**#228 (squash 1f56f53):** user asked for "a simple winforms app for ripdisc". New `RipDisc/RipDisc.WinForms` project (AssemblyName RipDiscGui, net8.0-windows, code-only forms, no designer) over the existing C# `RipPipeline` / `QueueProcessor`. Files: MainForm.cs (title + From disc button, TV series + season, disc, disc drive, output drive with free space, Queue / Blu-ray checkboxes, Start rip / Cancel / Process queue / Open logs, coloured RichTextBox log, status bar), WinFormsRipUI.cs (IRipUI: output via BeginInvoke, Confirm/Choose via Invoke; a dismissed dialog or disposed form returns no/-1), ChoiceDialog.cs. Cancel uses the pipeline's CancellationToken; closing mid-rip asks, cancels, and closes when the pipeline returns.
+**Title from the disc label:** new `RipDisc.Core/DiscLabel.cs` (port of `Clean-DiscName` in rip-disc.ps1, returns title + season/disc hints; generic labels like Audio CD, DVD_VIDEO, BDROM give null). Also strips separate `S1` / `D2` tokens, which the PowerShell version does NOT ("SILICON VALLEY S1 D2" -> "Silicon Valley"). Filled when the window opens, on drive change and on WM_DEVICECHANGE (disc insert/eject); a typed title is never replaced automatically; From disc always fills. Optical drives are read off the UI thread with a 3 s limit per drive ("(busy, not answering)"); MakeMKV is never asked. User chose this (label only) over disc-type detection, TheDiscDB, IMDb suggestions or a MakeMKV info query (rejected: slow, can disturb a rip in another drive).
+**Tests:** build 0 warnings; C# tests 79/79 (16 new DiscLabelTests). Window opened and screenshotted on this PC: real disc DIRE_STRAITS in D: filled "Dire Straits". **No rip started from the app; insert/eject refresh not seen live** (the two unticked PR boxes).
+**Same features as RipDisc.exe:** none of the PowerShell-only features (title discovery, series episode naming, music-CD offer, resume).
+**Worktree:** `ripdisc-winforms` now sits on `main` (gh pr merge switched it), so the main checkout cannot check out main until it is removed. Main checkout untouched, still on `feature/music-offer-auto-rip` (commits 8fdeaca, f1e29f7; no PR seen this session).
+
+### 2026-12-15 - NEXT SESSION items
+
+1. Real checks for #228: a real rip from RipDiscGui.exe (build with RipDisc\build.bat; config is found by walking up from the exe), and insert/eject a disc with the window open.
+2. Remove the `ripdisc-winforms` worktree (user to decide).
+3. Optional: disc-type detection in the app (tick Blu-ray for BDMV, point an audio CD at ripaudio); later a TheDiscDB / IMDb "Look up" button.
+4. Optional: make PowerShell `Clean-DiscName` also strip separate S1 / D2 tokens to match the C# DiscLabel.
+5. Decide what happens to `feature/music-offer-auto-rip` (main checkout's branch; check whether it has a PR).
+6. Carry forward the 2026-12-05 and older NEXT SESSION lists unchanged. Untracked `ripdisc-config.json.bak-20261029` still undecided (do not commit, delete or move).
+
+### 2026-12-07 - Unblock Downloaded Scripts on First Run (branch `fix/unblock-downloaded-scripts-on-first-run`)
+
+Trigger: GitHub traffic (Insights > Traffic) showed real outside visitors beyond the
+user and their one known collaborator - mostly their own YouTube video and Reddit
+comments driving clicks, but one genuine stranger (replying to the user's own YouTube
+comment) reported a PowerShell "unblock file error" after following the README's
+Getting Started steps. Diagnosed before any log/repro was available, from the project's
+own files: a GitHub ZIP download tags every extracted file with Windows' Mark of the
+Web, and PowerShell refuses to load a blocked+unsigned script under `RemoteSigned`
+("... is not digitally signed. You cannot run this script..."). `Start.bat` already
+neutralizes this for `setup.ps1` itself (`-ExecutionPolicy Bypass`), but nothing
+unblocked `rip-disc.ps1`/`continue-rip.ps1`/etc. before README step 3 tells the user to
+run them directly in a plain PowerShell window.
+
+**Fix:** `Start.bat` runs `Get-ChildItem -Recurse -Include *.ps1,*.psm1 | Unblock-File`
+(under Bypass) before launching `setup.ps1`. `setup.ps1` does the same for itself in a
+non-fatal `try`/`catch`, covering the "run `.\setup.ps1` directly" shortcut. The
+"skip setup entirely" shortcut has no code path to fix it from (the user's very first
+action is the blocked script itself) - covered instead by a new README Troubleshooting
+subsection with the exact error text and the one-line manual fix / `-ExecutionPolicy
+Bypass` alternative. New `tests/Test-UnblockOnFirstRun.ps1` (13/13): extracts the real
+`try`/`catch` from `setup.ps1` via the parser and runs it against a temp dir; confirmed
+live on this (Linux) host that `Unblock-File` itself throws "The cmdlet does not support
+Linux" and the `try`/`catch` swallows it without halting setup, which is exactly the
+same shape of protection a Windows-only edge case (FAT32/network volume, no ADS
+support) would need.
+
+**Testing status:** `pwsh` 7.4.6, this (non-Windows) session only. Parser: 0 errors.
+Full suite run via `git stash` before/after: identical 11 pre-existing failures both
+times (registry drives, `$env:LOCALAPPDATA`, spawning `powershell.exe` - all
+Windows-only gaps, none caused by this change). **Not exercised on real Windows** -
+`Unblock-File`/Zone.Identifier is NTFS-only and this sandbox cannot reproduce the actual
+bug mechanism at all, only the script logic around it. Real confirmation needs: download
+the ZIP (not `git clone`, which never sets Mark of the Web) on a Windows machine,
+extract, run `Start.bat`, then open a **new** plain PowerShell window and run
+`.\rip-disc.ps1` directly - should no longer show the "not digitally signed" error.
+
+**Outstanding Work for Future Sessions:**
+- Real-Windows confirmation of this fix (see above).
+- The stranger's original report (ripping Workaholics S1, NTSC, UK, episode 1 repeating
+  a chunk right at the old ad-break point) is a SEPARATE, unrelated issue - almost
+  certainly baked into that disc's own broadcast-master content, not a ripdisc bug. Not
+  investigated further this session; no reply was sent (user declined).
+- CLAUDE.md session notes here had a one-entry gap before this (last entry was
+  2026-12-05; CHANGELOG.md's 2026-12-06 `-RipAudio` entry has no matching CLAUDE.md
+  note) - not backfilled this session, out of scope for this fix.
+
 ### 2026-12-05 - No-disc guard (#208) and music offer skips the ripping drive (#221) merged (main = 2b3b011)
 
 **#208 MERGED (2d13823):** `fix/no-disc-guard`; CHANGELOG.md/CLAUDE.md conflicts with main resolved by keeping both; full suite 26/26 in Windows PowerShell. Its "all drives empty" PR box was never ticked (merged at the user's request).

@@ -112,6 +112,8 @@
 # Plain -Series episode/extra naming, rename manifest and TMDb season lookup - the same
 # file rip-disc.ps1 uses, so a resumed rip names files exactly like the original run.
 . (Join-Path $PSScriptRoot "SeriesEpisodes.ps1")
+# Rip tickets: finishing here clears the "didn't finish" note rip-disc.ps1 left for this rip
+. (Join-Path $PSScriptRoot "RipTickets.ps1")
 
 # Apply config defaults to parameters that weren't explicitly passed
 if (-not $PSBoundParameters.ContainsKey('OutputDrive')) { $OutputDrive = $script:Config_DefaultOutputDrive }
@@ -256,6 +258,18 @@ function Show-StepsSummary {
     }
 }
 
+# Pre-written "tell a friend" email for the end screen. A mailto: link opens a new
+# message in the user's default email app with the subject and body filled in; they
+# only add the friend's address (and their name after "All the best,").
+function Get-ShareEmailUri {
+    $subject = "Free DVD/Blu-ray/CD ripping tool for media server that I've been using"
+    $body = ("Hey, I've been using a free tool called ripdisc to rip home media content - " +
+             "it has made things much less manual and faster. You might like to try it out " +
+             "here - (see video tutorial below on how to set it up): " +
+             "https://github.com/stephenbeale/ripdisc`r`n`r`nAll the best,`r`n")
+    return "mailto:?subject=$([uri]::EscapeDataString($subject))&body=$([uri]::EscapeDataString($body))"
+}
+
 function Show-CoffeeBadge {
     # End-of-run promo box. Every section has the same shape: a 4-line ASCII icon in a
     # fixed-width left column, up to 4 lines of text on the right, a blank row between sections.
@@ -305,15 +319,39 @@ function Show-CoffeeBadge {
     }
     foreach ($p in @(
         @("ripaudio", "Rip audio CDs to FLAC or MP3, fully tagged", "https://github.com/stephenbeale/ripaudio"),
-        @("Flyweight", "Cut, annotate and export YouTube videos", "https://github.com/stephenbeale/flyweight")
+        @("Flyweight", "Cut, annotate and export videos,|ideal for YouTube, Shorts, TikTok", "https://github.com/stephenbeale/flyweight")
     )) {
         $ic = $icons[$p[0]]
         & $row $ic[0] 'DarkGreen' $p[0] 'Green'
-        & $row $ic[1] 'DarkGreen' $p[1] 'Gray'
-        & $row $ic[2] 'DarkGreen' (">> " + $p[2]) 'Cyan'
-        & $row $ic[3] 'DarkGreen' "" 'Gray'
+        # a "|" in the one-liner splits it over two rows; the link then moves down one
+        $d = @($p[1] -split '\|')
+        $url = ">> " + $p[2]
+        & $row $ic[1] 'DarkGreen' $d[0] 'Gray'
+        if ($d.Count -gt 1) { & $row $ic[2] 'DarkGreen' $d[1] 'Gray'; & $row $ic[3] 'DarkGreen' $url 'Cyan' }
+        else { & $row $ic[2] 'DarkGreen' $url 'Cyan'; & $row $ic[3] 'DarkGreen' "" 'Gray' }
         & $blank
     }
+    # --- share with a friend ---
+    # The mailto: link is far wider than the box, so it is shown as a short clickable
+    # label (OSC 8) where the terminal supports one; elsewhere the repo URL is shown to pass on.
+    $mail = @(".------.", "|\    /|", "| '--' |", "'------'")
+    & $row $mail[0] 'DarkMagenta' "Know someone with a shelf of DVDs?" 'White'
+    & $row $mail[1] 'DarkMagenta' "Share ripdisc with a friend - the email is pre-written:" 'Gray'
+    $linkText = ">> Email a friend about ripdisc"
+    $link = Format-TerminalLink -Uri (Get-ShareEmailUri) -Text $linkText
+    if ($link -ne $linkText) {
+        # Pad on the visible text only: the escape codes take no columns on screen.
+        Write-Host "  $vt " -NoNewline -ForegroundColor DarkGray
+        Write-Host $mail[2].PadRight($iw + 2) -NoNewline -ForegroundColor DarkMagenta
+        Write-Host $link -NoNewline -ForegroundColor Cyan
+        Write-Host (" " * ($tw - $linkText.Length)) -NoNewline
+        Write-Host "$vt" -ForegroundColor DarkGray
+        & $row $mail[3] 'DarkMagenta' "^^^ Ctrl+click to open it in your email app ^^^" 'Cyan'
+    } else {
+        & $row $mail[2] 'DarkMagenta' ">> https://github.com/stephenbeale/ripdisc" 'Cyan'
+        & $row $mail[3] 'DarkMagenta' "(send them this link - it has a video guide)" 'Gray'
+    }
+    & $blank
     # --- coffee (bottom, short) ---
     & $row $cup[0] 'DarkYellow' "" 'White'
     & $row $cup[1] 'DarkYellow' "Enjoyed this? A coffee keeps the tools coming!" 'White'
@@ -1981,6 +2019,8 @@ Write-Host "========================================" -ForegroundColor Cyan
 Show-CoffeeBadge
 
 Write-Log "========== CONTINUE SESSION COMPLETE =========="
+Remove-RipTicketsFor -FinalDir $finalOutputDir
+Get-RipTickets | Where-Object { [int]$_.ProcessId -eq $PID } | ForEach-Object { Remove-RipTicket $_.Path }
 Write-Log "Final location: $finalOutputDir"
 if (-not $script:EncodedFilesTooSmall) {
     Write-Log "Total files: $($finalFiles.Count)"

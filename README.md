@@ -135,6 +135,20 @@ That's it. Insert a disc, run the script, and it handles ripping, encoding, and 
 
 Run `.\setup.ps1` directly instead of the bat file. Or skip setup entirely — the scripts auto-detect tool locations and fall back to sensible defaults.
 
+### Troubleshooting: "... is not digitally signed. You cannot run this script ..."
+
+Files downloaded from GitHub as a ZIP get tagged by Windows as "from the internet," and PowerShell refuses to run them like that under the common `RemoteSigned` policy. `Start.bat` and `setup.ps1` both clear this automatically, so following the steps above you shouldn't see it — but if you skipped setup entirely and ran `.\rip-disc.ps1` straight away, fix it once with:
+
+```powershell
+Get-ChildItem -Recurse -Include *.ps1,*.psm1 | Unblock-File
+```
+
+Or, to run a single command without unblocking anything:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\rip-disc.ps1 -title "The Matrix"
+```
+
 ### C# Version
 
 ```bash
@@ -713,6 +727,19 @@ cd RipDisc
 ## Recovering from Failures
 
 When a rip fails, the error output tells you exactly which step failed and what to do next. There are two recovery tools available depending on the situation.
+
+### "Your rip didn't finish - continue now?"
+
+If a rip never finished (Ctrl+C, the window was closed, the PC restarted, or it stopped with an error), the next `.ip-disc.ps1` says so before asking anything else, with or without a disc in the drive:
+
+```
+Your rip of "TV Series: The Detectives - Season 2, Disc 1" didn't finish
+  stopped at Step 2/4 (HandBrake encoding, encoding file 3 of 6), last seen today 19:31
+  C3_t02.mp4 was half-encoded - [C] deletes it and encodes it again.
+  [C] Continue now (Enter)   [D] Discard (files are left alone)   [S] Skip for now
+```
+
+[C] runs `continue-rip.ps1` from the right step with that rip's own settings. If it stopped while MakeMKV was still ripping, [C] rips the disc again (put it back in first). Each running rip keeps a small note in `%LOCALAPPDATA%\RipToolsip-tickets`; a finished run deletes it, and rips still running in another window are never offered. Set `RIPDISC_SKIP_RESUME_CHECK=1` to turn the check off.
 
 ### Recovery Scripts (generated automatically)
 
