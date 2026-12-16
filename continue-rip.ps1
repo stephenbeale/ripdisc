@@ -256,6 +256,18 @@ function Show-StepsSummary {
     }
 }
 
+# Pre-written "tell a friend" email for the end screen. A mailto: link opens a new
+# message in the user's default email app with the subject and body filled in; they
+# only add the friend's address (and their name after "All the best,").
+function Get-ShareEmailUri {
+    $subject = "Free DVD/Blu-ray/CD ripping tool for media server that I've been using"
+    $body = ("Hey, I've been using a free tool called ripdisc to rip home media content - " +
+             "it has made things much less manual and faster. You might like to try it out " +
+             "here - (see video tutorial below on how to set it up): " +
+             "https://github.com/stephenbeale/ripdisc`r`n`r`nAll the best,`r`n")
+    return "mailto:?subject=$([uri]::EscapeDataString($subject))&body=$([uri]::EscapeDataString($body))"
+}
+
 function Show-CoffeeBadge {
     # End-of-run promo box. Every section has the same shape: a 4-line ASCII icon in a
     # fixed-width left column, up to 4 lines of text on the right, a blank row between sections.
@@ -314,6 +326,27 @@ function Show-CoffeeBadge {
         & $row $ic[3] 'DarkGreen' "" 'Gray'
         & $blank
     }
+    # --- share with a friend ---
+    # The mailto: link is far wider than the box, so it is shown as a short clickable
+    # label (OSC 8) where the terminal supports one; elsewhere the repo URL is shown to pass on.
+    $mail = @(".------.", "|\    /|", "| '--' |", "'------'")
+    & $row $mail[0] 'DarkMagenta' "Know someone with a shelf of DVDs?" 'White'
+    & $row $mail[1] 'DarkMagenta' "Share ripdisc with a friend - the email is pre-written:" 'Gray'
+    $linkText = ">> Email a friend about ripdisc"
+    $link = Format-TerminalLink -Uri (Get-ShareEmailUri) -Text $linkText
+    if ($link -ne $linkText) {
+        # Pad on the visible text only: the escape codes take no columns on screen.
+        Write-Host "  $vt " -NoNewline -ForegroundColor DarkGray
+        Write-Host $mail[2].PadRight($iw + 2) -NoNewline -ForegroundColor DarkMagenta
+        Write-Host $link -NoNewline -ForegroundColor Cyan
+        Write-Host (" " * ($tw - $linkText.Length)) -NoNewline
+        Write-Host "$vt" -ForegroundColor DarkGray
+        & $row $mail[3] 'DarkMagenta' "^^^ Ctrl+click to open it in your email app ^^^" 'Cyan'
+    } else {
+        & $row $mail[2] 'DarkMagenta' ">> https://github.com/stephenbeale/ripdisc" 'Cyan'
+        & $row $mail[3] 'DarkMagenta' "(send them this link - it has a video guide)" 'Gray'
+    }
+    & $blank
     # --- coffee (bottom, short) ---
     & $row $cup[0] 'DarkYellow' "" 'White'
     & $row $cup[1] 'DarkYellow' "Enjoyed this? A coffee keeps the tools coming!" 'White'
