@@ -237,6 +237,48 @@ function Read-OutputDrive {
     }
 }
 
+# ========== NUMBER AS A SERIES TITLE (-Series 4) ==========
+# -Series is a switch, so `rip-disc.ps1 -Series 4` hands the 4 to -title: the rip went to
+# F:\Series\4 as 4-S01-E01 and no title was looked up. A title that is only a number
+# (1-2 digits) with -Series is asked about before anything else runs. A real numeric
+# title (the show "24") is kept with [T].
+# Returns @{ Title; Season; Aborted }. Enter / end of input takes the first option.
+function Resolve-NumericSeriesTitle {
+    param(
+        [string]$Title,
+        [switch]$Series,
+        [int]$Season = 0,
+        [scriptblock]$ReadInput = { param($p) Read-Host $p }
+    )
+    $result = @{ Title = $Title; Season = $Season; Aborted = $false }
+    if (-not $Series -or "$Title".Trim() -notmatch '^\d{1,2}$') { return $result }
+    $number = [int]"$Title".Trim()
+
+    Write-Host ""
+    Write-Host "The title is `"$($Title.Trim())`" - -Series takes no number, so it became the title." -ForegroundColor Yellow
+    if ($Season -gt 0 -or $number -eq 0) {
+        Write-Host "  [F] Find the title from the disc (Enter)" -ForegroundColor White
+        $useKey = 'F'
+    } else {
+        Write-Host "  [S] Season $number, find the title from the disc (Enter)" -ForegroundColor White
+        $useKey = 'S'
+    }
+    Write-Host "  [T] Keep `"$($Title.Trim())`" as the title" -ForegroundColor White
+    Write-Host "  [A] Abort" -ForegroundColor White
+    while ($true) {
+        $answer = & $ReadInput "Choice"
+        $key = if ($null -eq $answer) { '' } else { "$answer".Trim().ToUpper() }
+        if ($key -eq '' -or $key -eq $useKey) {
+            $result.Title = ''
+            if ($useKey -eq 'S') { $result.Season = $number }
+            return $result
+        }
+        if ($key -eq 'T') { return $result }
+        if ($key -eq 'A') { $result.Aborted = $true; return $result }
+        Write-Host "Type $useKey, T or A." -ForegroundColor Red
+    }
+}
+
 # ========== MEDIA SERVER LIBRARIES (setup.ps1 step 5, and the rip-time library prompt) ==========
 # Top-level folders of the output drive that a media server (Jellyfin/Plex) uses as
 # libraries: F:\DVDs, F:\Documentaries, F:\Music ... Saved by setup.ps1 as libraryFolders
