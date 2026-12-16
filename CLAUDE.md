@@ -19,6 +19,43 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
+### 2026-12-16 - Open PR backlog merged (#212-#227), end-screen wording (#231), app music-CD/busy-drive/progress (#232) (main = 9d9ceb7)
+
+**NONE of today's merges has been run on a real disc.** Full PowerShell suite on main afterwards: 33 files, 1651 tests, 0 failures (Windows PowerShell only; the known pwsh-only Test-SeriesEpisodeRename failure was not re-run in pwsh).
+
+**End-screen Flyweight wording:** ripdisc #231 (142b359) and ripaudio #195 (a6a18ac). The line reads "Cut, annotate and export videos, / ideal for YouTube, Shorts, TikTok" over two rows; a "|" in a tool one-liner splits it over two rows and the link moves to the 4th row. Show-CoffeeBadge from all 7 scripts (2 ripdisc, 5 ripaudio) rendered in Windows PowerShell and pwsh: every row 72 columns. Not seen at the end of a real run.
+
+**Backlog merged (each updated with main, conflicts resolved, tests run, sign-off comment, squash):**
+- #212 (261401a) `-Series 4` numeric title question; Test-NumericSeriesTitle 14/14.
+- #214 (19db4ea) eject when Step 1 skipped; Test-EjectAfterSkip 6/6.
+- #213 (0690ffa) unfinished-rip resume prompt + typed words search. Conflict with #212 in rip-disc.ps1: kept both, unfinished-rip check first, then the numeric-title question. RipTickets 47/47, TitleSuggestions 115/115.
+- #216 (033bfd5) partial MakeMKV save stops and asks. Load-Config.ps1 conflict with #212 (both added functions at the same line): the first "keep both" lost two shared closing lines and the file failed to parse; rebuilt as main + #216's 60 lines, fixed in a follow-up commit before merge. PartialMakeMkvSave 26/26. Test-OutputDriveAndGenre hung once on that branch (killed), then passed 52/52 on reruns there and on main: treat as the known occasional hang.
+- #225 (ed400f4) music library offer rips after 10 s (was the main checkout's branch). AutoVideoDrive 121 passed, NoDiscGuard 37 passed.
+- #227 (4ed8846) films split across discs (`-FilmPart`). Real conflict with #213: Get-ContinueRipCommand keeps both -FilmPart and -AsParams, with #227's `$script:DocumentaryPart` renamed `$script:FeaturePart`. **Gap found and fixed in the merge:** rip tickets did not carry -FilmPart, so a resumed film part would have been named as a whole film; `$ticketRipParams` and `$ticketContinueParams` now carry it. Test-RipTickets 49/49 (2 new); Test-DocumentaryPartNaming check updated (44/44); FilmPart 31/31, MovieFolderNaming 179/179.
+- #219 (849332d) 2026-12-04 session notes, placed in date order (#218 closed; the gap hint became #223).
+
+**Housekeeping:** main checkout moved from feature/music-offer-auto-rip to main (that local branch deleted). Removed worktrees and local branches: ripdisc-numeric-title, -eject-skip, -resume, -partial-save, -film-parts, -notes-1204, ripdisc-combined, ripdisc-merge3. Local branch `integration/open-prs` KEPT (unpushed commits, all its PRs are merged; may be deleted).
+
+**#232 RipDiscGui.exe (MERGED 9d9ceb7, at the user's request with real checks owed):**
+- Trigger: audio CDs in D: and G:; "From disc" said the label "Audio CD" does not name the title, and Start rip would have sent the CD to MakeMKV. The drive list now marks music CD / DVD / Blu-ray; a music CD's From disc or Start rip asks "Start ripaudio for D: now?" and opens `rip-audio.ps1 -Drive D` in its own PowerShell window (-NoExit -ExecutionPolicy Bypass -File, no -EncodedCommand), -OutputDrive only when changed from the config default; with no ripaudio beside ripdisc it shows the command. New RipDisc.Core `DiscType` (port of Get-DiscTypeLabel) and `RipAudioLauncher` (finds ../ripaudio/rip-audio.ps1 walking up from the exe).
+- Busy drives: the app reads ripaudio's drive claims (%LOCALAPPDATA%\RipTools\drive-claims) and running cyanrip "-d X:" command lines (WMI, System.Management 8.0.0) before touching drives; busy drives show "(busy - another rip is using it)" and are never read, ripped or offered to ripaudio. New `BusyDrives` (port of Get-RipDriveClaimLetters / Get-CyanripBusyDrives). Verified live (ripaudio was ripping D: and G:): both found by claims and by cyanrip. **MakeMKV-busy drives are NOT detected by the app yet.**
+- Progress bar (user request): MakeMKV runs with --progress=-same; new `ToolProgress` parses "Total progress - N%" and HandBrake "Encoding: task 1 of 1, N % (... ETA ...)". Window shows "Ripping the disc (MakeMKV): 17% - about 25m left", then "Encoding file 2 of 5 (HandBrake): 46% - about 5m left for this file" (bar across all files); progress lines no longer fill the log; console RipDisc.exe redraws one progress line.
+- Log text larger (Consolas 11, was 9.5) and word wrap on.
+- Build 0 warnings, C# tests 113/113 (34 new). Checked by drawing the window offscreen with sample output. **NOT seen:** a real rip from the app (bar moving), the ripaudio dialog on a free music CD, insert/eject refresh.
+- Worktree `ripdisc-winforms` still exists (branch fix/gui-audio-cd, built RipDiscGui.exe, copy of ripdisc-config.json); undecided whether it stays as the place the app runs from.
+
+**Deferred by the user:** running ripaudio INSIDE the app (add a "don't ask"/unattended mode to rip-audio.ps1, ~20 Read-Host prompts, -ProcessQueue already auto-answers several; the app would run it with output in the log panel). User picked it, then said "do this later".
+
+### 2026-12-16 - NEXT SESSION items
+
+1. Real checks for #232: rip a DVD from RipDiscGui.exe and watch the bar; a free music CD -> From disc -> Yes starts ripaudio; insert/eject refresh.
+2. Real-disc checks for today's merges, starting with #216 (Extras Season 2 Disc 1 needs re-ripping anyway: `.\rip-disc.ps1 -Series -title "Extras" -Season 2`) and #227 (a film's Disc 2 with -Disc 2 asks Part 2); then #213 resume, #212, #214, #225.
+3. Decide: keep or remove the `ripdisc-winforms` worktree; delete local `integration/open-prs`.
+4. Later (deferred): rip audio CDs inside the app via an unattended rip-audio.ps1 mode.
+5. App: detect drives busy with a MakeMKV rip (only ripaudio/cyanrip detected now).
+6. Tag v1.1.0 once some real checks pass (release-manager draft exists).
+7. Carry forward the 2026-12-15 and older NEXT SESSION lists unchanged; untracked `ripdisc-config.json.bak-20261029` still undecided (do not commit, delete or move).
+
 ### 2026-12-15 - Simple Windows app RipDiscGui.exe (PR #228 MERGED, main = 1f56f53)
 
 **#228 (squash 1f56f53):** user asked for "a simple winforms app for ripdisc". New `RipDisc/RipDisc.WinForms` project (AssemblyName RipDiscGui, net8.0-windows, code-only forms, no designer) over the existing C# `RipPipeline` / `QueueProcessor`. Files: MainForm.cs (title + From disc button, TV series + season, disc, disc drive, output drive with free space, Queue / Blu-ray checkboxes, Start rip / Cancel / Process queue / Open logs, coloured RichTextBox log, status bar), WinFormsRipUI.cs (IRipUI: output via BeginInvoke, Confirm/Choose via Invoke; a dismissed dialog or disposed form returns no/-1), ChoiceDialog.cs. Cancel uses the pipeline's CancellationToken; closing mid-rip asks, cancels, and closes when the pipeline returns.
