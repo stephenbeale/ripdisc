@@ -294,6 +294,8 @@ function Read-PartialRipChoice {
             'S' { return 'stop' }
             default { Write-Host "Type C or S." -ForegroundColor Red }
         }
+    }
+}
 
 # ========== NUMBER AS A SERIES TITLE (-Series 4) ==========
 # -Series is a switch, so `rip-disc.ps1 -Series 4` hands the 4 to -title: the rip went to
