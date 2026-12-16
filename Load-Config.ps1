@@ -237,6 +237,108 @@ function Read-OutputDrive {
     }
 }
 
+# ========== PARTIAL MAKEMKV SAVE (some titles failed) ==========
+# 2026-12-01, Extras Series 2 Disc 1: read errors on the disc, MakeMKV saved 3 of the 6
+# episodes and the run carried on as if all was well - encoded E01-E03 (the third was really
+# episode 4) and said nothing. Only "no files at all" stopped a rip. MakeMKV's own summary
+# ("Copy complete. 3 titles saved, 3 failed.") and "Failed to save title N to file X" lines
+# say exactly what was lost; these read them.
+# Returns $null when nothing can be said, else Saved, Failed, FailedFiles (file names from the
+# "Failed to save title" lines, may be fewer than Failed) and CutShort.
+# -Killed: the stuck-sector watchdog ended MakeMKV, so there is no summary line. The total then
+# comes from "Saving N titles", and the newest file (-FileNames, oldest first) is the one that
+# was being written: reported as CutShort, but still counted and kept, as it may be watchable.
+function Get-MakeMkvSaveSummary {
+    param([string]$OutputText, [switch]$Killed, [string[]]$FileNames = @())
+    if ($Killed) {
+        $names = @($FileNames | Where-Object { $_ })
+        $planned = [regex]::Matches("$OutputText", 'Saving (\d+) titles?')
+        $missing = if ($planned.Count -gt 0) { [math]::Max(0, [int]$planned[$planned.Count - 1].Groups[1].Value - $names.Count) } else { 0 }
+        $cutShort = if ($names.Count -gt 0) { $names[-1] } else { '' }
+        return [pscustomobject]@{ Saved = $names.Count; Failed = $missing; FailedFiles = @(); CutShort = $cutShort }
+    }
+    $m = [regex]::Matches("$OutputText", '(\d+)\s+titles?\s+saved,\s*(\d+)\s+failed')
+    if ($m.Count -eq 0) { return $null }
+    $last = $m[$m.Count - 1]
+    $files = @([regex]::Matches("$OutputText", 'Failed to save title \d+ to file (.+?)\s*$', 'Multiline') |
+        ForEach-Object { Split-Path ($_.Groups[1].Value.Trim().Trim('"')) -Leaf } | Select-Object -Unique)
+    return [pscustomobject]@{ Saved = [int]$last.Groups[1].Value; Failed = [int]$last.Groups[2].Value; FailedFiles = $files; CutShort = '' }
+}
+
+# One line saying what is missing; '' when the whole disc was saved.
+function Get-PartialRipWarning {
+    param([object]$Summary)
+    if (-not $Summary -or ($Summary.Failed -le 0 -and -not $Summary.CutShort)) { return '' }
+    $text = if ($Summary.Failed -gt 0) { "MakeMKV saved only $($Summary.Saved) of $($Summary.Saved + $Summary.Failed) titles" } else { "MakeMKV was stopped at a bad sector" }
+    if ($Summary.FailedFiles.Count -gt 0) { $text += " - not saved: $($Summary.FailedFiles -join ', ')" }
+    if ($Summary.CutShort) { $text += " - $($Summary.CutShort) is probably cut short" }
+    return $text
+}
+
+# Asked when MakeMKV saved some titles but not all. Returns 'carry' or 'stop'.
+# End of input carries on (scripted runs keep working; the warning is still logged).
+function Read-PartialRipChoice {
+    param([object]$Summary, [switch]$Series, [scriptblock]$ReadInput = { param($p) Read-Host $p })
+    Write-Host ""
+    Write-Host "WARNING: $(Get-PartialRipWarning $Summary)" -ForegroundColor Red
+    Write-Host "  Usually read errors on the disc." -ForegroundColor Yellow
+    if ($Series -and $Summary.Failed -gt 0) { Write-Host "  Episode numbers after a missing title will be wrong if you carry on." -ForegroundColor Yellow }
+    Write-Host "  Cleaning the disc, or trying another drive, often gets the missing titles." -ForegroundColor Gray
+    Write-Host "  [C] Carry on with the $($Summary.Saved) saved title(s)" -ForegroundColor White
+    Write-Host "  [S] Stop here - the saved MKVs are kept; clean the disc and rip again" -ForegroundColor White
+    while ($true) {
+        $answer = & $ReadInput "Choice"
+        if ($null -eq $answer) { return 'carry' }
+        switch ("$answer".Trim().ToUpper()) {
+            'C' { return 'carry' }
+            'S' { return 'stop' }
+            default { Write-Host "Type C or S." -ForegroundColor Red }
+        }
+    }
+}
+
+# ========== NUMBER AS A SERIES TITLE (-Series 4) ==========
+# -Series is a switch, so `rip-disc.ps1 -Series 4` hands the 4 to -title: the rip went to
+# F:\Series\4 as 4-S01-E01 and no title was looked up. A title that is only a number
+# (1-2 digits) with -Series is asked about before anything else runs. A real numeric
+# title (the show "24") is kept with [T].
+# Returns @{ Title; Season; Aborted }. Enter / end of input takes the first option.
+function Resolve-NumericSeriesTitle {
+    param(
+        [string]$Title,
+        [switch]$Series,
+        [int]$Season = 0,
+        [scriptblock]$ReadInput = { param($p) Read-Host $p }
+    )
+    $result = @{ Title = $Title; Season = $Season; Aborted = $false }
+    if (-not $Series -or "$Title".Trim() -notmatch '^\d{1,2}$') { return $result }
+    $number = [int]"$Title".Trim()
+
+    Write-Host ""
+    Write-Host "The title is `"$($Title.Trim())`" - -Series takes no number, so it became the title." -ForegroundColor Yellow
+    if ($Season -gt 0 -or $number -eq 0) {
+        Write-Host "  [F] Find the title from the disc (Enter)" -ForegroundColor White
+        $useKey = 'F'
+    } else {
+        Write-Host "  [S] Season $number, find the title from the disc (Enter)" -ForegroundColor White
+        $useKey = 'S'
+    }
+    Write-Host "  [T] Keep `"$($Title.Trim())`" as the title" -ForegroundColor White
+    Write-Host "  [A] Abort" -ForegroundColor White
+    while ($true) {
+        $answer = & $ReadInput "Choice"
+        $key = if ($null -eq $answer) { '' } else { "$answer".Trim().ToUpper() }
+        if ($key -eq '' -or $key -eq $useKey) {
+            $result.Title = ''
+            if ($useKey -eq 'S') { $result.Season = $number }
+            return $result
+        }
+        if ($key -eq 'T') { return $result }
+        if ($key -eq 'A') { $result.Aborted = $true; return $result }
+        Write-Host "Type $useKey, T or A." -ForegroundColor Red
+    }
+}
+
 # ========== MEDIA SERVER LIBRARIES (setup.ps1 step 5, and the rip-time library prompt) ==========
 # Top-level folders of the output drive that a media server (Jellyfin/Plex) uses as
 # libraries: F:\DVDs, F:\Documentaries, F:\Music ... Saved by setup.ps1 as libraryFolders
@@ -541,6 +643,63 @@ function Get-ExistingFeatureFile {
     return $null
 }
 
+# A film split across discs (Dances with Wolves, Gettysburg, 1900): Disc 2+ holds the rest of
+# the film, not special features. Asked about a Disc 2+ movie only when it holds a title at
+# least this long - special-features discs rarely do.
+$script:FilmPartMinSeconds = 45 * 60
+
+# Whether to ask "is this disc Part N of the film?": a plain movie / genre film Disc 2+, not
+# -Extras, not -Series, not already a part (-FilmPart, or -Documentary -Disc N), with a title
+# of at least $script:FilmPartMinSeconds on it.
+function Test-ShouldAskFilmPart {
+    param([int]$Disc, [switch]$Series, [switch]$Extras, [switch]$FeaturePart, [int]$LongestSeconds = 0)
+    if ($Disc -lt 2 -or $Series -or $Extras -or $FeaturePart) { return $false }
+    return $LongestSeconds -ge $script:FilmPartMinSeconds
+}
+
+# Asks whether a Disc 2+ with a film-length title is Part N of the film or a special-features
+# disc. Returns 'part', 'extras' or 'abort'. End of input aborts (never silently rips).
+function Read-FilmPartChoice {
+    param([int]$Disc, [int]$LongestSeconds, [string]$Title = "",
+        [scriptblock]$ReadInput = { param($p) Read-Host $p })
+    $ts = [TimeSpan]::FromSeconds($LongestSeconds)
+    $len = "{0}:{1:00}:{2:00}" -f [int][math]::Floor($ts.TotalHours), $ts.Minutes, $ts.Seconds
+    $name = if ($Title) { $Title } else { "<Title>" }
+    Write-Host "`nDisc $Disc holds a $len title - as long as a film. Is it Part $Disc of the film itself?" -ForegroundColor Cyan
+    Write-Host "  (Long films such as Dances with Wolves or Gettysburg are split across two discs.)" -ForegroundColor Gray
+    while ($true) {
+        Write-Host "  [P]     Yes - Part $Disc of the film: saved as `"$name-Part $Disc`" beside Disc 1, and Disc 1's" -ForegroundColor White
+        Write-Host "          `"-Feature`" file becomes `"-Part 1`" so Jellyfin plays the parts as one film" -ForegroundColor White
+        Write-Host "  [Enter] No - a special-features disc (extras)" -ForegroundColor White
+        Write-Host "  [A]     Abort (nothing ripped)" -ForegroundColor Gray
+        $answer = & $ReadInput "Choice"
+        if ($null -eq $answer) { return 'abort' }
+        switch ("$answer".Trim().ToUpper()) {
+            '' { return 'extras' }
+            'P' { return 'part' }
+            'A' { return 'abort' }
+            default { Write-Host "Please answer P, Enter or A." -ForegroundColor Yellow }
+        }
+    }
+}
+
+# Part 2+ of a film split across discs: Disc 1 was ripped as "<Name>-Feature.mp4" (or
+# "-Feature-BluRay" for -Bluray), which Jellyfin would show as a separate film from
+# "<Name>-Part 2.mp4". Renames it to "<Name>-Part 1.<ext>" so Jellyfin stacks the parts into
+# one film. Does nothing when a Part 1 already exists or there is no Feature. Returns
+# "old -> new" when it renamed, else $null. Rename errors are thrown to the caller.
+function Rename-FeatureToPartOne {
+    param([string]$FolderPath, [switch]$Bluray)
+    if (-not $FolderPath -or -not (Test-Path -LiteralPath $FolderPath -PathType Container)) { return $null }
+    if (Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Part 1)) { return $null }
+    $feature = Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Bluray:$Bluray)
+    if (-not $feature) { return $null }
+    $newName = $feature -replace '-Feature(-BluRay)?(\.[^.]+)$', '-Part 1$2'
+    if ($newName -eq $feature -or (Test-Path -LiteralPath (Join-Path $FolderPath $newName))) { return $null }
+    Rename-Item -LiteralPath (Join-Path $FolderPath $feature) -NewName $newName -ErrorAction Stop
+    return "$feature -> $newName"
+}
+
 # Names of the image files already in $Dir (empty when it does not exist). Taken before
 # a run so Step 3's image clean-up only removes images that appeared during the run and
 # never an existing film's Jellyfin artwork (folder.jpg, backdrop.jpg ...) when a Disc 2,
@@ -558,6 +717,144 @@ if (-not (Test-Path $configFilePath)) {
     Write-Host "  No ripdisc-config.json found. Run setup.ps1 for guided setup," -ForegroundColor Yellow
     Write-Host "  or RipDisc will auto-detect tool paths." -ForegroundColor Yellow
     Write-Host "" -ForegroundColor Yellow
+}
+
+# ========== OPTICAL DRIVES FROM WINDOWS (fast, safe mid-rip) ==========
+# Optical drives and whether each holds a disc, shaped like Win32_CDROMDrive rows (Drive,
+# MediaLoaded, VolumeName) so callers and test seams need not change. Win32_CDROMDrive
+# itself asks every drive's hardware and waits behind a drive MakeMKV is ripping:
+# 2026-11-29, with D: mid-rip it took 13-25 s, so every 5 s bounded call timed out and the
+# run said "no other drive holds a DVD or Blu-ray" with a DVD sitting in G:. Win32_LogicalDisk
+# (DriveType 5 = optical) answered in ~0.3 s then - but not always: 2026-12-01, with MakeMKV
+# retrying unreadable sectors on D:, Win32_LogicalDisk timed out (5 s, "A general error
+# occurred") three times running and the run again said "no other drive holds a DVD or
+# Blu-ray" with Extras Disc 2 in G:. Any query covering every drive waits behind the one
+# being read. So each optical drive is asked on its own, all at once, with a time limit:
+# G: answered in 0.15 s while D: was stuck. A drive that does not answer in time is being
+# read, so it counts as holding a disc (MediaLoaded = $true, no name, Unanswered = $true).
+# The letters come from DriveInfo.GetDrives(), which never touches a disc (~0.1 s).
+# Throws when the drives cannot be listed at all; callers catch. -Roots / -Probe are seams.
+function Get-OpticalDriveMedia {
+    param([int]$TimeoutSec = 4, [string[]]$Roots = $null, [scriptblock]$Probe = $null)
+    if ($null -eq $Roots) {
+        $Roots = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'CDRom' } | ForEach-Object { $_.Name })
+    }
+    $Roots = @($Roots | Where-Object { $_ })
+    if ($Roots.Count -eq 0) { return @() }
+    if ($null -eq $Probe) {
+        if (-not ('RipDiscDriveProbe' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Threading.Tasks;
+public static class RipDiscDriveProbe {
+    // "1|label" = disc, "0|" = no disc, "?|" = did not answer within timeoutMs
+    public static string[] Probe(string[] roots, int timeoutMs) {
+        var tasks = new Task<string>[roots.Length];
+        for (int i = 0; i < roots.Length; i++) {
+            string root = roots[i];
+            tasks[i] = Task.Run(() => {
+                var d = new DriveInfo(root);
+                if (!d.IsReady) return "0|";
+                string label = "";
+                try { label = d.VolumeLabel; } catch { }
+                return "1|" + label;
+            });
+        }
+        try { Task.WaitAll(tasks, timeoutMs); } catch { }
+        var result = new string[roots.Length];
+        for (int i = 0; i < roots.Length; i++) {
+            result[i] = tasks[i].Status == TaskStatus.RanToCompletion ? tasks[i].Result : "?|";
+        }
+        return result;
+    }
+}
+'@
+        }
+        $Probe = { param($r, $ms) [RipDiscDriveProbe]::Probe([string[]]$r, $ms) }
+    }
+    $answers = @(& $Probe $Roots ($TimeoutSec * 1000))
+    return @(for ($i = 0; $i -lt $Roots.Count; $i++) {
+        $a = "$($answers[$i])"
+        $state = if ($a.Length -gt 0) { $a.Substring(0, 1) } else { '?' }
+        [pscustomobject]@{
+            Drive       = "$($Roots[$i])".TrimEnd('\').ToUpper()
+            MediaLoaded = ($state -ne '0')
+            VolumeName  = $(if ($a.Length -gt 2) { $a.Substring(2) } else { "" })
+            Unanswered  = ($state -eq '?')
+        }
+    })
+}
+
+# ========== ANYTHING TO RIP? (before the first question) ==========
+# 2026-11-27: two runs asked for the output drive and library, then stopped: once D: was
+# empty, once D: was busy with another rip and no other drive held a disc. This answers
+# "is there a disc in a drive that is not already being ripped?" from Windows alone, in
+# well under a second, before anything is asked. It counts, it never reads a disc:
+#   Loaded = drives Windows says hold a disc
+#   Busy   = rips running: makemkvcon "mkv" processes (their drive letter is not known here,
+#            only how many) plus drives cyanrip is ripping or a rip-audio.ps1 window claimed
+#   Free   = Loaded - Busy (never below 0)
+# Known = $false when Windows could not be asked; callers then carry on as before.
+# -Drives (objects with Drive, MediaLoaded), -MkvRipCount, -AudioBusyLetters are test seams.
+function Get-FreeDiscSummary {
+    param(
+        [object[]]$Drives = $null,
+        [object]$MkvRipCount = $null,
+        [string[]]$AudioBusyLetters = $null,
+        [string]$ClaimDir = (Join-Path $env:LOCALAPPDATA 'RipTools\drive-claims')
+    )
+    $result = [pscustomobject]@{ Known = $false; Loaded = 0; Busy = 0; Free = 0; LoadedLetters = @() }
+    if ($null -eq $Drives) {
+        try { $Drives = @(Get-OpticalDriveMedia) } catch { return $result }
+    }
+    $Drives = @($Drives | Where-Object { $_ -and "$($_.Drive)" -match '^[A-Za-z]:$' })
+    if ($Drives.Count -eq 0) { return $result }
+    $loaded = @($Drives | Where-Object { $_.MediaLoaded } | ForEach-Object { "$($_.Drive)".ToUpper() } | Sort-Object -Unique)
+
+    if ($null -eq $MkvRipCount) {
+        $MkvRipCount = 0
+        try {
+            $MkvRipCount = @(Get-CimInstance Win32_Process -Filter "Name = 'makemkvcon64.exe' OR Name = 'makemkvcon.exe'" -ErrorAction Stop -OperationTimeoutSec 5 |
+                Where-Object { "$($_.CommandLine)" -match '\smkv\s' }).Count
+        } catch { }
+    }
+    if ($null -eq $AudioBusyLetters) {
+        $AudioBusyLetters = @()
+        try {
+            foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'cyanrip.exe'" -ErrorAction Stop -OperationTimeoutSec 5)) {
+                if ("$($p.CommandLine)" -cmatch '(?:^|\s)-d\s+"?([A-Za-z]):?') { $AudioBusyLetters += "$($Matches[1].ToUpper()):" }
+            }
+        } catch { }
+        # Claims whose owner process is still alive (rip-audio.ps1 claims a drive when picked)
+        if (Test-Path -LiteralPath $ClaimDir) {
+            foreach ($f in @(Get-ChildItem -LiteralPath $ClaimDir -Filter '*.claim' -File -ErrorAction SilentlyContinue)) {
+                $ownerLine = @(Get-Content -LiteralPath $f.FullName -ErrorAction SilentlyContinue) | Where-Object { $_ -match '^Pid=(\d+)$' } | Select-Object -First 1
+                if ($ownerLine -and $ownerLine -match '^Pid=(\d+)$' -and (Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue) -and $f.BaseName -match '^[A-Za-z]$') {
+                    $AudioBusyLetters += "$($f.BaseName.ToUpper()):"
+                }
+            }
+        }
+    }
+    # Only audio rips on drives that hold a disc count (a stale letter must not hide a free disc)
+    $audioBusy = @($AudioBusyLetters | ForEach-Object { "$_".ToUpper() } | Sort-Object -Unique | Where-Object { $loaded -contains $_ })
+
+    $result.Known = $true
+    $result.Loaded = $loaded.Count
+    $result.LoadedLetters = $loaded
+    $result.Busy = [int]$MkvRipCount + $audioBusy.Count
+    $result.Free = [Math]::Max(0, $result.Loaded - $result.Busy)
+    return $result
+}
+
+# Message for Get-FreeDiscSummary when nothing can be ripped, or "" when something can
+# (or Windows could not be asked).
+function Get-NothingToRipMessage {
+    param($Summary)
+    if (-not $Summary -or -not $Summary.Known -or $Summary.Free -gt 0) { return "" }
+    if ($Summary.Loaded -eq 0) { return "No disc in any drive - nothing to rip." }
+    $n = $Summary.Busy
+    return "Every disc in a drive ($($Summary.LoadedLetters -join ', ')) is already being ripped ($n rip$(if ($n -ne 1) { 's' }) running) - nothing new to rip."
 }
 
 # ========== VALIDATION ==========

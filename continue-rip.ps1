@@ -41,6 +41,13 @@
     [Parameter()]
     [switch]$Surf,
 
+    # The film itself is split across discs (Dances with Wolves, Gettysburg, 1900): this
+    # -Disc N holds Part N of the film, not special features. Named "<Title>-Part N" in the
+    # film's folder; Part 2+ also renames Disc 1's "<Title>-Feature" to "<Title>-Part 1" so
+    # Jellyfin plays the parts as one film.
+    [Parameter()]
+    [switch]$FilmPart,
+
     [Parameter()]
     [int]$StartEpisode = 1,
 
@@ -112,6 +119,8 @@
 # Plain -Series episode/extra naming, rename manifest and TMDb season lookup - the same
 # file rip-disc.ps1 uses, so a resumed rip names files exactly like the original run.
 . (Join-Path $PSScriptRoot "SeriesEpisodes.ps1")
+# Rip tickets: finishing here clears the "didn't finish" note rip-disc.ps1 left for this rip
+. (Join-Path $PSScriptRoot "RipTickets.ps1")
 
 # Apply config defaults to parameters that weren't explicitly passed
 if (-not $PSBoundParameters.ContainsKey('OutputDrive')) { $OutputDrive = $script:Config_DefaultOutputDrive }
@@ -127,11 +136,11 @@ $script:GenreLabel = if ($Documentary) { "Documentary" } elseif ($Tutorial) { "T
 $script:GenreFolder = if ($Documentary) { "Documentaries" } elseif ($Tutorial) { "Tutorials" } elseif ($Fitness) { "Fitness" } elseif ($Music) { "Music" } elseif ($Surf) { "Surf" } elseif ($Genre) { $Genre } else { $null }
 $script:IsGenreSeries = $Series -and ($null -ne $script:GenreLabel)
 
-# -Documentary together with an EXPLICIT -Disc N (no -Series, no -Extras) means one part of a
-# multi-disc documentary: the disc's feature is named "<Title>-Part N" and stays in the title
-# folder (Documentaries\<Title>) like a Feature file does, rather than being treated as a
-# Special Features disc. Without an explicit -Disc, -Documentary behaves exactly as before.
-$script:DocumentaryPart = [bool]$Documentary -and (-not $Series) -and (-not $Extras) -and $PSBoundParameters.ContainsKey('Disc')
+# One part of a film or documentary split across discs: -FilmPart, or -Documentary together
+# with an EXPLICIT -Disc N (no -Series, no -Extras). The disc's feature is named
+# "<Title>-Part N" and stays in the title folder like a Feature file does, rather than being
+# treated as a Special Features disc. Without either, -Disc 2+ is special features as before.
+$script:FeaturePart = (-not $Series) -and (-not $Extras) -and ([bool]$FilmPart -or ([bool]$Documentary -and $PSBoundParameters.ContainsKey('Disc')))
 
 # ========== STEP DEFINITIONS ==========
 $script:AllSteps = @(
@@ -256,6 +265,18 @@ function Show-StepsSummary {
     }
 }
 
+# Pre-written "tell a friend" email for the end screen. A mailto: link opens a new
+# message in the user's default email app with the subject and body filled in; they
+# only add the friend's address (and their name after "All the best,").
+function Get-ShareEmailUri {
+    $subject = "Free DVD/Blu-ray/CD ripping tool for media server that I've been using"
+    $body = ("Hey, I've been using a free tool called ripdisc to rip home media content - " +
+             "it has made things much less manual and faster. You might like to try it out " +
+             "here - (see video tutorial below on how to set it up): " +
+             "https://github.com/stephenbeale/ripdisc`r`n`r`nAll the best,`r`n")
+    return "mailto:?subject=$([uri]::EscapeDataString($subject))&body=$([uri]::EscapeDataString($body))"
+}
+
 function Show-CoffeeBadge {
     # End-of-run promo box. Every section has the same shape: a 4-line ASCII icon in a
     # fixed-width left column, up to 4 lines of text on the right, a blank row between sections.
@@ -302,20 +323,42 @@ function Show-CoffeeBadge {
         ripdisc   = @("  .---.", " / (o) \", " \     /", "  '---'")
         ripaudio  = @("  .---,", "  |   |", " _|  _|", "(_) (_)")
         Flyweight = @(".-----.", "|o|=|o|", "|o|=|o|", "'-----'")
-        Waffley   = @(".-----.", "| ... |", "'--.--'", "   '/")
     }
     foreach ($p in @(
         @("ripaudio", "Rip audio CDs to FLAC or MP3, fully tagged", "https://github.com/stephenbeale/ripaudio"),
-        @("Flyweight", "Cut, annotate and export YouTube videos", "https://github.com/stephenbeale/flyweight"),
-        @("Waffley", "Language game: vocab, verbs, typing, speaking", "https://waffley.app")
+        @("Flyweight", "Cut, annotate and export videos,|ideal for YouTube, Shorts, TikTok", "https://github.com/stephenbeale/flyweight")
     )) {
         $ic = $icons[$p[0]]
         & $row $ic[0] 'DarkGreen' $p[0] 'Green'
-        & $row $ic[1] 'DarkGreen' $p[1] 'Gray'
-        & $row $ic[2] 'DarkGreen' (">> " + $p[2]) 'Cyan'
-        & $row $ic[3] 'DarkGreen' "" 'Gray'
+        # a "|" in the one-liner splits it over two rows; the link then moves down one
+        $d = @($p[1] -split '\|')
+        $url = ">> " + $p[2]
+        & $row $ic[1] 'DarkGreen' $d[0] 'Gray'
+        if ($d.Count -gt 1) { & $row $ic[2] 'DarkGreen' $d[1] 'Gray'; & $row $ic[3] 'DarkGreen' $url 'Cyan' }
+        else { & $row $ic[2] 'DarkGreen' $url 'Cyan'; & $row $ic[3] 'DarkGreen' "" 'Gray' }
         & $blank
     }
+    # --- share with a friend ---
+    # The mailto: link is far wider than the box, so it is shown as a short clickable
+    # label (OSC 8) where the terminal supports one; elsewhere the repo URL is shown to pass on.
+    $mail = @(".------.", "|\    /|", "| '--' |", "'------'")
+    & $row $mail[0] 'DarkMagenta' "Know someone with a shelf of DVDs?" 'White'
+    & $row $mail[1] 'DarkMagenta' "Share ripdisc with a friend - the email is pre-written:" 'Gray'
+    $linkText = ">> Email a friend about ripdisc"
+    $link = Format-TerminalLink -Uri (Get-ShareEmailUri) -Text $linkText
+    if ($link -ne $linkText) {
+        # Pad on the visible text only: the escape codes take no columns on screen.
+        Write-Host "  $vt " -NoNewline -ForegroundColor DarkGray
+        Write-Host $mail[2].PadRight($iw + 2) -NoNewline -ForegroundColor DarkMagenta
+        Write-Host $link -NoNewline -ForegroundColor Cyan
+        Write-Host (" " * ($tw - $linkText.Length)) -NoNewline
+        Write-Host "$vt" -ForegroundColor DarkGray
+        & $row $mail[3] 'DarkMagenta' "^^^ Ctrl+click to open it in your email app ^^^" 'Cyan'
+    } else {
+        & $row $mail[2] 'DarkMagenta' ">> https://github.com/stephenbeale/ripdisc" 'Cyan'
+        & $row $mail[3] 'DarkMagenta' "(send them this link - it has a video guide)" 'Gray'
+    }
+    & $blank
     # --- coffee (bottom, short) ---
     & $row $cup[0] 'DarkYellow' "" 'White'
     & $row $cup[1] 'DarkYellow' "Enjoyed this? A coffee keeps the tools coming!" 'White'
@@ -953,13 +996,13 @@ function Stop-WithError {
 
 $contentType = Get-ContentTypeLabel -IsGenreSeries:$script:IsGenreSeries -GenreLabel $script:GenreLabel -Series:$Series -Bluray:$Bluray
 # Re-evaluate: the interactive prompts above can set -Documentary/-Series after the early definition.
-$script:DocumentaryPart = [bool]$Documentary -and (-not $Series) -and (-not $Extras) -and $PSBoundParameters.ContainsKey('Disc')
-$isMainFeatureDisc = (-not $Series) -and (($Disc -eq 1) -or $script:DocumentaryPart) -and (-not $Extras)
-# Naming of the main file: "<Title>-Feature[-BluRay]" normally, "<Title>-Part N" for a documentary part.
+$script:FeaturePart = (-not $Series) -and (-not $Extras) -and ([bool]$FilmPart -or ([bool]$Documentary -and $PSBoundParameters.ContainsKey('Disc')))
+$isMainFeatureDisc = (-not $Series) -and (($Disc -eq 1) -or $script:FeaturePart) -and (-not $Extras)
+# Naming of the main file: "<Title>-Feature[-BluRay]" normally, "<Title>-Part N" for one part of a film split across discs.
 # Same rules as rip-disc.ps1: $featurePattern is THIS run's name only (DVD and Blu-ray versions can
 # share a genre folder); $featureExcludePattern keeps every existing main file out of the largest-file
 # pick and out of extras.
-if ($script:DocumentaryPart) {
+if ($script:FeaturePart) {
     $featurePattern = Get-FeatureNamePattern -Part $Disc
     $featureSuffix = "-Part $Disc"
 } else {
@@ -1872,6 +1915,20 @@ if ($StartFromStepNumber -le 3) {
                 Write-Host "WARNING: $($featureExists.Name) was already in this folder - this disc's files are left unsorted here for you to check" -ForegroundColor Red
                 Write-Log "WARNING: existing feature $($featureExists.Name) found; new files not renamed or moved to extras"
             }
+            # Part 2+ of a film split across discs: Disc 1's "-Feature" becomes "-Part 1" so
+            # Jellyfin stacks the parts into one film
+            if ($script:FeaturePart -and $Disc -ge 2 -and -not $script:ForeignFeature) {
+                try {
+                    $partOneRename = Rename-FeatureToPartOne -FolderPath $finalOutputDir -Bluray:$Bluray
+                    if ($partOneRename) {
+                        Write-Host "Disc 1's file renamed so Jellyfin plays the parts as one film: $partOneRename" -ForegroundColor Green
+                        Write-Log "Part 1 rename: $partOneRename"
+                    }
+                } catch {
+                    Write-Host "WARNING: could not rename Disc 1's Feature file to -Part 1: $_ - rename it by hand" -ForegroundColor Yellow
+                    Write-Log "WARNING: Part 1 rename failed: $_"
+                }
+            }
         } else {
             Write-Host "`nSkipping Feature rename (Special Features disc)" -ForegroundColor Gray
         }
@@ -1983,6 +2040,8 @@ Write-Host "========================================" -ForegroundColor Cyan
 Show-CoffeeBadge
 
 Write-Log "========== CONTINUE SESSION COMPLETE =========="
+Remove-RipTicketsFor -FinalDir $finalOutputDir
+Get-RipTickets | Where-Object { [int]$_.ProcessId -eq $PID } | ForEach-Object { Remove-RipTicket $_.Path }
 Write-Log "Final location: $finalOutputDir"
 if (-not $script:EncodedFilesTooSmall) {
     Write-Log "Total files: $($finalFiles.Count)"
