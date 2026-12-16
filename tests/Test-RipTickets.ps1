@@ -187,6 +187,8 @@ try {
     $cmdNames = @([regex]::Matches($cmd, '(?<=\s)-([A-Za-z]+)') | ForEach-Object { $_.Groups[1].Value.ToLower() } | Sort-Object -Unique)
     $prmNames = @($prm.Keys | ForEach-Object { $_.ToLower() } | Sort-Object -Unique)
     Assert-Equal ($cmdNames -join ',') ($prmNames -join ',') 'the same parameters as the copy-paste command'
+    $partPrm = Get-ContinueRipCommand -Title 'Film' -RemainingStepNumbers @(2, 3, 4) -Disc 2 -FilmPart -AsParams
+    Assert-True ($partPrm.FilmPart -eq $true -and $partPrm.Disc -eq 2) 'a film part keeps -FilmPart and its disc number'
 
     Write-Host "`nWiring" -ForegroundColor Cyan
     $rip = Get-Content -LiteralPath $ripDiscPath -Raw
@@ -194,6 +196,7 @@ try {
     $checkAt = $rip.IndexOf('Invoke-UnfinishedRipCheck -ScriptRoot')
     Assert-True ($checkAt -gt 0 -and $checkAt -lt $rip.IndexOf('Read-OutputDrive -Default')) 'the check runs before the output drive prompt'
     Assert-True ($rip.IndexOf('$script:RipTicketPath = New-RipTicket') -lt $rip.IndexOf('Set-CurrentStep -StepNumber 1')) 'the ticket is written before Step 1'
+    Assert-True ($rip -match "(?s)\`$ticketContinueParams = Get-ContinueRipCommand -AsParams.{0,800}-FilmPart:\`$FilmPart" -and $rip -match "if \(\`$FilmPart\) \{ \`$ticketRipParams\['FilmPart'\]") 'a film part ticket remembers -FilmPart (resume and rerun)'
     Assert-True ($rip -match '(?s)RIP SESSION COMPLETE[^\r\n]*\r?\n\s*Remove-RipTicket \$script:RipTicketPath') 'a finished rip removes its ticket'
     Assert-True ($rip -match 'QUEUE MODE: Job added[^\r\n]*\r?\n\s*Remove-RipTicket') 'a queued rip removes its ticket'
     Assert-True ($cont -match 'CONTINUE SESSION COMPLETE[^\r\n]*\r?\n\s*Remove-RipTicketsFor -FinalDir') 'a finished continue-rip removes the ticket'

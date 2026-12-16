@@ -226,6 +226,10 @@ Both versions use the same command-line parameters:
 -bluray                 Blu-ray mode (outputs to Bluray folder, forced subtitle scan)
 -documentary            Documentary mode (outputs to Documentaries folder); with an explicit -disc N,
                         names the main file <Title>-Part N in the title folder
+-filmPart               The film itself is split across discs (Dances with Wolves, Gettysburg):
+                        this -disc N is Part N of the film, named <Title>-Part N beside Disc 1;
+                        Part 2+ renames Disc 1's <Title>-Feature to <Title>-Part 1. Without it,
+                        a Disc 2+ holding a title of 45 min or more asks [P] Part / Enter extras
 -tutorial               Tutorial mode (outputs to Tutorials folder)
 -fitness                Fitness mode (outputs to Fitness folder)
 -music                  Music mode (outputs to Music folder)
@@ -267,6 +271,31 @@ to `extras`. `-disc` is the part number, so rip them in any order.
 Without an explicit `-disc`, `-documentary` is unchanged (`<Title>-Feature`). `-documentary -series` and
 `-extras` are also unchanged. Keep `-title` identical on every disc. The C# `RipDisc.exe` has no
 `-documentary` support yet, so this is PowerShell only.
+
+### Film split across discs (`-disc 2 -filmPart`)
+
+Some long films come on two discs, with the film itself running on into Disc 2 (Dances with Wolves,
+Gettysburg, 1900). Rip Disc 1 as usual, then Disc 2 as a part:
+
+```powershell
+.\rip-disc.ps1 -title "Gettysburg" -disc 1               # Gettysburg-Feature.mp4
+.\rip-disc.ps1 -title "Gettysburg" -disc 2 -filmPart     # Gettysburg-Part 2.mp4, and Disc 1's file becomes Gettysburg-Part 1.mp4
+```
+
+Both parts stay in the film's folder, so Jellyfin shows one film and plays Part 2 after Part 1.
+Disc 1's `-Feature` is renamed to `-Part 1` at the end of Disc 2's rip (an existing `-Part 1` is
+never overwritten). Without `-filmPart`, a Disc 2 or later that holds a title of 45 minutes or
+more asks first:
+
+```
+Disc 2 holds a 2:27:28 title - as long as a film. Is it Part 2 of the film itself?
+  [P]     Yes - Part 2 of the film ...
+  [Enter] No - a special-features disc (extras)
+  [A]     Abort (nothing ripped)
+```
+
+Enter keeps the old behaviour (special features). Ripping Disc 1 with `-disc 1 -filmPart` names it
+`-Part 1` straight away. The C# `RipDisc.exe` has no `-filmPart`.
 
 ### Documentary / genre series (multi-disc box sets)
 
@@ -347,8 +376,8 @@ script falls back to querying Windows for the same drive letter before giving up
 
 **Rip an audio CD with ripaudio (no questions):**
 ```powershell
-.ip-disc.ps1 -RipAudio -OutputDrive F
-# same as: cd ..ipaudio; .ip-audio.ps1 -Drive D -OutputDrive F
+.\rip-disc.ps1 -RipAudio -OutputDrive F
+# same as: cd ..\ripaudio; .\rip-audio.ps1 -Drive D -OutputDrive F
 # without -Drive, a free drive holding an audio CD is picked (never one being ripped)
 ```
 
@@ -671,6 +700,7 @@ The PowerShell scripts are the primary implementation. The C# version covers cor
 | Session logging | Yes | Yes |
 | `-Documentary` flag | Yes | No |
 | `-Documentary -Disc N` part naming (`<Title>-Part N`) | Yes | No |
+| `-FilmPart` (film split across discs, `<Title>-Part N`) | Yes | No |
 | `-Tutorial` / `-Fitness` / `-Music` / `-Surf` flags | Yes | No |
 | Genre series (`-Documentary`/etc. combined with `-Series`) | Yes | No |
 | `-Extras` flag (direct output to extras dir) | Yes | No |
