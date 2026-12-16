@@ -223,8 +223,17 @@ public class MainForm : Form
         {
             try
             {
-                return drive.IsReady ? new DriveItem(letter, $"{letter} [{drive.VolumeLabel}]", drive.VolumeLabel)
-                                     : new DriveItem(letter, $"{letter} (no disc)", null);
+                if (!drive.IsReady)
+                    return new DriveItem(letter, $"{letter} (no disc)", null);
+                var kind = DiscType.Detect(drive.RootDirectory.FullName, drive.VolumeLabel);
+                var what = kind switch
+                {
+                    DiscKind.AudioCd => " - music CD, rip it with ripaudio",
+                    DiscKind.Bluray => " - Blu-ray",
+                    DiscKind.Dvd => " - DVD",
+                    _ => ""
+                };
+                return new DriveItem(letter, $"{letter} [{drive.VolumeLabel}]{what}", drive.VolumeLabel, kind);
             }
             catch (IOException) { return new DriveItem(letter, letter, null); }
             catch (UnauthorizedAccessException) { return new DriveItem(letter, letter, null); }
@@ -244,6 +253,13 @@ public class MainForm : Form
             return;
 
         var item = _drive.SelectedItem as DriveItem;
+        if (item?.Kind == DiscKind.AudioCd)
+        {
+            _statusLabel.Text = $"{item.Letter} holds a music CD - RipDisc rips DVDs and Blu-rays; rip music CDs with ripaudio";
+            if (userAsked)
+                OfferRipAudio(item);
+            return;
+        }
         var info = DiscLabel.Clean(item?.Label);
         if (info == null)
         {
@@ -304,6 +320,13 @@ public class MainForm : Form
 
     private async Task StartRipAsync()
     {
+        // MakeMKV cannot rip a music CD: hand it to ripaudio instead of starting a rip that fails
+        if (_drive.SelectedItem is DriveItem { Kind: DiscKind.AudioCd } audio)
+        {
+            OfferRipAudio(audio);
+            return;
+        }
+
         var title = _title.Text.Trim();
         if (title.Length == 0)
         {
@@ -464,7 +487,57 @@ public class MainForm : Form
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
     }
 
-    private sealed record DriveItem(string Letter, string Display, string? Label)
+    /// <summary>
+    /// Says the drive holds a music CD and offers to start ripaudio's rip-audio.ps1 for it in
+    /// its own PowerShell window, like the audio CD guard in rip-disc.ps1. Without a ripaudio
+    /// checkout beside this one, shows the command instead.
+    /// </summary>
+    private void OfferRipAudio(DriveItem item)
+    {
+        var script = RipAudioLauncher.FindScript(AppContext.BaseDirectory);
+        // -OutputDrive only when the user picked a drive other than the config default
+        var output = (_outputDrive.SelectedItem as DriveItem)?.Letter;
+        if (output != null && string.Equals(output, SafeNormalize(_config.DefaultOutputDrive), StringComparison.OrdinalIgnoreCase))
+            output = null;
+        var command = RipAudioLauncher.BuildCommand(script, item.Letter, output);
+
+        var others = _drive.Items.Cast<DriveItem>()
+            .Where(d => d.Kind == DiscKind.AudioCd && d.Letter != item.Letter).Select(d => d.Letter).ToList();
+        var also = others.Count > 0 ? $"{Environment.NewLine}{Environment.NewLine}Also a music CD in {string.Join(", ", others)}: pick it and do the same afterwards." : "";
+        var intro = $"{item.Letter} holds a music CD. RipDisc rips DVDs and Blu-rays (MakeMKV), not music CDs; ripaudio rips them to FLAC or MP3.";
+
+        AppendLog($"{item.Letter} holds a music CD. Rip it with ripaudio:", MessageKind.Warning);
+        AppendLog("  " + command, MessageKind.Info);
+
+        if (script == null)
+        {
+            MessageBox.Show(this, $"{intro}{Environment.NewLine}{Environment.NewLine}ripaudio was not found beside this copy of ripdisc. In the ripaudio folder, run:{Environment.NewLine}{Environment.NewLine}{command}{also}",
+                "RipDisc - music CD", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var answer = MessageBox.Show(this, $"{intro}{Environment.NewLine}{Environment.NewLine}Start ripaudio for {item.Letter} now? It opens in its own PowerShell window.{also}",
+            "RipDisc - music CD", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+        if (answer != DialogResult.Yes)
+            return;
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe", RipAudioLauncher.BuildArguments(script, item.Letter, output))
+            {
+                UseShellExecute = true,
+                WorkingDirectory = Path.GetDirectoryName(script)!
+            });
+            AppendLog($"Started ripaudio for {item.Letter} in a new window.", MessageKind.Success);
+            _statusLabel.Text = $"ripaudio started for {item.Letter}";
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            AppendLog($"Could not start ripaudio: {ex.Message}", MessageKind.Error);
+        }
+    }
+
+    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown)
     {
         public override string ToString() => Display;
     }
