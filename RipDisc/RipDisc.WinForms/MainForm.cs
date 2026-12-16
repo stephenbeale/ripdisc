@@ -31,17 +31,21 @@ public class MainForm : Form
     private readonly RichTextBox _log = new()
     {
         Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.FromArgb(24, 24, 24),
-        ForeColor = Color.Gainsboro, Font = new Font("Consolas", 11f), WordWrap = false,
+        ForeColor = Color.Gainsboro, Font = new Font("Consolas", 11f), WordWrap = true,
         BorderStyle = BorderStyle.None
     };
 
-    private readonly ProgressBar _progressBar = new() { Dock = DockStyle.Fill, Style = ProgressBarStyle.Continuous, Maximum = 1000, Height = 22 };
+    private readonly ProgressBar _progressBar = new()
+    {
+        Anchor = AnchorStyles.Left | AnchorStyles.Right, Style = ProgressBarStyle.Continuous, Maximum = 1000,
+        Height = 22, Margin = new Padding(0, 2, 0, 0)
+    };
+    // AutoSize with a maximum width: a long line wraps onto a second line instead of being cut off
     private readonly Label _progressText = new()
     {
-        Dock = DockStyle.Top, AutoSize = false, Height = 26, TextAlign = ContentAlignment.MiddleLeft,
-        Font = new Font("Segoe UI", 10.5f), Text = ""
+        AutoSize = true, Font = new Font("Segoe UI", 10.5f), Text = "", Margin = new Padding(0, 4, 0, 2)
     };
-    private Panel _progressPanel = null!;
+    private TableLayoutPanel _progressPanel = null!;
 
     // Progress state for the current run: when each tool started, and which encode is running
     private ProgressTool? _progressTool;
@@ -131,11 +135,18 @@ public class MainForm : Form
         logPanel.Controls.Add(_log);
 
         // Progress bar with a line of text above it; shown only while a rip or encode runs
-        _progressPanel = new Panel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(10, 0, 10, 8), Visible = false };
-        var barHolder = new Panel { Dock = DockStyle.Top, Height = 22 };
-        barHolder.Controls.Add(_progressBar);
-        _progressPanel.Controls.Add(barHolder);
-        _progressPanel.Controls.Add(_progressText);
+        _progressPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2,
+            Padding = new Padding(10, 0, 10, 8), Visible = false
+        };
+        _progressPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _progressPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _progressPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _progressPanel.Controls.Add(_progressText, 0, 0);
+        _progressPanel.Controls.Add(_progressBar, 0, 1);
+        _progressPanel.Resize += (_, _) =>
+            _progressText.MaximumSize = new Size(Math.Max(100, _progressPanel.ClientSize.Width - _progressPanel.Padding.Horizontal), 0);
 
         var status = new StatusStrip();
         status.Items.Add(_statusLabel);

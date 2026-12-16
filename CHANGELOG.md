@@ -10,7 +10,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - RipDiscGui.exe shows a progress bar under the buttons while it rips or encodes: "Ripping the disc (MakeMKV): 17% - about 25m left" (time left from the time so far, after 20 s and 1%), then "Encoding file 2 of 5 (HandBrake): 46% - about 5m left for this file", the bar covering all files. Progress lines no longer fill the log. MakeMKV now runs with `--progress=-same` (as rip-disc.ps1 does). New `RipDisc.Core` `ToolProgress` reads MakeMKV's "Total progress - N%" and HandBrake's "Encoding: task 1 of 1, N % (... ETA 00h05m12s)" lines. RipDisc.exe (console) redraws progress on one line instead of printing every update.
 
 ### Changed
-- The log in RipDiscGui.exe uses larger text (Consolas 11 instead of 9.5).
+- The log in RipDiscGui.exe uses larger text (Consolas 11 instead of 9.5) and wraps long lines instead of running off the right edge; the progress line wraps too.
 
 ## 2026-12-16 - Windows App: Music CDs Go to ripaudio
 
