@@ -1,0 +1,471 @@
+using RipDisc.Core;
+
+namespace RipDisc.WinForms;
+
+/// <summary>
+/// A simple window over <see cref="RipPipeline"/>: the same options as RipDisc.exe, a log
+/// of everything the pipeline prints, and Cancel wired to the pipeline's CancellationToken.
+/// </summary>
+public class MainForm : Form
+{
+    private const int MaxLogChars = 2_000_000;
+
+    private readonly RipConfig _config;
+
+    private readonly TextBox _title = new() { Width = 320 };
+    private readonly CheckBox _series = new() { Text = "TV series", AutoSize = true };
+    private readonly NumericUpDown _season = new() { Minimum = 0, Maximum = 99, Width = 60, Enabled = false };
+    private readonly NumericUpDown _disc = new() { Minimum = 1, Maximum = 99, Value = 1, Width = 60 };
+    private readonly ComboBox _drive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly ComboBox _outputDrive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly CheckBox _queue = new() { Text = "Queue the encode (rip now, encode later)", AutoSize = true };
+    private readonly CheckBox _bluray = new() { Text = "Blu-ray (retry encodes without subtitles)", AutoSize = true };
+
+    private readonly Button _start = new() { Text = "Start rip", AutoSize = true, MinimumSize = new Size(110, 32) };
+    private readonly Button _processQueue = new() { Text = "Process queue", AutoSize = true, MinimumSize = new Size(110, 32) };
+    private readonly Button _cancel = new() { Text = "Cancel", AutoSize = true, MinimumSize = new Size(110, 32), Enabled = false };
+    private readonly Button _openLogs = new() { Text = "Open logs", AutoSize = true, MinimumSize = new Size(110, 32) };
+    private readonly Button _fromDisc = new() { Text = "From disc", AutoSize = true };
+    private readonly ToolTip _tips = new();
+
+    private readonly RichTextBox _log = new()
+    {
+        Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.FromArgb(24, 24, 24),
+        ForeColor = Color.Gainsboro, Font = new Font("Consolas", 9.5f), WordWrap = false,
+        BorderStyle = BorderStyle.None
+    };
+
+    private readonly ToolStripStatusLabel _statusLabel = new() { Text = "Ready", Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+
+    private CancellationTokenSource? _cancellation;
+    private bool _closeWhenFinished;
+
+    // Title text the app filled in from a disc label; a title the user typed is never replaced
+    private string? _autoTitle;
+    private bool _refreshingDrives;
+    private bool _refreshAgain;
+    private bool _suppressDriveChanged;
+
+    private const int WM_DEVICECHANGE = 0x0219;
+    private const int DBT_DEVICEARRIVAL = 0x8000;
+    private const int DBT_DEVICEREMOVECOMPLETE = 0x8004;
+    private static readonly TimeSpan DriveReadTimeout = TimeSpan.FromSeconds(3);
+
+    public MainForm()
+    {
+        _config = RipConfig.Load();
+
+        Text = "RipDisc";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        ClientSize = new Size(900, 640);
+        MinimumSize = new Size(700, 480);
+        StartPosition = FormStartPosition.CenterScreen;
+
+        BuildLayout();
+        FillDrives();
+
+        _series.CheckedChanged += (_, _) => _season.Enabled = _series.Checked;
+        _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) FillFromDisc(userAsked: false); };
+        _fromDisc.Click += (_, _) => FillFromDisc(userAsked: true);
+        _tips.SetToolTip(_fromDisc, "Fill the title (and season/disc for a series) from the disc's label");
+        Shown += async (_, _) => await RefreshOpticalDrivesAsync();
+        _start.Click += async (_, _) => await StartRipAsync();
+        _processQueue.Click += async (_, _) => await ProcessQueueAsync();
+        _cancel.Click += (_, _) => CancelRun();
+        _openLogs.Click += (_, _) => OpenFolder(_config.LogDirectory);
+        AcceptButton = _start;
+
+        AppendLog(_config.SourcePath != null
+            ? $"Config: {_config.SourcePath}"
+            : $"No {RipConfig.FileName} found - using defaults (temp folder {_config.TempRoot}).", MessageKind.Detail);
+        if (!File.Exists(_config.MakeMkvPath))
+            AppendLog($"MakeMKV not found at '{_config.MakeMkvPath}'. Set makemkvPath in {RipConfig.FileName}.", MessageKind.Warning);
+        if (!File.Exists(_config.HandBrakePath))
+            AppendLog($"HandBrakeCLI not found at '{_config.HandBrakePath}'. Set handbrakePath in {RipConfig.FileName}.", MessageKind.Warning);
+    }
+
+    private void BuildLayout()
+    {
+        var fields = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(10, 10, 10, 4)
+        };
+        fields.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        void AddRow(string label, Control control)
+        {
+            fields.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 7, 10, 3) });
+            fields.Controls.Add(control);
+        }
+
+        var seriesRow = Flow(_series, new Label { Text = "Season:", AutoSize = true, Margin = new Padding(16, 6, 3, 0) }, _season);
+        AddRow("Title:", Flow(_title, _fromDisc));
+        AddRow("Type:", seriesRow);
+        AddRow("Disc:", _disc);
+        AddRow("Disc drive:", _drive);
+        AddRow("Output drive:", _outputDrive);
+        AddRow("", Flow(_queue, _bluray));
+
+        var buttons = Flow(_start, _cancel, _processQueue, _openLogs);
+        buttons.Dock = DockStyle.Top;
+        buttons.Padding = new Padding(10, 0, 10, 8);
+
+        var logPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 0) };
+        logPanel.Controls.Add(_log);
+
+        var status = new StatusStrip();
+        status.Items.Add(_statusLabel);
+
+        Controls.Add(logPanel);
+        Controls.Add(buttons);
+        Controls.Add(fields);
+        Controls.Add(status);
+    }
+
+    private static FlowLayoutPanel Flow(params Control[] controls)
+    {
+        var panel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        panel.Controls.AddRange(controls);
+        return panel;
+    }
+
+    private void FillDrives()
+    {
+        var defaultInput = SafeNormalize(_config.DefaultInputDrive);
+        var defaultOutput = SafeNormalize(_config.DefaultOutputDrive);
+
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            var letter = SafeNormalize(drive.Name);
+            if (letter == null)
+                continue;
+
+            if (drive.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Network)
+                _outputDrive.Items.Add(new DriveItem(letter, DescribeDisk(drive), null));
+        }
+
+        SelectOrAdd(_outputDrive, defaultOutput);
+    }
+
+    private static void SelectOrAdd(ComboBox combo, string? letter)
+    {
+        if (letter != null)
+        {
+            var match = combo.Items.Cast<DriveItem>().FirstOrDefault(d => d.Letter.Equals(letter, StringComparison.OrdinalIgnoreCase));
+            if (match == null)
+            {
+                match = new DriveItem(letter, $"{letter} (default, not found)", null);
+                combo.Items.Insert(0, match);
+            }
+            combo.SelectedItem = match;
+        }
+        else if (combo.Items.Count > 0)
+        {
+            combo.SelectedIndex = 0;
+        }
+    }
+
+    /// <summary>
+    /// Re-reads the optical drives and their disc labels, keeping the selected drive, then
+    /// fills the title from the selected disc. Each drive is read off the UI thread with a
+    /// time limit: a drive retrying bad sectors for another rip can take a long time to answer.
+    /// </summary>
+    private async Task RefreshOpticalDrivesAsync()
+    {
+        if (_refreshingDrives)
+        {
+            _refreshAgain = true;
+            return;
+        }
+        _refreshingDrives = true;
+        try
+        {
+            do
+            {
+                _refreshAgain = false;
+                var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.CDRom).ToList();
+                var reads = drives.Select(d => ReadOpticalAsync(d)).ToList();
+                var items = await Task.WhenAll(reads);
+                if (IsDisposed)
+                    return;
+
+                var selected = (_drive.SelectedItem as DriveItem)?.Letter ?? SafeNormalize(_config.DefaultInputDrive);
+                _suppressDriveChanged = true;
+                try
+                {
+                    _drive.Items.Clear();
+                    foreach (var item in items.Where(i => i != null))
+                        _drive.Items.Add(item!);
+                    SelectOrAdd(_drive, selected);
+                }
+                finally
+                {
+                    _suppressDriveChanged = false;
+                }
+                FillFromDisc(userAsked: false);
+            }
+            while (_refreshAgain && !IsDisposed);
+        }
+        finally
+        {
+            _refreshingDrives = false;
+        }
+    }
+
+    private static async Task<DriveItem?> ReadOpticalAsync(DriveInfo drive)
+    {
+        var letter = SafeNormalize(drive.Name);
+        if (letter == null)
+            return null;
+
+        var read = Task.Run(() =>
+        {
+            try
+            {
+                return drive.IsReady ? new DriveItem(letter, $"{letter} [{drive.VolumeLabel}]", drive.VolumeLabel)
+                                     : new DriveItem(letter, $"{letter} (no disc)", null);
+            }
+            catch (IOException) { return new DriveItem(letter, letter, null); }
+            catch (UnauthorizedAccessException) { return new DriveItem(letter, letter, null); }
+        });
+        var finished = await Task.WhenAny(read, Task.Delay(DriveReadTimeout));
+        return finished == read ? read.Result : new DriveItem(letter, $"{letter} (busy, not answering)", null);
+    }
+
+    /// <summary>
+    /// Puts the selected disc's cleaned label in the title box, and its season/disc numbers
+    /// in the series fields. Automatic fills (drive picked, disc inserted) never replace a
+    /// title the user typed; the From disc button always does.
+    /// </summary>
+    private void FillFromDisc(bool userAsked)
+    {
+        if (_cancellation != null)
+            return;
+
+        var item = _drive.SelectedItem as DriveItem;
+        var info = DiscLabel.Clean(item?.Label);
+        if (info == null)
+        {
+            if (userAsked)
+            {
+                var why = item?.Label == null ? "There is no readable disc in that drive."
+                    : $"The disc label \"{item.Label}\" does not name the title.";
+                MessageBox.Show(this, why + " Type the title instead.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            return;
+        }
+
+        var current = _title.Text.Trim();
+        if (!userAsked && current.Length > 0 && current != _autoTitle)
+            return;
+
+        _title.Text = info.Title;
+        _autoTitle = info.Title;
+        if (info.SeasonHint > 0)
+        {
+            _series.Checked = true;
+            _season.Value = Math.Min(info.SeasonHint, (int)_season.Maximum);
+        }
+        if (info.DiscHint > 0)
+            _disc.Value = Math.Min(info.DiscHint, (int)_disc.Maximum);
+
+        var hints = (info.SeasonHint > 0 ? $", season {info.SeasonHint}" : "") + (info.DiscHint > 0 ? $", disc {info.DiscHint}" : "");
+        _statusLabel.Text = $"Title from disc label \"{item!.Label}\"{hints} - edit it if it is wrong";
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        // A disc inserted or ejected: re-read the labels
+        if (m.Msg == WM_DEVICECHANGE && (m.WParam == DBT_DEVICEARRIVAL || m.WParam == DBT_DEVICEREMOVECOMPLETE))
+            BeginInvoke(async () => await RefreshOpticalDrivesAsync());
+    }
+
+    private static string DescribeDisk(DriveInfo drive)
+    {
+        try
+        {
+            if (!drive.IsReady)
+                return $"{SafeNormalize(drive.Name)} (not ready)";
+            var label = string.IsNullOrWhiteSpace(drive.VolumeLabel) ? "" : $" {drive.VolumeLabel}";
+            return $"{SafeNormalize(drive.Name)}{label} ({drive.AvailableFreeSpace / 1_000_000_000.0:0} GB free)";
+        }
+        catch (IOException) { return $"{SafeNormalize(drive.Name)}"; }
+    }
+
+    private static string? SafeNormalize(string? drive)
+    {
+        if (string.IsNullOrWhiteSpace(drive))
+            return null;
+        try { return DriveLetter.Normalize(drive); }
+        catch (ArgumentException) { return null; }
+    }
+
+    private async Task StartRipAsync()
+    {
+        var title = _title.Text.Trim();
+        if (title.Length == 0)
+        {
+            MessageBox.Show(this, "Enter a title first.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _title.Focus();
+            return;
+        }
+        if (title.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            MessageBox.Show(this, "The title contains characters that cannot be in a folder name (\\ / : * ? \" < > |).",
+                "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _title.Focus();
+            return;
+        }
+
+        var options = new RipOptions
+        {
+            Title = title,
+            Series = _series.Checked,
+            Season = _series.Checked ? (int)_season.Value : 0,
+            Disc = (int)_disc.Value,
+            Drive = (_drive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
+            OutputDrive = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
+            Queue = _queue.Checked,
+            Bluray = _bluray.Checked
+        };
+
+        await RunAsync($"Ripping {title}", (ui, token) => new RipPipeline(options, _config, ui).Run(token));
+    }
+
+    private async Task ProcessQueueAsync()
+    {
+        await RunAsync("Processing encode queue", (ui, token) => new QueueProcessor(_config, ui).ProcessAll(token));
+    }
+
+    private async Task RunAsync(string description, Func<IRipUI, CancellationToken, RipResult> work)
+    {
+        if (_cancellation != null)
+            return;
+
+        _log.Clear();
+        SetRunning(true);
+        _statusLabel.Text = description + "...";
+        _cancellation = new CancellationTokenSource();
+        var ui = new WinFormsRipUI(this);
+        var token = _cancellation.Token;
+
+        RipResult result;
+        try
+        {
+            result = await Task.Run(() => work(ui, token));
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"Unexpected error: {ex.Message}", MessageKind.Error);
+            result = RipResult.Failed;
+        }
+        finally
+        {
+            _cancellation.Dispose();
+            _cancellation = null;
+        }
+
+        if (IsDisposed)
+            return;
+
+        SetRunning(false);
+        _statusLabel.Text = result switch
+        {
+            RipResult.Success => "Finished",
+            RipResult.Cancelled => "Cancelled",
+            _ => "Failed - see the log above"
+        };
+        if (result == RipResult.Failed)
+            System.Media.SystemSounds.Exclamation.Play();
+
+        if (_closeWhenFinished)
+            Close();
+    }
+
+    private void CancelRun()
+    {
+        if (_cancellation == null || _cancellation.IsCancellationRequested)
+            return;
+        _cancellation.Cancel();
+        _cancel.Enabled = false;
+        _statusLabel.Text = "Cancelling - stopping MakeMKV/HandBrake...";
+        AppendLog("Cancel requested.", MessageKind.Warning);
+    }
+
+    private void SetRunning(bool running)
+    {
+        _start.Enabled = !running;
+        _processQueue.Enabled = !running;
+        _cancel.Enabled = running;
+        foreach (Control c in new Control[] { _title, _fromDisc, _series, _disc, _drive, _outputDrive, _queue, _bluray })
+            c.Enabled = !running;
+        _season.Enabled = !running && _series.Checked;
+        if (!running)
+            Text = "RipDisc";
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_cancellation != null)
+        {
+            var answer = MessageBox.Show(this,
+                "A rip is still running. Stop it and close RipDisc?",
+                "RipDisc", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            e.Cancel = true;
+            if (answer == DialogResult.Yes)
+            {
+                // Let the pipeline stop its processes and write its log, then close
+                _closeWhenFinished = true;
+                CancelRun();
+            }
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    internal void AppendLog(string message, MessageKind kind)
+    {
+        if (_log.TextLength > MaxLogChars)
+        {
+            _log.Select(0, _log.TextLength / 2);
+            _log.SelectedText = "";
+        }
+
+        _log.SelectionStart = _log.TextLength;
+        _log.SelectionLength = 0;
+        _log.SelectionColor = kind switch
+        {
+            MessageKind.Header => Color.DeepSkyBlue,
+            MessageKind.Success => Color.LimeGreen,
+            MessageKind.Error => Color.Tomato,
+            MessageKind.Warning => Color.Gold,
+            MessageKind.Detail => Color.Gray,
+            _ => Color.Gainsboro
+        };
+        _log.AppendText(message.TrimEnd('\r', '\n') + Environment.NewLine);
+        _log.ScrollToCaret();
+    }
+
+    internal void SetRipStatus(string status)
+    {
+        Text = $"RipDisc - {status}";
+        _statusLabel.Text = status;
+    }
+
+    private void OpenFolder(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            MessageBox.Show(this, $"{path} does not exist yet.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+    }
+
+    private sealed record DriveItem(string Letter, string Display, string? Label)
+    {
+        public override string ToString() => Display;
+    }
+}

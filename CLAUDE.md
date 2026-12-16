@@ -19,6 +19,110 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
+### 2026-12-15 - Simple Windows app RipDiscGui.exe (PR #228 MERGED, main = 1f56f53)
+
+**#228 (squash 1f56f53):** user asked for "a simple winforms app for ripdisc". New `RipDisc/RipDisc.WinForms` project (AssemblyName RipDiscGui, net8.0-windows, code-only forms, no designer) over the existing C# `RipPipeline` / `QueueProcessor`. Files: MainForm.cs (title + From disc button, TV series + season, disc, disc drive, output drive with free space, Queue / Blu-ray checkboxes, Start rip / Cancel / Process queue / Open logs, coloured RichTextBox log, status bar), WinFormsRipUI.cs (IRipUI: output via BeginInvoke, Confirm/Choose via Invoke; a dismissed dialog or disposed form returns no/-1), ChoiceDialog.cs. Cancel uses the pipeline's CancellationToken; closing mid-rip asks, cancels, and closes when the pipeline returns.
+**Title from the disc label:** new `RipDisc.Core/DiscLabel.cs` (port of `Clean-DiscName` in rip-disc.ps1, returns title + season/disc hints; generic labels like Audio CD, DVD_VIDEO, BDROM give null). Also strips separate `S1` / `D2` tokens, which the PowerShell version does NOT ("SILICON VALLEY S1 D2" -> "Silicon Valley"). Filled when the window opens, on drive change and on WM_DEVICECHANGE (disc insert/eject); a typed title is never replaced automatically; From disc always fills. Optical drives are read off the UI thread with a 3 s limit per drive ("(busy, not answering)"); MakeMKV is never asked. User chose this (label only) over disc-type detection, TheDiscDB, IMDb suggestions or a MakeMKV info query (rejected: slow, can disturb a rip in another drive).
+**Tests:** build 0 warnings; C# tests 79/79 (16 new DiscLabelTests). Window opened and screenshotted on this PC: real disc DIRE_STRAITS in D: filled "Dire Straits". **No rip started from the app; insert/eject refresh not seen live** (the two unticked PR boxes).
+**Same features as RipDisc.exe:** none of the PowerShell-only features (title discovery, series episode naming, music-CD offer, resume).
+**Worktree:** `ripdisc-winforms` now sits on `main` (gh pr merge switched it), so the main checkout cannot check out main until it is removed. Main checkout untouched, still on `feature/music-offer-auto-rip` (commits 8fdeaca, f1e29f7; no PR seen this session).
+
+### 2026-12-15 - NEXT SESSION items
+
+1. Real checks for #228: a real rip from RipDiscGui.exe (build with RipDisc\build.bat; config is found by walking up from the exe), and insert/eject a disc with the window open.
+2. Remove the `ripdisc-winforms` worktree (user to decide).
+3. Optional: disc-type detection in the app (tick Blu-ray for BDMV, point an audio CD at ripaudio); later a TheDiscDB / IMDb "Look up" button.
+4. Optional: make PowerShell `Clean-DiscName` also strip separate S1 / D2 tokens to match the C# DiscLabel.
+5. Decide what happens to `feature/music-offer-auto-rip` (main checkout's branch; check whether it has a PR).
+6. Carry forward the 2026-12-05 and older NEXT SESSION lists unchanged. Untracked `ripdisc-config.json.bak-20261029` still undecided (do not commit, delete or move).
+
+### 2026-12-07 - Unblock Downloaded Scripts on First Run (branch `fix/unblock-downloaded-scripts-on-first-run`)
+
+Trigger: GitHub traffic (Insights > Traffic) showed real outside visitors beyond the
+user and their one known collaborator - mostly their own YouTube video and Reddit
+comments driving clicks, but one genuine stranger (replying to the user's own YouTube
+comment) reported a PowerShell "unblock file error" after following the README's
+Getting Started steps. Diagnosed before any log/repro was available, from the project's
+own files: a GitHub ZIP download tags every extracted file with Windows' Mark of the
+Web, and PowerShell refuses to load a blocked+unsigned script under `RemoteSigned`
+("... is not digitally signed. You cannot run this script..."). `Start.bat` already
+neutralizes this for `setup.ps1` itself (`-ExecutionPolicy Bypass`), but nothing
+unblocked `rip-disc.ps1`/`continue-rip.ps1`/etc. before README step 3 tells the user to
+run them directly in a plain PowerShell window.
+
+**Fix:** `Start.bat` runs `Get-ChildItem -Recurse -Include *.ps1,*.psm1 | Unblock-File`
+(under Bypass) before launching `setup.ps1`. `setup.ps1` does the same for itself in a
+non-fatal `try`/`catch`, covering the "run `.\setup.ps1` directly" shortcut. The
+"skip setup entirely" shortcut has no code path to fix it from (the user's very first
+action is the blocked script itself) - covered instead by a new README Troubleshooting
+subsection with the exact error text and the one-line manual fix / `-ExecutionPolicy
+Bypass` alternative. New `tests/Test-UnblockOnFirstRun.ps1` (13/13): extracts the real
+`try`/`catch` from `setup.ps1` via the parser and runs it against a temp dir; confirmed
+live on this (Linux) host that `Unblock-File` itself throws "The cmdlet does not support
+Linux" and the `try`/`catch` swallows it without halting setup, which is exactly the
+same shape of protection a Windows-only edge case (FAT32/network volume, no ADS
+support) would need.
+
+**Testing status:** `pwsh` 7.4.6, this (non-Windows) session only. Parser: 0 errors.
+Full suite run via `git stash` before/after: identical 11 pre-existing failures both
+times (registry drives, `$env:LOCALAPPDATA`, spawning `powershell.exe` - all
+Windows-only gaps, none caused by this change). **Not exercised on real Windows** -
+`Unblock-File`/Zone.Identifier is NTFS-only and this sandbox cannot reproduce the actual
+bug mechanism at all, only the script logic around it. Real confirmation needs: download
+the ZIP (not `git clone`, which never sets Mark of the Web) on a Windows machine,
+extract, run `Start.bat`, then open a **new** plain PowerShell window and run
+`.\rip-disc.ps1` directly - should no longer show the "not digitally signed" error.
+
+**Outstanding Work for Future Sessions:**
+- Real-Windows confirmation of this fix (see above).
+- The stranger's original report (ripping Workaholics S1, NTSC, UK, episode 1 repeating
+  a chunk right at the old ad-break point) is a SEPARATE, unrelated issue - almost
+  certainly baked into that disc's own broadcast-master content, not a ripdisc bug. Not
+  investigated further this session; no reply was sent (user declined).
+- CLAUDE.md session notes here had a one-entry gap before this (last entry was
+  2026-12-05; CHANGELOG.md's 2026-12-06 `-RipAudio` entry has no matching CLAUDE.md
+  note) - not backfilled this session, out of scope for this fix.
+
+### 2026-12-05 - No-disc guard (#208) and music offer skips the ripping drive (#221) merged (main = 2b3b011)
+
+**#208 MERGED (2d13823):** `fix/no-disc-guard`; CHANGELOG.md/CLAUDE.md conflicts with main resolved by keeping both; full suite 26/26 in Windows PowerShell. Its "all drives empty" PR box was never ticked (merged at the user's request).
+**#221 MERGED (2b3b011):** trigger: Death Rides a Horse ripping D:, audio CD in G:, Music library picked, [R] handed D: to rip-audio.ps1 (which warned D: held DEATH_RIDES). While another MakeMKV rip runs, the offer now marks busy drives without asking MakeMKV (`Get-MakeMkvBusyDrives` from the running rip's log / volume label, plus cyanrip and rip-audio claims). New `Select-MusicOfferDrive` offers a free "Audio CD" drive first (default first; MakeMKV never rips an audio CD, so this holds even when a rip's drive cannot be told), else a free drive, never a busy one; none means no [R]. Live check with the rip running: D: busy from its log, G: offered, ~1 s. User confirmed on a real run. Test-AutoVideoDrive 101/101.
+**Known failure (pre-existing, also without #221):** in pwsh only, Test-SeriesEpisodeRename "overrides from the edit prompt always win" fails.
+**Worktrees:** `ripdisc-library-order` removed (PR #218 CLOSED unmerged; branch still on GitHub). Kept: `ripdisc-combined` (integration/open-prs, 9 local commits, not pushed), `ripdisc-merge3` (detached, local merges), `ripdisc-eject-skip` (#214), `ripdisc-notes-1204` (#219), `ripdisc-numeric-title` (#212), `ripdisc-partial-save` (#216), `ripdisc-resume` (#213).
+**Other session:** `feature/series-episode-gap-hint` (24d0927, "WIP, not reviewed") was created and pushed by another session from previously uncommitted SeriesEpisodes.ps1 changes; the main checkout is on it. No PR yet; user has not decided.
+**ripaudio (same session):** PR #187 (bordered release-picker table, single release as a one-row table) open, stacked on #183; see ripaudio's CLAUDE.md.
+
+### 2026-12-05 - NEXT SESSION items
+
+1. Decide whether `feature/series-episode-gap-hint` (other session's WIP) gets a PR.
+2. Review/merge open PRs #212, #213, #214, #216, #219; then remove worktrees `ripdisc-combined` and `ripdisc-merge3`.
+3. Investigate the pwsh-only Test-SeriesEpisodeRename failure above.
+4. See ripaudio #187's table on a real CD (ripaudio notes); merge #183 first.
+5. Real check of "No disc in any drive" (#208's unticked box).
+6. Carry forward the earlier NEXT SESSION lists unchanged. Untracked `ripdisc-config.json.bak-20261029` is still undecided (do not commit, delete or move).
+
+
+### 2026-12-02 - Why no resume prompt or clock ETA, partial-save PR #216, combined branch (main = 3a2df27 at start)
+
+**Why the user saw no "continue unfinished rip" prompt and no clock-time ETA:** both are finished but sit in unmerged PRs (#213 resume, #211 ETA clock). Real rips run from the main checkout, which is on `fix/no-disc-guard` (#208) and has neither. Rips started before #213 have no ticket, so they are never offered for resume.
+
+**PR #216 opened** (`fix/partial-makemkv-save`, worktree `ripdisc-partial-save`). Trigger: Extras S2 Disc 1 on 2026-12-01, MakeMKV saved 3 of 6 episodes (t00, t01, t03) and they were silently encoded as E01-E03 (the third is really episode 4). Now Step 1 reads "N titles saved, M failed" (`Get-MakeMkvSaveSummary`, `Get-PartialRipWarning`, `Read-PartialRipChoice` in Load-Config.ps1), beeps, names the failed titles and asks [C] carry on / [S] stop. Also applies after a stuck-sector watchdog kill (total from "Saving N titles"; the newest file is named as probably cut short and kept). Part-written files of failed titles become `.mkv.failed`. The end screen shows INCOMPLETE DISC. There is no in-place [R]etry: S, then rerun. Test-PartialMakeMkvSave 26/26 in powershell.exe and pwsh; the branch's other test files pass (Test-SeriesRetroRename took ~7 min because encodes were using the CPU; it timed out at 150 s first, then 157/157); Test-OutputDriveAndGenre not run. **Not seen on a real damaged disc.**
+
+**Local combined branch (NOT pushed):** `integration/open-prs` in worktree `ripdisc-combined` = origin/main + all seven open PRs, merged in order #208, #210, #211, #212, #214, #213, #216. Conflicts: CHANGELOG.md and CLAUDE.md (union merge, so CHANGELOG entries there are not newest-first), rip-disc.ps1 (#213 vs #212: kept both, unfinished-rip check first, then the numeric-title question), Load-Config.ps1 (#216 vs #212: both functions kept). Edited scripts parse. **The full suite was still running at session close: result unknown, do not claim a pass.** `ripdisc-config.json` not copied there yet.
+
+**Done on F: late on 2026-12-01 (user's request):** Extras Season 0 files `Extras-S02-E06/E07.mp4` renamed to `Extras-S02-D2-Extra10/Extra11.mp4`; `F:\Series\Extras\Season 2\Disc1` renamed to `Disc1-partial`. Disc 1 still needs re-ripping (clean the disc, preferably drive G:). In Disc1-partial, E03 is really episode 4, and episodes 3, 5, 6 are missing.
+
+**Uncommitted in the main checkout (left alone):** SeriesEpisodes.ps1 and tests/Test-SeriesEpisodeRename.ps1 ("Missing: E01..." gap hint); untracked `ripdisc-config.json.bak-20261029`. Live jobs at ~07:20: MakeMKV Sanjuro (D:) and The Hidden Fortress (G:); HandBrake via continue-rip for Throne of Blood and Seven Samurai to E:. Open feature PRs #208, #210, #211, #212, #213, #214, #216 are all unmerged; no release tagged.
+
+### 2026-12-02 - NEXT SESSION items
+
+1. Run/check the full suite on `ripdisc-combined` if its result was not seen (baseline 0 failures); run Test-OutputDriveAndGenre only when no rip is running.
+2. User decision pending: (a) merge all seven PRs (recommended) and switch the main checkout to main once rips finish, keeping the uncommitted gap changes; (b) copy ripdisc-config.json to ripdisc-combined and try it on real discs first; (c) merge only #208, #211, #213. #210 goes with ripaudio #182.
+3. Re-rip Extras Season 2 Disc 1 and fix numbering.
+4. Real-disc checks per PR, including #216's, then v1.1.0.
+5. Decide the fate of the uncommitted gap-hint changes; F:\Series\4\Disc1 cleanup (ask first).
+6. Carry forward the 2026-12-01 and older lists.
+
 ### 2026-12-01 - Five feature PRs open, none merged (#208, #211, #212, #213, #214) plus end-screen #210; main = b8e42f7
 
 **Decision (user):** PRs only; merge each after a real-disc test. No tag, no GitHub release. Everything below is **NOT yet run on a real disc** unless stated. Each PR lives in its own sibling worktree (kept in place; the user tests from them). The main checkout stayed on `fix/no-disc-guard` with uncommitted `SeriesEpisodes.ps1` / `tests/Test-SeriesEpisodeRename.ps1` changes (a "Missing: E01..." gap message via `Get-SeriesEpisodeGaps`, origin unknown, not committed, stashed or touched) and the untracked `ripdisc-config.json.bak-20261029`.
@@ -53,6 +157,20 @@ behind a feature or fix; only the current notes are kept here.
 6. Optional: a dim "nothing lost" note under MakeMKV's "skipped due to navigation error" line; skip the 10% milestone during the disc scan.
 7. `F:\Series\4\Disc1` cleanup: user decision (ask first).
 8. Carry forward the earlier NEXT SESSION lists unchanged (2026-11-27 and older), including the undecided untracked `ripdisc-config.json.bak-20261029` (do not commit, delete or move).
+### 2026-11-27 (evening) - No-disc guard and "anything to rip?" check (branch `fix/no-disc-guard`, PR open, NOT merged; main = cf257dd)
+
+**Trigger 1:** a real run with D: empty. MakeMKV lists drives, not discs, so the scan found 0 titles and auto-discovery offered title searches. **Fix:** NO DISC GUARD after the audio CD guard and before discovery (also runs with -title). `Get-DriveDiscState` returns 'ok' / 'empty' (Win32_CDROMDrive.MediaLoaded false: "No disc in D: - nothing to rip.", [R] Retry / Enter stop) / 'unreadable' (waits up to 15 s, then [R] Retry / [C] Carry on anyway / Enter stop). Helper `Test-DriveMediaLoaded`.
+**Trigger 2:** a run asked for output drive and library, then said "D: is busy with another rip, and no other drive holds a DVD or Blu-ray". **Fix:** "ANYTHING TO RIP?" check before the output drive prompt (`Get-FreeDiscSummary`, `Get-NothingToRipMessage` in Load-Config.ps1). Windows only, ~1.5 s: drives with a disc minus running rips (makemkvcon `mkv` processes, cyanrip -d letters, live rip-audio claims). Messages "No disc in any drive - nothing to rip." or "Every disc in a drive (D:) is already being ripped (1 rip running) - nothing new to rip." with [R] Retry / Enter stop. If Windows cannot be asked, it carries on. `RIPDISC_SKIP_DISC_CHECK=1` turns it off; Test-OutputDriveAndGenre sets it for its real-script runs (they hung at the prompt without it).
+**Tests:** Test-NoDiscGuard 25/25 (powershell.exe and pwsh); full suite 26 files pass. Live: with The Girl With All the Gifts ripping in D: and no other disc, summary Loaded 1 / Busy 1 / Free 0 with the "already being ripped" message. **Not yet seen with all drives empty.**
+**Unticked PR boxes:** all drives empty, `.\rip-disc.ps1` shows "No disc in any drive" before any question; explicit empty `-Drive` with a disc elsewhere shows the per-drive "No disc in X:" guard.
+
+### 2026-11-27 (evening) - NEXT SESSION items
+
+1. Real check of the "No disc in any drive" message with empty drives, then merge `fix/no-disc-guard` via the repo workflow (sign-off comment, `gh pr merge --squash --delete-branch`).
+2. ripaudio: build one cyanrip run per track (check cue/log behaviour first), test on a real CD, decide on the draft PR (ripaudio #180). cyanrip writes nothing until the whole disc is done, so its staging is not effective yet; see ripaudio's CLAUDE.md.
+3. G: is the WD Elements USB disk (it was also F: in earlier notes).
+4. Carry forward the earlier NEXT SESSION lists above unchanged (2026-11-26, 2026-11-25, 2026-11-24 and older, plus the PR boxes #205 end screen and #206 music offer skipping a claimed drive).
+5. Still undecided: untracked `ripdisc-config.json.bak-20261029` (do not commit, delete or move).
 
 ### 2026-11-27 - Pointer: ripaudio work only (main = f6ac028)
 
