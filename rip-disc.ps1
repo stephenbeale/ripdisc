@@ -112,6 +112,8 @@
 # with continue-rip.ps1 so a resumed rip names files exactly like the original run.
 . (Join-Path $PSScriptRoot "SeriesEpisodes.ps1")
 . (Join-Path $PSScriptRoot "RipStats.ps1")
+# "Your rip of X didn't finish - continue now?" (shared with continue-rip.ps1)
+. (Join-Path $PSScriptRoot "RipTickets.ps1")
 $makemkvconPath = $script:Config_MakeMkvPath
 
 # Load System.Web for URL encoding (used to build the -CheckEbayPrice search URL)
@@ -129,6 +131,32 @@ $script:LaunchParams = @{} + $PSBoundParameters
 # Same reason: whether -StartEpisode was given (or answered at the Disc 2+ prompt below)
 # decides both whether to prompt and whether the continue-rip.ps1 retry command carries it.
 $script:StartEpisodeExplicit = $PSBoundParameters.ContainsKey('StartEpisode')
+
+# ========== UNFINISHED RIPS ==========
+# A rip ticket left by a run that never finished (Ctrl+C, window closed, crash, error):
+# offer to continue it before asking anything else. Files only - no drive is touched, so
+# this works with every drive empty. Skipped when input is redirected (scripted runs and
+# tests), with RIPDISC_SKIP_RESUME_CHECK=1, and inside a resume started from here.
+if (-not $env:RIPDISC_SKIP_RESUME_CHECK -and -not $global:RipDiscResumeRunning -and -not [Console]::IsInputRedirected) {
+    $unfinished = Invoke-UnfinishedRipCheck -ScriptRoot $PSScriptRoot
+    if ($unfinished) {
+        Write-Host "`nContinuing: $(Split-Path $unfinished.Script -Leaf) $(($unfinished.Params.Keys | Sort-Object | ForEach-Object { "-$_" }) -join ' ')" -ForegroundColor Cyan
+        $global:RipDiscResumeRunning = $true
+        try { $unfinishedParams = $unfinished.Params; & $unfinished.Script @unfinishedParams }
+        finally { Remove-Variable -Name RipDiscResumeRunning -Scope Global -ErrorAction SilentlyContinue }
+        exit $LASTEXITCODE
+    }
+}
+
+# `-Series 4`: the 4 lands in -title. Ask before the drive prompts (see Load-Config.ps1).
+if ($Series -and "$title".Trim() -match '^\d{1,2}$') {
+    $numericTitle = Resolve-NumericSeriesTitle -Title $title -Series -Season $Season
+    if ($numericTitle.Aborted) { Write-Host "Aborted." -ForegroundColor Yellow; exit 0 }
+    $title = $numericTitle.Title
+    $Season = $numericTitle.Season
+    if ($title -eq '') { [void]$script:LaunchParams.Remove('title') }
+    if ($Season -gt 0) { $script:LaunchParams['Season'] = $Season }
+}
 if (-not $PSBoundParameters.ContainsKey('Drive')) { $Drive = $script:Config_DefaultInputDrive }
 
 # ========== ANYTHING TO RIP? ==========
@@ -225,6 +253,7 @@ $script:LastWorkingDirectory = $null
 function Set-CurrentStep {
     param([int]$StepNumber)
     $script:CurrentStep = $script:AllSteps | Where-Object { $_.Number -eq $StepNumber }
+    if ($script:RipTicketPath) { Update-RipTicket -Path $script:RipTicketPath -Step $StepNumber -StepName $script:CurrentStep.Name }
 }
 
 function Complete-CurrentStep {
@@ -294,6 +323,18 @@ function Get-EbaySoldListingsUrl {
     return "https://www.ebay.co.uk/sch/i.html?_nkw=$encodedQuery&_sacat=0&_from=R40&LH_BIN=1&LH_ItemCondition=4&LH_PrefLoc=1&rt=nc&LH_Sold=1"
 }
 
+# Pre-written "tell a friend" email for the end screen. A mailto: link opens a new
+# message in the user's default email app with the subject and body filled in; they
+# only add the friend's address (and their name after "All the best,").
+function Get-ShareEmailUri {
+    $subject = "Free DVD/Blu-ray/CD ripping tool for media server that I've been using"
+    $body = ("Hey, I've been using a free tool called ripdisc to rip home media content - " +
+             "it has made things much less manual and faster. You might like to try it out " +
+             "here - (see video tutorial below on how to set it up): " +
+             "https://github.com/stephenbeale/ripdisc`r`n`r`nAll the best,`r`n")
+    return "mailto:?subject=$([uri]::EscapeDataString($subject))&body=$([uri]::EscapeDataString($body))"
+}
+
 function Show-CoffeeBadge {
     # End-of-run promo box. Every section has the same shape: a 4-line ASCII icon in a
     # fixed-width left column, up to 4 lines of text on the right, a blank row between sections.
@@ -343,15 +384,39 @@ function Show-CoffeeBadge {
     }
     foreach ($p in @(
         @("ripaudio", "Rip audio CDs to FLAC or MP3, fully tagged", "https://github.com/stephenbeale/ripaudio"),
-        @("Flyweight", "Cut, annotate and export YouTube videos", "https://github.com/stephenbeale/flyweight")
+        @("Flyweight", "Cut, annotate and export videos,|ideal for YouTube, Shorts, TikTok", "https://github.com/stephenbeale/flyweight")
     )) {
         $ic = $icons[$p[0]]
         & $row $ic[0] 'DarkGreen' $p[0] 'Green'
-        & $row $ic[1] 'DarkGreen' $p[1] 'Gray'
-        & $row $ic[2] 'DarkGreen' (">> " + $p[2]) 'Cyan'
-        & $row $ic[3] 'DarkGreen' "" 'Gray'
+        # a "|" in the one-liner splits it over two rows; the link then moves down one
+        $d = @($p[1] -split '\|')
+        $url = ">> " + $p[2]
+        & $row $ic[1] 'DarkGreen' $d[0] 'Gray'
+        if ($d.Count -gt 1) { & $row $ic[2] 'DarkGreen' $d[1] 'Gray'; & $row $ic[3] 'DarkGreen' $url 'Cyan' }
+        else { & $row $ic[2] 'DarkGreen' $url 'Cyan'; & $row $ic[3] 'DarkGreen' "" 'Gray' }
         & $blank
     }
+    # --- share with a friend ---
+    # The mailto: link is far wider than the box, so it is shown as a short clickable
+    # label (OSC 8) where the terminal supports one; elsewhere the repo URL is shown to pass on.
+    $mail = @(".------.", "|\    /|", "| '--' |", "'------'")
+    & $row $mail[0] 'DarkMagenta' "Know someone with a shelf of DVDs?" 'White'
+    & $row $mail[1] 'DarkMagenta' "Share ripdisc with a friend - the email is pre-written:" 'Gray'
+    $linkText = ">> Email a friend about ripdisc"
+    $link = Format-TerminalLink -Uri (Get-ShareEmailUri) -Text $linkText
+    if ($link -ne $linkText) {
+        # Pad on the visible text only: the escape codes take no columns on screen.
+        Write-Host "  $vt " -NoNewline -ForegroundColor DarkGray
+        Write-Host $mail[2].PadRight($iw + 2) -NoNewline -ForegroundColor DarkMagenta
+        Write-Host $link -NoNewline -ForegroundColor Cyan
+        Write-Host (" " * ($tw - $linkText.Length)) -NoNewline
+        Write-Host "$vt" -ForegroundColor DarkGray
+        & $row $mail[3] 'DarkMagenta' "^^^ Ctrl+click to open it in your email app ^^^" 'Cyan'
+    } else {
+        & $row $mail[2] 'DarkMagenta' ">> https://github.com/stephenbeale/ripdisc" 'Cyan'
+        & $row $mail[3] 'DarkMagenta' "(send them this link - it has a video guide)" 'Gray'
+    }
+    & $blank
     # --- coffee (bottom, short) ---
     & $row $cup[0] 'DarkYellow' "" 'White'
     & $row $cup[1] 'DarkYellow' "Enjoyed this? A coffee keeps the tools coming!" 'White'
@@ -1806,6 +1871,66 @@ function Get-AudioCdShortcutDrive {
     return ""
 }
 
+# A one-key choice that picks -Default after -Seconds, with a countdown on the prompt line;
+# a listed key answers at once, Enter takes the default. With console input redirected
+# (tests, piped input) it falls back to Read-Host, where an empty answer or end of input is
+# the default. Same as ripaudio's Read-ChoiceWithTimeout.
+function Read-ChoiceWithTimeout {
+    param([string]$Prompt, [string[]]$Keys, [string]$Default, [int]$Seconds = 10)
+    $keyAvailable = $null
+    try { $keyAvailable = [Console]::KeyAvailable } catch [System.InvalidOperationException] { }
+    if ($null -eq $keyAvailable) {
+        $answer = Read-Host $Prompt
+        if ([string]::IsNullOrWhiteSpace($answer)) { return $Default }
+        return "$answer".Trim().ToUpper()
+    }
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
+        $remaining = [math]::Ceiling($Seconds - $sw.Elapsed.TotalSeconds)
+        Write-Host ("`r{0} - {1} in {2,2}s: " -f $Prompt, $Default, $remaining) -NoNewline -ForegroundColor White
+        if ([Console]::KeyAvailable) {
+            $key = [Console]::ReadKey($true)
+            if ($key.Key -eq [ConsoleKey]::Enter) { Write-Host ""; return $Default }
+            $ch = "$($key.KeyChar)".ToUpper()
+            if ($Keys -contains $ch) {
+                Write-Host $ch
+                # A letter answers at once, but people often type "R" then Enter (as at a
+                # Read-Host prompt). Swallow an Enter that follows within 1.5 s, or it is
+                # left in the buffer and answers the NEXT question: ripaudio's "Album name
+                # (required)" got an empty answer and stopped (2026-12-06).
+                $after = [System.Diagnostics.Stopwatch]::StartNew()
+                while ($after.Elapsed.TotalMilliseconds -lt 1500) {
+                    if ([Console]::KeyAvailable) {
+                        if ([Console]::ReadKey($true).Key -eq [ConsoleKey]::Enter) { break }
+                    } else { Start-Sleep -Milliseconds 50 }
+                }
+                return $ch
+            }
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    Write-Host ""
+    Write-Host "No answer in ${Seconds}s - $Default" -ForegroundColor DarkGray
+    Write-Log "No answer to '$Prompt' in ${Seconds}s - took $Default"
+    return $Default
+}
+
+# The music library offer's question. With a drive to hand over ([R] shown): R on Enter
+# or after 10 s, C carries on with ripdisc (a music DVD / Blu-ray). Without one: Enter
+# carries on. Returns 'R' or 'C'.
+function Read-MusicOfferChoice {
+    param([bool]$CanRip, [int]$Seconds = 10)
+    if (-not $CanRip) {
+        Write-Host "  Enter: carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
+        [void](Read-Host 'Choice')
+        return 'C'
+    }
+    Write-Host "  [C] Carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
+    $c = Read-ChoiceWithTimeout -Prompt 'Choice (R/c)' -Keys @('R', 'C') -Default 'R' -Seconds $Seconds
+    if ($c -eq 'C') { return 'C' }
+    return 'R'
+}
+
 # Runs rip-audio.ps1 from the sibling ripaudio checkout on one drive and exits with its code.
 function Start-RipAudioAndExit {
     param([string]$DriveLetter, [string]$RipAudioDir)
@@ -2231,6 +2356,7 @@ function Show-TitleCandidates {
 # Numbered pick list. Each row has a second line with a short description and a link to
 # check it. Enter takes [1]; R searches again (when -Search is given - e.g. adding a year
 # finds titles IMDb's short list left out); M types a title; A (or end of input) aborts.
+# Any other text of 3+ characters is searched for straight away (as the title when offline).
 # -Search takes the search text and returns a fresh candidate list.
 # Returns the chosen candidate, a Source='typed' candidate, or $null to abort.
 function Read-TitleChoice {
@@ -2262,7 +2388,7 @@ function Read-TitleChoice {
         if ($Candidates.Count -eq 0 -and -not $Search -and $OtherDrives.Count -eq 0) {
             $answer = 'M'
         } else {
-            $prompt = if ($Candidates.Count -gt 0) { "Pick a title (Enter = 1)" } else { "$(if ($Search) { 'R, ' })$(if ($OtherDrives.Count -gt 0) { 'D, ' })M or A" }
+            $prompt = if ($Candidates.Count -gt 0) { "Pick a title (Enter = 1$(if ($Search) { ', or type words to search' }))" } else { "$(if ($Search) { 'R, ' })$(if ($OtherDrives.Count -gt 0) { 'D, ' })M or A" }
             $answer = & $ReadInput $prompt
             if ($null -eq $answer) { return $null }
             $answer = "$answer".Trim()
@@ -2290,6 +2416,16 @@ function Read-TitleChoice {
             }
             'A' { return $null }
             default {
+                # Typed words ("the detectives 1993") are a search, not an invalid choice.
+                # Offline (no -Search) they are taken as the title, like [M].
+                if ($answer -notmatch '^\d+$' -and $answer.Length -ge 3) {
+                    if ($Search) {
+                        $Candidates = @(& $Search $answer | Where-Object { $_ })
+                        $show = $true
+                        continue
+                    }
+                    return (New-TitleCandidate -Title $answer -Source 'typed')
+                }
                 $choices = if ($Candidates.Count -gt 0) { "1-$($Candidates.Count), " } else { "" }
                 Write-Host "Invalid choice. Enter $choices$(if ($Search) { 'R, ' })$(if ($OtherDrives.Count -gt 0) { 'D, ' })M or A." -ForegroundColor Red
             }
@@ -2483,10 +2619,9 @@ if ($DriveIndex -lt 0 -and $preMkvRunning -and $script:MusicLibraryChosen) {
             Write-Host "  Every drive is busy - wait for those rips to finish." -ForegroundColor Yellow
         } else {
             $what = if ($pick.IsAudio) { "the audio CD in $($pick.Letter)" } else { "a CD in $($pick.Letter)" }
-            Write-Host "  [R] Rip $what with rip-audio.ps1 now" -ForegroundColor White
+            Write-Host "  [R] Rip $what with rip-audio.ps1 now  (Enter, or automatically after 10s)" -ForegroundColor White
         }
-        Write-Host "  Enter: carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
-        if ("$(Read-Host 'Choice')".Trim().ToUpper() -eq 'R' -and $pick.Letter) { Start-RipAudioAndExit -DriveLetter $pick.Letter -RipAudioDir $ripAudioDir }
+        if ((Read-MusicOfferChoice -CanRip ([bool]$pick.Letter)) -eq 'R') { Start-RipAudioAndExit -DriveLetter $pick.Letter -RipAudioDir $ripAudioDir }
     }
 }
 if ($DriveIndex -lt 0 -and -not $preMkvRunning) {
@@ -2506,7 +2641,7 @@ if ($DriveIndex -lt 0 -and -not $preMkvRunning) {
 
     # ========== MUSIC LIBRARY OFFER ==========
     # A library named like "Music" was picked: most likely an audio CD, so offer ripaudio
-    # first. Enter carries on with ripdisc (a concert DVD / Blu-ray into that library).
+    # first: [R] on Enter or after 10 s; [C] carries on with ripdisc (a concert DVD / Blu-ray).
     if ($script:MusicLibraryChosen) {
         $ripAudioDir = Get-RipAudioDir
         if ($ripAudioDir) {
@@ -2527,11 +2662,10 @@ if ($DriveIndex -lt 0 -and -not $preMkvRunning) {
             if ($audioDrives.Count -gt 0 -and $freeAudio.Count -eq 0) {
                 Write-Host "  Every audio CD drive is busy - wait for those rips to finish." -ForegroundColor Yellow
             } else {
-                Write-Host "  [R] Rip $offerWhat with rip-audio.ps1 now" -ForegroundColor White
+                Write-Host "  [R] Rip $offerWhat with rip-audio.ps1 now  (Enter, or automatically after 10s)" -ForegroundColor White
             }
-            Write-Host "  Enter: carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
-            $musicChoice = "$(Read-Host 'Choice')".Trim().ToUpper()
-            if ($musicChoice -eq 'R' -and -not ($audioDrives.Count -gt 0 -and $freeAudio.Count -eq 0)) { Start-RipAudioAndExit -DriveLetter $offerLetter -RipAudioDir $ripAudioDir }
+            $canRip = -not ($audioDrives.Count -gt 0 -and $freeAudio.Count -eq 0)
+            if ((Read-MusicOfferChoice -CanRip $canRip) -eq 'R') { Start-RipAudioAndExit -DriveLetter $offerLetter -RipAudioDir $ripAudioDir }
         }
     }
 
@@ -3693,7 +3827,10 @@ function Get-ContinueRipCommand {
         # continue-rip.ps1 rebuilds the same folder path.
         [string]$Year = "",
         # The disc is Part N of a film split across discs (-FilmPart, or answered [P])
-        [switch]$FilmPart
+        [switch]$FilmPart,
+        # Return the parameters as a hashtable to splat (rip tickets) instead of the
+        # copy-paste command text. Same parameters either way.
+        [switch]$AsParams
     )
 
     # Step 1 (MakeMKV rip) has no continue-rip.ps1 equivalent - only 2/3/4 can be resumed.
@@ -3708,34 +3845,36 @@ function Get-ContinueRipCommand {
     $quote = { param($s) '"' + ("$s" -replace '"', '`"') + '"' }
 
     $parts = New-Object System.Collections.Generic.List[string]
-    $parts.Add("-title $(& $quote $Title)")
-    $parts.Add("-FromStep $($stepToFromStep[$firstRemaining])")
-    if ($Series) { $parts.Add("-Series") }
-    if ($Season -gt 0) { $parts.Add("-Season $Season") }
-    if ($Disc -ne 1 -or $script:FeaturePart) { $parts.Add("-Disc $Disc") }
-    if ($OutputDrive) { $parts.Add("-OutputDrive $OutputDrive") }
-    if ($Extras) { $parts.Add("-Extras") }
-    if ($FilmPart) { $parts.Add("-FilmPart") }
-    if ($Bluray) { $parts.Add("-Bluray") }
-    if ($Documentary) { $parts.Add("-Documentary") }
-    if ($Tutorial) { $parts.Add("-Tutorial") }
-    if ($Fitness) { $parts.Add("-Fitness") }
-    if ($Music) { $parts.Add("-Music") }
-    if ($Surf) { $parts.Add("-Surf") }
-    if ($Genre) { $parts.Add("-Genre $(& $quote $Genre)") }
-    if ($StartEpisode -ne 1 -or $StartEpisodeExplicit) { $parts.Add("-StartEpisode $StartEpisode") }
+    $splat = @{}
+    $parts.Add("-title $(& $quote $Title)"); $splat.title = $Title
+    $parts.Add("-FromStep $($stepToFromStep[$firstRemaining])"); $splat.FromStep = $stepToFromStep[$firstRemaining]
+    if ($Series) { $parts.Add("-Series"); $splat.Series = $true }
+    if ($Season -gt 0) { $parts.Add("-Season $Season"); $splat.Season = $Season }
+    if ($Disc -ne 1 -or $script:FeaturePart) { $parts.Add("-Disc $Disc"); $splat.Disc = $Disc }
+    if ($OutputDrive) { $parts.Add("-OutputDrive $OutputDrive"); $splat.OutputDrive = $OutputDrive }
+    if ($Extras) { $parts.Add("-Extras"); $splat.Extras = $true }
+    if ($FilmPart) { $parts.Add("-FilmPart"); $splat.FilmPart = $true }
+    if ($Bluray) { $parts.Add("-Bluray"); $splat.Bluray = $true }
+    if ($Documentary) { $parts.Add("-Documentary"); $splat.Documentary = $true }
+    if ($Tutorial) { $parts.Add("-Tutorial"); $splat.Tutorial = $true }
+    if ($Fitness) { $parts.Add("-Fitness"); $splat.Fitness = $true }
+    if ($Music) { $parts.Add("-Music"); $splat.Music = $true }
+    if ($Surf) { $parts.Add("-Surf"); $splat.Surf = $true }
+    if ($Genre) { $parts.Add("-Genre $(& $quote $Genre)"); $splat.Genre = $Genre }
+    if ($StartEpisode -ne 1 -or $StartEpisodeExplicit) { $parts.Add("-StartEpisode $StartEpisode"); $splat.StartEpisode = $StartEpisode }
     if ($EpisodeNames -and $EpisodeNames.Count -gt 0) {
         $quotedNames = $EpisodeNames | ForEach-Object { & $quote $_ }
-        $parts.Add("-EpisodeNames $($quotedNames -join ', ')")
+        $parts.Add("-EpisodeNames $($quotedNames -join ', ')"); $splat.EpisodeNames = @($EpisodeNames)
     }
-    if ($NoSound) { $parts.Add("-NoSound") }
-    if ($Year -and -not $Series) { $parts.Add("-Year $Year") }
+    if ($NoSound) { $parts.Add("-NoSound"); $splat.NoSound = $true }
+    if ($Year -and -not $Series) { $parts.Add("-Year $Year"); $splat.Year = $Year }
     if ($NoDiscDb) {
-        $parts.Add("-NoDiscDb")
+        $parts.Add("-NoDiscDb"); $splat.NoDiscDb = $true
     } elseif ($Series -and $DiscDbHash) {
-        $parts.Add("-DiscDbHash $DiscDbHash")
+        $parts.Add("-DiscDbHash $DiscDbHash"); $splat.DiscDbHash = $DiscDbHash
     }
 
+    if ($AsParams) { return $splat }
     return ".\continue-rip.ps1 " + ($parts -join " ")
 }
 
@@ -3982,6 +4121,31 @@ Write-Host "Final Output: $finalOutputDir" -ForegroundColor White
 Write-Host "Log file: $($script:LogFile)" -ForegroundColor White
 Write-Host "========================================`n" -ForegroundColor Cyan
 
+# ========== RIP TICKET ==========
+# Lets the next run offer to continue this one if it never finishes (see RipTickets.ps1).
+# RipParams rips the disc again (an interrupted Step 1); ContinueParams resumes Step 2+.
+$ticketRipParams = @{} + $script:LaunchParams
+foreach ($k in @('UnknownArgs', 'DriveIndex')) { [void]$ticketRipParams.Remove($k) }
+$ticketRipParams['title'] = $title
+$ticketRipParams['Drive'] = $driveLetter
+$ticketRipParams['OutputDrive'] = $outputDriveLetter
+if ($Series) { $ticketRipParams['Series'] = $true }
+if ($Season -gt 0) { $ticketRipParams['Season'] = $Season }
+if ($Disc -ne 1) { $ticketRipParams['Disc'] = $Disc }
+if ($script:FolderYear) { $ticketRipParams['Year'] = "$($script:FolderYear)" }
+if ($Genre) { $ticketRipParams['Genre'] = $Genre }
+if ($FilmPart) { $ticketRipParams['FilmPart'] = $true }
+$ticketContinueParams = Get-ContinueRipCommand -AsParams -Title $title -RemainingStepNumbers @(2, 3, 4) `
+    -Series:$Series -Season $Season -Disc $Disc -OutputDrive $outputDriveLetter `
+    -Extras:$Extras -Bluray:$Bluray -Documentary:$Documentary -Tutorial:$Tutorial `
+    -Fitness:$Fitness -Music:$Music -Surf:$Surf -Genre $Genre -StartEpisode $StartEpisode `
+    -EpisodeNames $EpisodeNames -NoSound:$NoSound -StartEpisodeExplicit:$script:StartEpisodeExplicit `
+    -DiscDbHash $(if ($script:DiscDbLookup) { $script:DiscDbLookup.ContentHash } else { "" }) -NoDiscDb:$NoDiscDb `
+    -Year $script:FolderYear -FilmPart:$FilmPart
+[void]$ticketContinueParams.Remove('FromStep')
+$script:RipTicketPath = New-RipTicket -Summary (Get-TitleSummary) -Title $title -MakeMkvDir $makemkvOutputDir `
+    -FinalDir $finalOutputDir -LogFile $script:LogFile -RipParams $ticketRipParams -ContinueParams $ticketContinueParams
+
 # ========== STEP 1: RIP WITH MAKEMKV ==========
 Set-CurrentStep -StepNumber 1
 $script:LastWorkingDirectory = $makemkvOutputDir
@@ -4054,7 +4218,7 @@ if (Test-Path $makemkvOutputDir) {
 }
 
 if ($skipMakeMkvRip) {
-    # User chose to continue with existing files — skip MakeMKV rip and disc eject
+    # User chose to continue with existing files — skip the MakeMKV rip (the disc is still ejected below)
     Write-Timestamp "Step 1/4: Skipped (using existing files)"
     Write-Host "`n[STEP 1/4] Skipped MakeMKV rip — using existing files" -ForegroundColor Cyan
     $rippedFiles = Get-ChildItem -Path $makemkvOutputDir -Filter "*.mkv" -ErrorAction SilentlyContinue
@@ -4187,6 +4351,7 @@ while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
                 Hide-RipProgressBar
                 Write-Host "  [$(Get-Date -Format 'HH:mm:ss')] $milestoneText" -ForegroundColor Green
                 Write-Log $milestoneText
+                if ($script:RipTicketPath) { Update-RipTicket -Path $script:RipTicketPath -Detail "MakeMKV $milestone%" }
             }
         }
         continue
@@ -4489,9 +4654,44 @@ foreach ($file in $rippedFiles) {
     Write-Host "  - $($file.Name) ($([math]::Round($file.Length/1GB, 2)) GB)" -ForegroundColor Gray
     Write-Log "  Ripped: $($file.Name) ($([math]::Round($file.Length/1GB, 2)) GB)"
 }
+
+# Some titles saved, some not (see Get-MakeMkvSaveSummary in Load-Config.ps1): stop and ask
+# instead of encoding a short set as if it were the whole disc.
+$newMkvNames = @($rippedFiles | Where-Object { $mkvFilesBeforeAttempt -notcontains $_.Name } | Sort-Object LastWriteTime | ForEach-Object { $_.Name })
+$saveSummary = Get-MakeMkvSaveSummary -OutputText $makemkvOutputText -Killed:$wasKilledForStuck -FileNames $newMkvNames
+$script:PartialRipWarning = Get-PartialRipWarning $saveSummary
+if ($saveSummary) { Write-Log "MakeMKV summary: $($saveSummary.Saved) title(s) saved, $($saveSummary.Failed) failed" }
+if ($script:PartialRipWarning) {
+    Write-Log "WARNING: $($script:PartialRipWarning)"
+    # A failed title can leave a part-written MKV; set it aside so it is never encoded.
+    foreach ($failedName in $saveSummary.FailedFiles) {
+        $failedPath = Join-Path $makemkvOutputDir $failedName
+        if (Test-Path -LiteralPath $failedPath) {
+            # -Force: an older .failed leftover from an earlier attempt is worthless
+            Move-Item -LiteralPath $failedPath -Destination "$failedPath.failed" -Force
+            Write-Log "Part-written file set aside: $failedName -> $failedName.failed"
+        }
+    }
+    $rippedFiles = @(Get-ChildItem -Path $makemkvOutputDir -Filter "*.mkv" -ErrorAction SilentlyContinue)
+    if ($rippedFiles.Count -eq 0) {
+        Stop-WithError -Step "STEP 1/4: MakeMKV rip" -Message "$($script:PartialRipWarning). Nothing usable left to encode."
+    }
+    if (-not $NoSound) { try { [Console]::Beep(440, 300); [Console]::Beep(330, 500) } catch { } }
+    $host.UI.RawUI.WindowTitle = "$windowTitle - INPUT"
+    $partialChoice = Read-PartialRipChoice -Summary $saveSummary -Series:$Series
+    $host.UI.RawUI.WindowTitle = $windowTitle
+    Write-Log "Partial save: user chose to $partialChoice"
+    if ($partialChoice -eq 'stop') {
+        Write-Host "`nSaved MKVs kept in: $makemkvOutputDir" -ForegroundColor Yellow
+        Stop-WithError -Step "STEP 1/4: MakeMKV rip" -Message "$($script:PartialRipWarning). Stopped before encoding; clean the disc (or use another drive) and rip again."
+    }
+}
 Complete-CurrentStep
 
-# Eject disc
+} # end of MakeMKV rip block
+
+# Eject disc - also when Step 1 was skipped ([3] Continue with existing files): the disc
+# is still in the drive and the rip no longer needs it. Skipped then if the drive is empty.
 #
 # This used to be Start-Job + Wait-Job -Timeout 15, which measured the wrong thing.
 # Start-Job spawns a child powershell.exe, and when this script's own concurrent
@@ -4509,9 +4709,15 @@ Complete-CurrentStep
 #      trusting a call to return within a deadline. DriveInfo.IsReady costs
 #      single-digit milliseconds even under full load, so polling is cheap and,
 #      unlike a wall-clock timeout, it reports what actually happened.
+$skipEjectEmpty = $false
+if ($skipMakeMkvRip -and -not $NoEject) {
+    try { $skipEjectEmpty = -not (New-Object System.IO.DriveInfo (($driveLetter.TrimEnd('\').TrimEnd(':')) + ":")).IsReady } catch { $skipEjectEmpty = $true }
+}
 if ($NoEject) {
     Write-Host "`nSkipping disc eject (-NoEject)" -ForegroundColor Gray
     Write-Log "Disc eject skipped (-NoEject)"
+} elseif ($skipEjectEmpty) {
+    Write-Log "Disc eject skipped (Step 1 skipped and no disc in $driveLetter)"
 } else {
 
 Write-Timestamp "Ejecting disc"
@@ -4616,8 +4822,6 @@ if ($ejectSuccess) {
 }
 
 } # end of -NoEject guard
-
-} # end of MakeMKV rip + eject block
 
 
 # ========== BLU-RAY MODE GUARD ==========
@@ -4750,6 +4954,7 @@ if ($Queue) {
     Show-CoffeeBadge
 
     Write-Log "QUEUE MODE: Job added to queue ($($queue.Count) total jobs)"
+    Remove-RipTicket $script:RipTicketPath
     Write-Log "Queue file: $queueFilePath"
 
     # Play triumphant fanfare to signal completion (skipped with -NoSound)
@@ -4882,6 +5087,7 @@ foreach ($mkv in $mkvFiles) {
     Write-Host "Output: $(Split-Path $outputFile -Leaf)" -ForegroundColor White
     Write-Host "Size:   $([math]::Round($mkv.Length/1GB, 2)) GB" -ForegroundColor White
     Write-Log "Encoding file $fileCount of $($mkvFiles.Count): $($mkv.Name) ($([math]::Round($mkv.Length/1GB, 2)) GB)"
+    if ($script:RipTicketPath) { Update-RipTicket -Path $script:RipTicketPath -Detail "encoding file $fileCount of $($mkvFiles.Count)" -PartialFile $outputFile }
 
     Write-Host "`nExecuting HandBrake..." -ForegroundColor Yellow
 
@@ -4920,6 +5126,7 @@ foreach ($mkv in $mkvFiles) {
         $encodedSize = (Get-Item $outputFile).Length
         Write-Timestamp "Encoding complete: $($mkv.Name)"
         Write-Host "`nEncoding complete: $($mkv.Name)" -ForegroundColor Green
+        if ($script:RipTicketPath) { Update-RipTicket -Path $script:RipTicketPath -PartialFile '' }
         Write-Host "Output size: $([math]::Round($encodedSize/1GB, 2)) GB" -ForegroundColor White
         Write-Log "Encoded: $($mkv.Name) -> $(Split-Path $outputFile -Leaf) ($([math]::Round($encodedSize/1GB, 2)) GB)"
     } else {
@@ -5427,6 +5634,9 @@ Write-Host "========================================" -ForegroundColor Cyan
 # Always show title being processed
 Write-Host "`nProcessed: $(Get-TitleSummary)" -ForegroundColor White
 Write-Host "Final location: $finalOutputDir" -ForegroundColor White
+if ($script:PartialRipWarning) {
+    Write-Host "INCOMPLETE DISC: $($script:PartialRipWarning) - rip it again for the rest." -ForegroundColor Red
+}
 
 # Show summary of completed steps
 Show-StepsSummary
@@ -5453,6 +5663,7 @@ Write-Host "========================================" -ForegroundColor Cyan
 Show-CoffeeBadge
 
 Write-Log "========== RIP SESSION COMPLETE =========="
+Remove-RipTicket $script:RipTicketPath
 Write-Log "Final location: $finalOutputDir"
 if ($script:EncodedFilesTooSmall) {
     Write-Log "WARNING: Encoded files were too small - source MKV files preserved"

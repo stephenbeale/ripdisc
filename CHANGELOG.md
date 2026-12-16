@@ -14,6 +14,59 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 **Testing status:** new tests/Test-FilmPart.ps1 31/31; Test-DocumentaryPartNaming 44/44 (6 new); Test-MovieFolderNaming 179/179 (4 new: [P] puts Disc 2 beside the Feature, Enter keeps special features). **Not run on a real disc.** The C# RipDisc.exe has no `-FilmPart`.
 
+## 2026-12-06 - Music Library Offer Rips the CD After 10 s
+
+### Changed
+- The music library offer ("That is a music library. Ripping a music CD?") now counts down and hands the CD to rip-audio.ps1 after 10 s with no answer; Enter does the same. `[C]` carries on with ripdisc (a music DVD / Blu-ray), which Enter used to do. With every audio CD drive busy there is nothing to hand over: no countdown, Enter carries on as before. New `Read-ChoiceWithTimeout` (same as ripaudio's) and `Read-MusicOfferChoice`. Test-AutoVideoDrive 120/120.
+
+## 2026-12-02 - A Partly Failed Rip Stops and Asks
+
+### Fixed
+- When MakeMKV saved some titles but not all (read errors), `rip-disc.ps1` encoded what there was as if it were the whole disc. Extras Series 2 Disc 1 lost 3 of its 6 episodes this way and episode 4 was named E03. Step 1 now reads MakeMKV's "N titles saved, M failed" summary, beeps, names the titles that failed and asks `[C]` carry on or `[S]` stop before encoding. The warning is logged and repeated on the end screen.
+- The same prompt appears when the stuck-sector watchdog stops MakeMKV: the missing count comes from "Saving N titles", and the file being written at the time is named as probably cut short (it is kept).
+- A part-written MKV for a failed title is renamed to `.mkv.failed`, so it is never encoded.
+- Tests: new `tests/Test-PartialMakeMkvSave.ps1`. **Not yet seen on a real damaged disc.**
+
+## 2026-12-01 - "Your Rip Didn't Finish - Continue Now?"; Typed Words Search the Pick List
+
+### Added
+- **Unfinished rips are offered on the next run.** `rip-disc.ps1` keeps a rip ticket (`%LOCALAPPDATA%\RipToolsip-tickets\<id>.json`: title, settings, step, the file being encoded, process id) from Step 1 until the run ends normally. A ticket whose process has gone (Ctrl+C, window closed, crash, error) is an unfinished rip: the next run asks before the output drive prompt, with no drive access, so it works with every drive empty. [C] (Enter) continues it (`continue-rip.ps1 -FromStep handbrake/organize/open` with the rip's own parameters, or `rip-disc.ps1` again if MakeMKV was still ripping), [D] forgets it (no files touched), [S] skips. A half-written MP4 named in the ticket is deleted before encoding resumes, since `continue-rip.ps1` would otherwise take it as already encoded; only a file written after the ticket marked it. Rips running in other windows are never offered (process id + start time). `continue-rip.ps1` deletes the ticket when it finishes. Skipped when input is redirected or with `RIPDISC_SKIP_RESUME_CHECK=1`. New `RipTickets.ps1` (shared); `Get-ContinueRipCommand -AsParams`; tests/Test-RipTickets.ps1 47/47.
+
+### Changed
+- At "Pick a title", typed words (3+ characters, e.g. `the detectives 1993`) search straight away instead of "Invalid choice"; offline they are taken as the title. The prompt says "or type words to search". Test-TitleSuggestions 115/115.
+
+## 2026-12-01 - Disc Ejected Even When the Rip Is Skipped
+
+### Fixed
+- Picking `[3] Continue with existing files` at the "Directory already exists" prompt skipped the MakeMKV rip and the eject with it, so the disc stayed in the drive. The eject now runs after Step 1 either way (still not with `-NoEject`, and not when the drive is empty). tests/Test-EjectAfterSkip.ps1 6/6.
+
+## 2026-12-01 - `-Series 4` Asks Whether 4 Is the Season
+
+### Fixed
+- `rip-disc.ps1 -Series 4` put the 4 in `-title` (`-Series` takes no value), so the rip went to `F:\Series\4` as `4-S01-E01.mp4` and no title was looked up. A one- or two-digit title with `-Series` now asks first, before the drive prompts: `[S] Season 4, find the title from the disc` (Enter) / `[T] Keep "4" as the title` (for shows like *24*) / `[A] Abort`. With `-Season` already given, the first option is `[F] Find the title from the disc`. New `Resolve-NumericSeriesTitle` in Load-Config.ps1; tests/Test-NumericSeriesTitle.ps1 14/14.
+
+## 2026-12-16 - End Screen: Flyweight Wording
+
+### Changed
+- The Flyweight line on the end screen now reads "Cut, annotate and export videos, ideal for YouTube, Shorts, TikTok" over two rows (it said "YouTube videos"); its link moves down one row. A "|" in a tool one-liner now splits it over two rows. Every end-screen row is still 72 columns (checked in Windows PowerShell and pwsh).
+
+## 2026-12-16 - End Screen: Share With a Friend
+
+### Added
+- The end screen (`Show-CoffeeBadge` in rip-disc.ps1 and continue-rip.ps1) has a "Share ripdisc with a friend" section just before the last coffee box. In Windows Terminal or the VS Code terminal, ">> Email a friend about ripdisc" is a Ctrl+clickable link (OSC 8, via the existing `Format-TerminalLink`) to a `mailto:` that opens a new message in the default email app with the subject "Free DVD/Blu-ray/CD ripping tool for media server that I've been using" and a body pointing at the GitHub page and its video tutorial, ending "All the best,". The link has no recipient: the user adds the friend's address. In a console without hyperlinks (the old conhost window) the repo URL is shown to pass on instead, since the full mailto link is far wider than the box. New `Get-ShareEmailUri` builds the link.
+- New `tests/Test-ShareEmailLink.ps1` (26/26 in pwsh 7.4.6 on Linux): the link decodes to the agreed subject and body in both scripts; every end-screen line stays 72 columns with and without hyperlinks; the section sits before the last coffee.
+
+**Testing status:** rendered in pwsh on Linux only. **Not yet seen in Windows Terminal: the Ctrl+click opening the email app is unconfirmed** (Windows Terminal should hand `mailto:` to the default mail app; check once on a real run).
+
+## 2026-12-15 - Simple Windows App (RipDiscGui.exe)
+
+### Added
+- New `RipDisc.WinForms` project builds `RipDiscGui.exe`: a window over the same C# pipeline as `RipDisc.exe`. Fields for title, TV series + season, disc number, disc drive and output drive (listed from Windows with disc label / free space), Queue and Blu-ray options; Start rip, Cancel (stops MakeMKV/HandBrake through the pipeline's CancellationToken), Process queue and Open logs; a coloured log of everything the pipeline and the tools print. Pipeline questions open a Yes/No or pick-list dialog; a closed dialog or window is never taken as yes. Closing the window mid-rip asks, then cancels cleanly before closing.
+- The title is filled from the disc's volume label (new `DiscLabel` in RipDisc.Core, a port of `Clean-DiscName` in rip-disc.ps1) when the window opens, when another drive is picked and when a disc is inserted or ejected. A typed title is never replaced automatically; the **From disc** button always fills. `S2D3` / `Season 2 Disc 3` labels tick TV series and set season and disc. Generic labels (Audio CD, DVD_VIDEO, BDROM, ...) are ignored. Unlike the PowerShell version, separate `S1` / `D2` tokens are also removed ("SILICON VALLEY S1 D2" -> "Silicon Valley"). Labels are read off the UI thread with a 3 s limit, so a drive busy with another rip shows "(busy, not answering)"; MakeMKV is never asked.
+- Same feature set as `RipDisc.exe`: none of the PowerShell-only features (title discovery, series episode naming, music-CD offer, resume).
+
+**Testing status:** builds with 0 warnings; C# tests 79/79 (16 new `DiscLabelTests`). The window was opened and screenshotted on this machine: real disc `DIRE_STRAITS` in D: filled the title "Dire Straits". **No rip started from the app yet; disc insert/eject refresh not seen live.**
+
 ## 2026-12-07 - Unblock Downloaded Scripts on First Run
 
 ### Fixed

@@ -8,6 +8,7 @@ This is a C# port of the PowerShell `rip-disc.ps1` script. It covers the core ri
 |---------|---------|
 | `RipDisc.Core` | The pipeline (rip, encode, organize, open), config loading, queue, MakeMKV error analysis. No console code: all output and prompts go through the `IRipUI` interface, so a GUI front end can drive the same pipeline. |
 | `RipDisc.Cli` | The console app (`RipDisc.exe`): argument parsing and `ConsoleRipUI`, the console implementation of `IRipUI`. |
+| `RipDisc.WinForms` | A simple Windows app (`RipDiscGui.exe`) over the same pipeline: title/series/disc/drive fields, Start / Cancel / Process queue, a live log. The title is filled from the disc label (`DiscLabel`); typing your own title always wins. |
 | `RipDisc.Tests` | xUnit tests, including end-to-end pipeline runs against fake MakeMKV/HandBrake in a temp folder (no drive or tools needed). |
 
 ## Requirements

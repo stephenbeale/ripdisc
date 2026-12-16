@@ -1,0 +1,72 @@
+using RipDisc.Core;
+
+namespace RipDisc.WinForms;
+
+/// <summary>
+/// The GUI front end for the pipeline. The pipeline runs on a background task, so every
+/// call is marshalled to the form's UI thread. Output is posted (BeginInvoke, keeps order);
+/// questions block the pipeline thread until the user answers (Invoke).
+/// </summary>
+public class WinFormsRipUI : IRipUI
+{
+    private readonly MainForm _form;
+
+    public WinFormsRipUI(MainForm form) => _form = form;
+
+    public void Write(string message, MessageKind kind = MessageKind.Info) =>
+        Post(() => _form.AppendLog(message, kind));
+
+    public void WriteProcessOutput(string line) =>
+        Post(() => _form.AppendLog(line, MessageKind.Detail));
+
+    public void SetStatus(string status) =>
+        Post(() => _form.SetRipStatus(status));
+
+    public bool Confirm(string prompt, bool defaultAnswer)
+    {
+        // A closed window or a dismissed dialog is never consent
+        return Ask(() =>
+        {
+            var answer = MessageBox.Show(_form, prompt, "RipDisc", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question,
+                defaultAnswer ? MessageBoxDefaultButton.Button1 : MessageBoxDefaultButton.Button2);
+            return answer == DialogResult.Yes;
+        }, false);
+    }
+
+    public int Choose(string prompt, IReadOnlyList<string> options)
+    {
+        return Ask(() =>
+        {
+            using var dialog = new ChoiceDialog(prompt, options);
+            return dialog.ShowDialog(_form) == DialogResult.OK ? dialog.SelectedIndex : -1;
+        }, -1);
+    }
+
+    private bool FormGone => _form.IsDisposed || _form.Disposing || !_form.IsHandleCreated;
+
+    private void Post(Action action)
+    {
+        if (FormGone)
+            return;
+        try
+        {
+            if (_form.InvokeRequired)
+                _form.BeginInvoke(action);
+            else
+                action();
+        }
+        catch (InvalidOperationException) { } // handle destroyed while posting (ObjectDisposedException derives from it)
+    }
+
+    private T Ask<T>(Func<T> question, T whenGone)
+    {
+        if (FormGone)
+            return whenGone;
+        try
+        {
+            return _form.InvokeRequired ? (T)_form.Invoke(question) : question();
+        }
+        catch (InvalidOperationException) { return whenGone; }
+    }
+}

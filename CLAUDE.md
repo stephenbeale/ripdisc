@@ -19,6 +19,23 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
+### 2026-12-15 - Simple Windows app RipDiscGui.exe (PR #228 MERGED, main = 1f56f53)
+
+**#228 (squash 1f56f53):** user asked for "a simple winforms app for ripdisc". New `RipDisc/RipDisc.WinForms` project (AssemblyName RipDiscGui, net8.0-windows, code-only forms, no designer) over the existing C# `RipPipeline` / `QueueProcessor`. Files: MainForm.cs (title + From disc button, TV series + season, disc, disc drive, output drive with free space, Queue / Blu-ray checkboxes, Start rip / Cancel / Process queue / Open logs, coloured RichTextBox log, status bar), WinFormsRipUI.cs (IRipUI: output via BeginInvoke, Confirm/Choose via Invoke; a dismissed dialog or disposed form returns no/-1), ChoiceDialog.cs. Cancel uses the pipeline's CancellationToken; closing mid-rip asks, cancels, and closes when the pipeline returns.
+**Title from the disc label:** new `RipDisc.Core/DiscLabel.cs` (port of `Clean-DiscName` in rip-disc.ps1, returns title + season/disc hints; generic labels like Audio CD, DVD_VIDEO, BDROM give null). Also strips separate `S1` / `D2` tokens, which the PowerShell version does NOT ("SILICON VALLEY S1 D2" -> "Silicon Valley"). Filled when the window opens, on drive change and on WM_DEVICECHANGE (disc insert/eject); a typed title is never replaced automatically; From disc always fills. Optical drives are read off the UI thread with a 3 s limit per drive ("(busy, not answering)"); MakeMKV is never asked. User chose this (label only) over disc-type detection, TheDiscDB, IMDb suggestions or a MakeMKV info query (rejected: slow, can disturb a rip in another drive).
+**Tests:** build 0 warnings; C# tests 79/79 (16 new DiscLabelTests). Window opened and screenshotted on this PC: real disc DIRE_STRAITS in D: filled "Dire Straits". **No rip started from the app; insert/eject refresh not seen live** (the two unticked PR boxes).
+**Same features as RipDisc.exe:** none of the PowerShell-only features (title discovery, series episode naming, music-CD offer, resume).
+**Worktree:** `ripdisc-winforms` now sits on `main` (gh pr merge switched it), so the main checkout cannot check out main until it is removed. Main checkout untouched, still on `feature/music-offer-auto-rip` (commits 8fdeaca, f1e29f7; no PR seen this session).
+
+### 2026-12-15 - NEXT SESSION items
+
+1. Real checks for #228: a real rip from RipDiscGui.exe (build with RipDisc\build.bat; config is found by walking up from the exe), and insert/eject a disc with the window open.
+2. Remove the `ripdisc-winforms` worktree (user to decide).
+3. Optional: disc-type detection in the app (tick Blu-ray for BDMV, point an audio CD at ripaudio); later a TheDiscDB / IMDb "Look up" button.
+4. Optional: make PowerShell `Clean-DiscName` also strip separate S1 / D2 tokens to match the C# DiscLabel.
+5. Decide what happens to `feature/music-offer-auto-rip` (main checkout's branch; check whether it has a PR).
+6. Carry forward the 2026-12-05 and older NEXT SESSION lists unchanged. Untracked `ripdisc-config.json.bak-20261029` still undecided (do not commit, delete or move).
+
 ### 2026-12-07 - Unblock Downloaded Scripts on First Run (branch `fix/unblock-downloaded-scripts-on-first-run`)
 
 Trigger: GitHub traffic (Insights > Traffic) showed real outside visitors beyond the

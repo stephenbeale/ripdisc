@@ -152,7 +152,7 @@ Write-Host "`nContinue command" -ForegroundColor Cyan
 $src = Get-Content -Raw -LiteralPath $scripts['rip-disc.ps1']
 Assert-Equal $true ($src.Contains('if ($Disc -ne 1 -or $script:FeaturePart)')) 'rip-disc.ps1 emits -Disc for explicit documentary parts so the resume keeps the naming'
 
-Assert-Equal $true ($src.Contains('if ($FilmPart) { $parts.Add("-FilmPart") }')) 'rip-disc.ps1 carries -FilmPart into the continue-rip command'
+Assert-Equal $true ($src.Contains('if ($FilmPart) { $parts.Add("-FilmPart"); $splat.FilmPart = $true }')) 'rip-disc.ps1 carries -FilmPart into the continue-rip command'
 Assert-Equal $true ($src.Contains('-FilmPart:$FilmPart')) '... and passes it at the call site'
 
 $total = $script:Passed + $script:Failed
