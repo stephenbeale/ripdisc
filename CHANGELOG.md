@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-16 - End Screen: Flyweight Wording
+
+### Changed
+- The Flyweight line on the end screen now reads "Cut, annotate and export videos, ideal for YouTube, Shorts, TikTok" over two rows (it said "YouTube videos"); its link moves down one row. A "|" in a tool one-liner now splits it over two rows. Every end-screen row is still 72 columns (checked in Windows PowerShell and pwsh).
+
 ## 2026-12-16 - End Screen: Share With a Friend
 
 ### Added
