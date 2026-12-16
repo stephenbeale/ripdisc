@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-16 - Windows App: Progress Bar, Larger Log Text
+
+### Added
+- RipDiscGui.exe shows a progress bar under the buttons while it rips or encodes: "Ripping the disc (MakeMKV): 17% - about 25m left" (time left from the time so far, after 20 s and 1%), then "Encoding file 2 of 5 (HandBrake): 46% - about 5m left for this file", the bar covering all files. Progress lines no longer fill the log. MakeMKV now runs with `--progress=-same` (as rip-disc.ps1 does). New `RipDisc.Core` `ToolProgress` reads MakeMKV's "Total progress - N%" and HandBrake's "Encoding: task 1 of 1, N % (... ETA 00h05m12s)" lines. RipDisc.exe (console) redraws progress on one line instead of printing every update.
+
+### Changed
+- The log in RipDiscGui.exe uses larger text (Consolas 11 instead of 9.5) and wraps long lines instead of running off the right edge; the progress line wraps too.
+
+## 2026-12-16 - Windows App: Music CDs Go to ripaudio
+
+### Fixed
+- RipDiscGui.exe treated a music CD like any disc: "From disc" said the label "Audio CD" does not name the title, and Start rip would have sent the CD to MakeMKV, which cannot rip music CDs. The drive list now marks each disc (music CD, DVD, Blu-ray); with a music CD selected, the status bar says so, and From disc or Start rip asks "Start ripaudio for D: now?" and opens `rip-audio.ps1 -Drive D` in its own PowerShell window (`-OutputDrive` only when changed from the config default). Without a ripaudio checkout beside ripdisc it shows the command to paste. MakeMKV is never started for a music CD. Drives another rip is using (a live ripaudio claim, or a running cyanrip's `-d X:`) show as busy and are never read, ripped or offered to ripaudio; new `BusyDrives` (port of Get-RipDriveClaimLetters / Get-CyanripBusyDrives). New `RipDisc.Core` `DiscType` (port of Get-DiscTypeLabel: "Audio CD" label or .cda files, BDMV, VIDEO_TS) and `RipAudioLauncher`. C# tests 113/113 (34 new). Checked on this PC: audio CDs in D: and G: detected in under 0.1 s, ripaudio found; the dialog not yet seen on screen.
+
 ## 2026-12-12 - Films Split Across Discs (`-FilmPart`)
 
 ### Added

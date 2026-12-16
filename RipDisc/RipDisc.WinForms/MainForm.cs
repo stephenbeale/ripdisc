@@ -31,9 +31,29 @@ public class MainForm : Form
     private readonly RichTextBox _log = new()
     {
         Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.FromArgb(24, 24, 24),
-        ForeColor = Color.Gainsboro, Font = new Font("Consolas", 9.5f), WordWrap = false,
+        ForeColor = Color.Gainsboro, Font = new Font("Consolas", 11f), WordWrap = true,
         BorderStyle = BorderStyle.None
     };
+
+    private readonly ProgressBar _progressBar = new()
+    {
+        Anchor = AnchorStyles.Left | AnchorStyles.Right, Style = ProgressBarStyle.Continuous, Maximum = 1000,
+        Height = 22, Margin = new Padding(0, 2, 0, 0)
+    };
+    // AutoSize with a maximum width: a long line wraps onto a second line instead of being cut off
+    private readonly Label _progressText = new()
+    {
+        AutoSize = true, Font = new Font("Segoe UI", 10.5f), Text = "", Margin = new Padding(0, 4, 0, 2)
+    };
+    private TableLayoutPanel _progressPanel = null!;
+
+    // Progress state for the current run: when each tool started, and which encode is running
+    private ProgressTool? _progressTool;
+    private DateTime _progressToolStarted;
+    private int _encodeFile = 1;
+    private int _encodeFiles = 1;
+    private static readonly System.Text.RegularExpressions.Regex EncodeFileLine =
+        new(@"Encoding file (\d+) of (\d+)", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private readonly ToolStripStatusLabel _statusLabel = new() { Text = "Ready", Spring = true, TextAlign = ContentAlignment.MiddleLeft };
 
@@ -114,10 +134,25 @@ public class MainForm : Form
         var logPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 0) };
         logPanel.Controls.Add(_log);
 
+        // Progress bar with a line of text above it; shown only while a rip or encode runs
+        _progressPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2,
+            Padding = new Padding(10, 0, 10, 8), Visible = false
+        };
+        _progressPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _progressPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _progressPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _progressPanel.Controls.Add(_progressText, 0, 0);
+        _progressPanel.Controls.Add(_progressBar, 0, 1);
+        _progressPanel.Resize += (_, _) =>
+            _progressText.MaximumSize = new Size(Math.Max(100, _progressPanel.ClientSize.Width - _progressPanel.Padding.Horizontal), 0);
+
         var status = new StatusStrip();
         status.Items.Add(_statusLabel);
 
         Controls.Add(logPanel);
+        Controls.Add(_progressPanel);
         Controls.Add(buttons);
         Controls.Add(fields);
         Controls.Add(status);
@@ -185,7 +220,9 @@ public class MainForm : Form
             {
                 _refreshAgain = false;
                 var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.CDRom).ToList();
-                var reads = drives.Select(d => ReadOpticalAsync(d)).ToList();
+                // Drives another rip is using are never read: even a label read can disturb a rip
+                var busy = await GetBusyDrivesAsync();
+                var reads = drives.Select(d => ReadOpticalAsync(d, busy)).ToList();
                 var items = await Task.WhenAll(reads);
                 if (IsDisposed)
                     return;
@@ -213,24 +250,62 @@ public class MainForm : Form
         }
     }
 
-    private static async Task<DriveItem?> ReadOpticalAsync(DriveInfo drive)
+    private static async Task<DriveItem?> ReadOpticalAsync(DriveInfo drive, IReadOnlyCollection<string> busy)
     {
         var letter = SafeNormalize(drive.Name);
         if (letter == null)
             return null;
+        if (busy.Contains(letter, StringComparer.OrdinalIgnoreCase))
+            return new DriveItem(letter, $"{letter} (busy - another rip is using it)", null, DiscKind.Unknown, Busy: true);
 
         var read = Task.Run(() =>
         {
             try
             {
-                return drive.IsReady ? new DriveItem(letter, $"{letter} [{drive.VolumeLabel}]", drive.VolumeLabel)
-                                     : new DriveItem(letter, $"{letter} (no disc)", null);
+                if (!drive.IsReady)
+                    return new DriveItem(letter, $"{letter} (no disc)", null);
+                var kind = DiscType.Detect(drive.RootDirectory.FullName, drive.VolumeLabel);
+                var what = kind switch
+                {
+                    DiscKind.AudioCd => " - music CD, rip it with ripaudio",
+                    DiscKind.Bluray => " - Blu-ray",
+                    DiscKind.Dvd => " - DVD",
+                    _ => ""
+                };
+                return new DriveItem(letter, $"{letter} [{drive.VolumeLabel}]{what}", drive.VolumeLabel, kind);
             }
             catch (IOException) { return new DriveItem(letter, letter, null); }
             catch (UnauthorizedAccessException) { return new DriveItem(letter, letter, null); }
         });
         var finished = await Task.WhenAny(read, Task.Delay(DriveReadTimeout));
         return finished == read ? read.Result : new DriveItem(letter, $"{letter} (busy, not answering)", null);
+    }
+
+    /// <summary>
+    /// Drives ripaudio has claimed or a cyanrip is reading, found without touching any drive
+    /// (see <see cref="BusyDrives"/>). Gives up after a few seconds and returns what it has:
+    /// the claims alone when Windows is slow to list processes.
+    /// </summary>
+    private static async Task<IReadOnlyCollection<string>> GetBusyDrivesAsync()
+    {
+        var claimed = await Task.Run(() => BusyDrives.ClaimedDrives(BusyDrives.DefaultClaimDirectory, BusyDrives.ProcessStartTime));
+        var cyanrip = Task.Run(() =>
+        {
+            try
+            {
+                using var searcher = new System.Management.ManagementObjectSearcher(
+                    "SELECT CommandLine FROM Win32_Process WHERE Name = 'cyanrip.exe'");
+                using var results = searcher.Get();
+                return BusyDrives.CyanripDrives(results.Cast<System.Management.ManagementObject>().Select(o => o["CommandLine"] as string).ToList());
+            }
+            catch (Exception ex) when (ex is System.Management.ManagementException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
+            {
+                return (IReadOnlyList<string>)Array.Empty<string>();
+            }
+        });
+        var finished = await Task.WhenAny(cyanrip, Task.Delay(TimeSpan.FromSeconds(4)));
+        var fromCyanrip = finished == cyanrip ? cyanrip.Result : Array.Empty<string>();
+        return claimed.Concat(fromCyanrip).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     /// <summary>
@@ -244,6 +319,21 @@ public class MainForm : Form
             return;
 
         var item = _drive.SelectedItem as DriveItem;
+        if (item?.Busy == true)
+        {
+            _statusLabel.Text = $"{item.Letter} is busy - another rip is using it. Pick another drive.";
+            if (userAsked)
+                MessageBox.Show(this, $"{item.Letter} is busy - another rip (ripaudio or cyanrip) is using it, so RipDisc does not read it. Pick another drive, or wait until that rip finishes.",
+                    "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (item?.Kind == DiscKind.AudioCd)
+        {
+            _statusLabel.Text = $"{item.Letter} holds a music CD - RipDisc rips DVDs and Blu-rays; rip music CDs with ripaudio";
+            if (userAsked)
+                OfferRipAudio(item);
+            return;
+        }
         var info = DiscLabel.Clean(item?.Label);
         if (info == null)
         {
@@ -304,6 +394,19 @@ public class MainForm : Form
 
     private async Task StartRipAsync()
     {
+        if (_drive.SelectedItem is DriveItem { Busy: true } busy)
+        {
+            MessageBox.Show(this, $"{busy.Letter} is busy - another rip (ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
+                "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        // MakeMKV cannot rip a music CD: hand it to ripaudio instead of starting a rip that fails
+        if (_drive.SelectedItem is DriveItem { Kind: DiscKind.AudioCd } audio)
+        {
+            OfferRipAudio(audio);
+            return;
+        }
+
         var title = _title.Text.Trim();
         if (title.Length == 0)
         {
@@ -345,6 +448,7 @@ public class MainForm : Form
             return;
 
         _log.Clear();
+        ResetProgress();
         SetRunning(true);
         _statusLabel.Text = description + "...";
         _cancellation = new CancellationTokenSource();
@@ -371,6 +475,7 @@ public class MainForm : Form
             return;
 
         SetRunning(false);
+        _progressPanel.Visible = false;
         _statusLabel.Text = result switch
         {
             RipResult.Success => "Finished",
@@ -425,8 +530,60 @@ public class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    private void ResetProgress()
+    {
+        _progressTool = null;
+        _encodeFile = 1;
+        _encodeFiles = 1;
+        _progressBar.Value = 0;
+        _progressText.Text = "";
+        _progressPanel.Visible = false;
+    }
+
+    /// <summary>
+    /// Moves the progress bar. MakeMKV: the whole disc, time left estimated from the time so
+    /// far. HandBrake: across all files ("file 2 of 5"), with HandBrake's own estimate for
+    /// the current file.
+    /// </summary>
+    internal void ShowToolProgress(ToolProgressUpdate update)
+    {
+        if (_progressTool != update.Tool)
+        {
+            _progressTool = update.Tool;
+            _progressToolStarted = DateTime.Now;
+        }
+
+        double overall;
+        string text;
+        if (update.Tool == ProgressTool.MakeMkv)
+        {
+            overall = update.Percent;
+            var left = ToolProgress.EstimateRemaining(DateTime.Now - _progressToolStarted, update.Percent);
+            text = $"Ripping the disc (MakeMKV): {update.Percent:0}%" + (left is { } l ? $" - about {ToolProgress.FormatDuration(l)} left" : "");
+        }
+        else
+        {
+            var files = Math.Max(1, _encodeFiles);
+            var file = Math.Min(Math.Max(1, _encodeFile), files);
+            overall = ((file - 1) + update.Percent / 100.0) / files * 100.0;
+            text = (files > 1 ? $"Encoding file {file} of {files} (HandBrake): " : "Encoding (HandBrake): ") + $"{update.Percent:0}%"
+                + (update.Eta is { } eta ? $" - about {ToolProgress.FormatDuration(eta)} left for this file" : "");
+        }
+
+        _progressBar.Value = (int)Math.Round(Math.Max(0, Math.Min(100, overall)) * 10);
+        _progressText.Text = text;
+        _progressPanel.Visible = true;
+    }
+
     internal void AppendLog(string message, MessageKind kind)
     {
+        var encodeLine = EncodeFileLine.Match(message);
+        if (encodeLine.Success)
+        {
+            _encodeFile = int.Parse(encodeLine.Groups[1].Value);
+            _encodeFiles = int.Parse(encodeLine.Groups[2].Value);
+        }
+
         if (_log.TextLength > MaxLogChars)
         {
             _log.Select(0, _log.TextLength / 2);
@@ -464,7 +621,57 @@ public class MainForm : Form
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
     }
 
-    private sealed record DriveItem(string Letter, string Display, string? Label)
+    /// <summary>
+    /// Says the drive holds a music CD and offers to start ripaudio's rip-audio.ps1 for it in
+    /// its own PowerShell window, like the audio CD guard in rip-disc.ps1. Without a ripaudio
+    /// checkout beside this one, shows the command instead.
+    /// </summary>
+    private void OfferRipAudio(DriveItem item)
+    {
+        var script = RipAudioLauncher.FindScript(AppContext.BaseDirectory);
+        // -OutputDrive only when the user picked a drive other than the config default
+        var output = (_outputDrive.SelectedItem as DriveItem)?.Letter;
+        if (output != null && string.Equals(output, SafeNormalize(_config.DefaultOutputDrive), StringComparison.OrdinalIgnoreCase))
+            output = null;
+        var command = RipAudioLauncher.BuildCommand(script, item.Letter, output);
+
+        var others = _drive.Items.Cast<DriveItem>()
+            .Where(d => d.Kind == DiscKind.AudioCd && d.Letter != item.Letter).Select(d => d.Letter).ToList();
+        var also = others.Count > 0 ? $"{Environment.NewLine}{Environment.NewLine}Also a music CD in {string.Join(", ", others)}: pick it and do the same afterwards." : "";
+        var intro = $"{item.Letter} holds a music CD. RipDisc rips DVDs and Blu-rays (MakeMKV), not music CDs; ripaudio rips them to FLAC or MP3.";
+
+        AppendLog($"{item.Letter} holds a music CD. Rip it with ripaudio:", MessageKind.Warning);
+        AppendLog("  " + command, MessageKind.Info);
+
+        if (script == null)
+        {
+            MessageBox.Show(this, $"{intro}{Environment.NewLine}{Environment.NewLine}ripaudio was not found beside this copy of ripdisc. In the ripaudio folder, run:{Environment.NewLine}{Environment.NewLine}{command}{also}",
+                "RipDisc - music CD", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var answer = MessageBox.Show(this, $"{intro}{Environment.NewLine}{Environment.NewLine}Start ripaudio for {item.Letter} now? It opens in its own PowerShell window.{also}",
+            "RipDisc - music CD", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+        if (answer != DialogResult.Yes)
+            return;
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe", RipAudioLauncher.BuildArguments(script, item.Letter, output))
+            {
+                UseShellExecute = true,
+                WorkingDirectory = Path.GetDirectoryName(script)!
+            });
+            AppendLog($"Started ripaudio for {item.Letter} in a new window.", MessageKind.Success);
+            _statusLabel.Text = $"ripaudio started for {item.Letter}";
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            AppendLog($"Could not start ripaudio: {ex.Message}", MessageKind.Error);
+        }
+    }
+
+    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false)
     {
         public override string ToString() => Display;
     }

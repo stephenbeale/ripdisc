@@ -395,7 +395,9 @@ public class RipPipeline
             return false;
 
         // Execute MakeMKV
-        var arguments = $"mkv {discSource} all \"{_makemkvOutputDir}\" --minlength=120";
+        // --progress=-same: MakeMKV reports "Current progress - N%, Total progress - N%" on
+        // stdout, which the front ends show as a progress bar (see ToolProgress)
+        var arguments = $"mkv {discSource} all \"{_makemkvOutputDir}\" --minlength=120 --progress=-same";
         _ui.Write("\nExecuting MakeMKV command...", MessageKind.Warning);
         _ui.Write($"Command: makemkvcon {arguments}", MessageKind.Detail);
         _logger.Log($"MakeMKV command: makemkvcon {arguments}");

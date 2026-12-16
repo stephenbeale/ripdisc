@@ -1,0 +1,63 @@
+using RipDisc.Core;
+using Xunit;
+
+namespace RipDisc.Tests;
+
+public class ToolProgressTests
+{
+    [Theory]
+    [InlineData("Current progress - 42%  , Total progress - 17% ", 17)]
+    [InlineData("Current progress - 100%  , Total progress - 100% ", 100)]
+    [InlineData("Current progress - 0%  , Total progress - 0%", 0)]
+    public void Reads_makemkv_total_progress(string line, double total)
+    {
+        var p = ToolProgress.Parse(line);
+        Assert.NotNull(p);
+        Assert.Equal(ProgressTool.MakeMkv, p!.Tool);
+        Assert.Equal(total, p.Percent);
+        Assert.Null(p.Eta);
+    }
+
+    [Fact]
+    public void Reads_handbrake_percent_and_eta()
+    {
+        var p = ToolProgress.Parse("Encoding: task 1 of 1, 45.67 % (120.50 fps, avg 110.20 fps, ETA 00h05m12s)");
+        Assert.NotNull(p);
+        Assert.Equal(ProgressTool.HandBrake, p!.Tool);
+        Assert.Equal(45.67, p.Percent, 2);
+        Assert.Equal(new TimeSpan(0, 5, 12), p.Eta);
+    }
+
+    [Fact]
+    public void Reads_handbrake_line_without_eta_yet()
+    {
+        var p = ToolProgress.Parse("Encoding: task 1 of 1, 0.42 %");
+        Assert.NotNull(p);
+        Assert.Equal(0.42, p!.Percent, 2);
+        Assert.Null(p.Eta);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Saving 6 titles into directory file://C:/Video/X")]
+    [InlineData("Current operation: Saving to MKV file")]
+    [InlineData("[12:00:01] work: average encoding speed for job is 110.2 fps")]
+    public void Other_lines_are_not_progress(string? line) => Assert.Null(ToolProgress.Parse(line));
+
+    [Theory]
+    [InlineData(30, "<1m")]
+    [InlineData(12 * 60 + 40, "12m")]
+    [InlineData(65 * 60, "1h 05m")]
+    public void Formats_short_durations(int seconds, string expected) =>
+        Assert.Equal(expected, ToolProgress.FormatDuration(TimeSpan.FromSeconds(seconds)));
+
+    [Fact]
+    public void Estimates_time_left_once_there_is_enough_to_go_on()
+    {
+        Assert.Null(ToolProgress.EstimateRemaining(TimeSpan.FromSeconds(10), 50));
+        Assert.Null(ToolProgress.EstimateRemaining(TimeSpan.FromMinutes(5), 0.5));
+        Assert.Null(ToolProgress.EstimateRemaining(TimeSpan.FromMinutes(5), 100));
+        Assert.Equal(TimeSpan.FromMinutes(30), ToolProgress.EstimateRemaining(TimeSpan.FromMinutes(10), 25));
+    }
+}
