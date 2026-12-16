@@ -12,6 +12,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Changed
 - At "Pick a title", typed words (3+ characters, e.g. `the detectives 1993`) search straight away instead of "Invalid choice"; offline they are taken as the title. The prompt says "or type words to search". Test-TitleSuggestions 115/115.
 
+## 2026-12-01 - Disc Ejected Even When the Rip Is Skipped
+
+### Fixed
+- Picking `[3] Continue with existing files` at the "Directory already exists" prompt skipped the MakeMKV rip and the eject with it, so the disc stayed in the drive. The eject now runs after Step 1 either way (still not with `-NoEject`, and not when the drive is empty). tests/Test-EjectAfterSkip.ps1 6/6.
+
 ## 2026-12-01 - `-Series 4` Asks Whether 4 Is the Season
 
 ### Fixed
