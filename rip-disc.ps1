@@ -86,6 +86,13 @@
     [Parameter()]
     [string]$Genre = "",
 
+    # Audio CD: skip ripdisc's questions and hand a free audio CD drive straight to
+    # rip-audio.ps1 (the sibling ripaudio checkout), like [R] at the music library offer.
+    # -Drive picks the drive; -OutputDrive is passed on. Without -OutputDrive, ripaudio
+    # asks / uses its own default.
+    [Parameter()]
+    [switch]$RipAudio,
+
     # Whatever the parameters above did not take. A lone -Word is offered as a new
     # -Genre folder; anything else stops the script with an error.
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -125,9 +132,23 @@ if ($Series -and "$title".Trim() -match '^\d{1,2}$') {
     if ($Season -gt 0) { $script:LaunchParams['Season'] = $Season }
 }
 if (-not $PSBoundParameters.ContainsKey('Drive')) { $Drive = $script:Config_DefaultInputDrive }
+
+# ========== ANYTHING TO RIP? ==========
+# Before any question: stop at once when no drive holds a disc, or every disc is already
+# being ripped (see Get-FreeDiscSummary in Load-Config.ps1). Windows only; no disc is read.
+# RIPDISC_SKIP_DISC_CHECK=1 turns it off for tests that run this script on a real PC.
+while ($env:RIPDISC_SKIP_DISC_CHECK -ne '1') {
+    $nothingMsg = Get-NothingToRipMessage -Summary (Get-FreeDiscSummary)
+    if (-not $nothingMsg) { break }
+    Write-Host "`n$nothingMsg" -ForegroundColor Yellow
+    Write-Host "  [R] Retry (put a disc in first)" -ForegroundColor White
+    Write-Host "  [A] or Enter: stop" -ForegroundColor Gray
+    if ("$(Read-Host 'Choice')".Trim().ToUpper() -ne 'R') { exit 1 }
+}
+
 # No -OutputDrive: ask, with the config default on Enter, rather than silently using it.
 # The answer counts as explicit from here on (continue-rip / ripaudio commands, [D] restart).
-if (-not $PSBoundParameters.ContainsKey('OutputDrive')) {
+if (-not $PSBoundParameters.ContainsKey('OutputDrive') -and -not $RipAudio) {
     $OutputDrive = Read-OutputDrive -Default $script:Config_DefaultOutputDrive -Drives (Get-OutputDriveChoices)
     $script:OutputDriveExplicit = $true
     $script:LaunchParams['OutputDrive'] = $OutputDrive
@@ -275,6 +296,18 @@ function Get-EbaySoldListingsUrl {
     return "https://www.ebay.co.uk/sch/i.html?_nkw=$encodedQuery&_sacat=0&_from=R40&LH_BIN=1&LH_ItemCondition=4&LH_PrefLoc=1&rt=nc&LH_Sold=1"
 }
 
+# Pre-written "tell a friend" email for the end screen. A mailto: link opens a new
+# message in the user's default email app with the subject and body filled in; they
+# only add the friend's address (and their name after "All the best,").
+function Get-ShareEmailUri {
+    $subject = "Free DVD/Blu-ray/CD ripping tool for media server that I've been using"
+    $body = ("Hey, I've been using a free tool called ripdisc to rip home media content - " +
+             "it has made things much less manual and faster. You might like to try it out " +
+             "here - (see video tutorial below on how to set it up): " +
+             "https://github.com/stephenbeale/ripdisc`r`n`r`nAll the best,`r`n")
+    return "mailto:?subject=$([uri]::EscapeDataString($subject))&body=$([uri]::EscapeDataString($body))"
+}
+
 function Show-CoffeeBadge {
     # End-of-run promo box. Every section has the same shape: a 4-line ASCII icon in a
     # fixed-width left column, up to 4 lines of text on the right, a blank row between sections.
@@ -321,20 +354,42 @@ function Show-CoffeeBadge {
         ripdisc   = @("  .---.", " / (o) \", " \     /", "  '---'")
         ripaudio  = @("  .---,", "  |   |", " _|  _|", "(_) (_)")
         Flyweight = @(".-----.", "|o|=|o|", "|o|=|o|", "'-----'")
-        Waffley   = @(".-----.", "| ... |", "'--.--'", "   '/")
     }
     foreach ($p in @(
         @("ripaudio", "Rip audio CDs to FLAC or MP3, fully tagged", "https://github.com/stephenbeale/ripaudio"),
-        @("Flyweight", "Cut, annotate and export YouTube videos", "https://github.com/stephenbeale/flyweight"),
-        @("Waffley", "Language game: vocab, verbs, typing, speaking", "https://waffley.app")
+        @("Flyweight", "Cut, annotate and export videos,|ideal for YouTube, Shorts, TikTok", "https://github.com/stephenbeale/flyweight")
     )) {
         $ic = $icons[$p[0]]
         & $row $ic[0] 'DarkGreen' $p[0] 'Green'
-        & $row $ic[1] 'DarkGreen' $p[1] 'Gray'
-        & $row $ic[2] 'DarkGreen' (">> " + $p[2]) 'Cyan'
-        & $row $ic[3] 'DarkGreen' "" 'Gray'
+        # a "|" in the one-liner splits it over two rows; the link then moves down one
+        $d = @($p[1] -split '\|')
+        $url = ">> " + $p[2]
+        & $row $ic[1] 'DarkGreen' $d[0] 'Gray'
+        if ($d.Count -gt 1) { & $row $ic[2] 'DarkGreen' $d[1] 'Gray'; & $row $ic[3] 'DarkGreen' $url 'Cyan' }
+        else { & $row $ic[2] 'DarkGreen' $url 'Cyan'; & $row $ic[3] 'DarkGreen' "" 'Gray' }
         & $blank
     }
+    # --- share with a friend ---
+    # The mailto: link is far wider than the box, so it is shown as a short clickable
+    # label (OSC 8) where the terminal supports one; elsewhere the repo URL is shown to pass on.
+    $mail = @(".------.", "|\    /|", "| '--' |", "'------'")
+    & $row $mail[0] 'DarkMagenta' "Know someone with a shelf of DVDs?" 'White'
+    & $row $mail[1] 'DarkMagenta' "Share ripdisc with a friend - the email is pre-written:" 'Gray'
+    $linkText = ">> Email a friend about ripdisc"
+    $link = Format-TerminalLink -Uri (Get-ShareEmailUri) -Text $linkText
+    if ($link -ne $linkText) {
+        # Pad on the visible text only: the escape codes take no columns on screen.
+        Write-Host "  $vt " -NoNewline -ForegroundColor DarkGray
+        Write-Host $mail[2].PadRight($iw + 2) -NoNewline -ForegroundColor DarkMagenta
+        Write-Host $link -NoNewline -ForegroundColor Cyan
+        Write-Host (" " * ($tw - $linkText.Length)) -NoNewline
+        Write-Host "$vt" -ForegroundColor DarkGray
+        & $row $mail[3] 'DarkMagenta' "^^^ Ctrl+click to open it in your email app ^^^" 'Cyan'
+    } else {
+        & $row $mail[2] 'DarkMagenta' ">> https://github.com/stephenbeale/ripdisc" 'Cyan'
+        & $row $mail[3] 'DarkMagenta' "(send them this link - it has a video guide)" 'Gray'
+    }
+    & $blank
     # --- coffee (bottom, short) ---
     & $row $cup[0] 'DarkYellow' "" 'White'
     & $row $cup[1] 'DarkYellow' "Enjoyed this? A coffee keeps the tools coming!" 'White'
@@ -1263,13 +1318,10 @@ function Get-DiscVolumeLabel {
     if ($letter.Length -ne 1) { return "" }
 
     try {
-        # -OperationTimeoutSec bounds the WMI call itself. Without it, a drive in a bad or
-        # half-disconnected state (seen live: a USB DVD drive that had started dropping out
-        # mid-rip) can make WMI's device enumeration hang for minutes waiting on THAT drive,
-        # even when querying for a completely different, healthy one - this call touches every
-        # CD-ROM drive on the system, not just $DriveLetter. A few seconds is generous for a
-        # healthy system and turns a multi-minute hang into a quick, logged non-event.
-        $vol = Get-CimInstance Win32_CDROMDrive -ErrorAction Stop -OperationTimeoutSec 5 |
+        # Get-OpticalDriveMedia (Load-Config.ps1) is a bounded Win32_LogicalDisk call. The old
+        # Win32_CDROMDrive query asked every drive's hardware: a half-disconnected drive hung
+        # it for minutes, and a drive MakeMKV is ripping slows it to 13-25 s (2026-11-29).
+        $vol = Get-OpticalDriveMedia |
             Where-Object { $_.Drive -eq "${letter}:" } |
             Select-Object -First 1
         if ($vol -and $vol.MediaLoaded -and $vol.VolumeName) { return $vol.VolumeName }
@@ -1278,6 +1330,50 @@ function Get-DiscVolumeLabel {
         Write-Log "Volume label lookup failed for ${letter}: $($_.Exception.Message)"
     }
     return ""
+}
+
+# Is there a readable disc in the drive? 2026-11-27: D: was empty, MakeMKV still listed the
+# drive (it lists drives, not discs), its scan found 0 titles, and auto-discovery went on to
+# offer title searches. Waits up to -WaitSec for a disc that is still spinning up, then:
+#   'ok'         - a disc Windows can read (any type)
+#   'empty'      - Windows says no media is loaded
+#   'unreadable' - media loaded (or unknown) but Windows cannot read it (damaged disc?)
+# -GetDiscType, -GetMediaLoaded ($true / $false / $null = unknown) and -Sleep are test seams.
+function Get-DriveDiscState {
+    param(
+        [string]$DriveLetter,
+        [int]$WaitSec = 15,
+        [scriptblock]$GetDiscType = { param($l) Get-DiscTypeLabel -DriveLetter $l },
+        [scriptblock]$GetMediaLoaded = { param($l) Test-DriveMediaLoaded -DriveLetter $l },
+        [scriptblock]$Sleep = { Start-Sleep -Seconds 1 },
+        [scriptblock]$OnWait = { param($l, $s) Write-Host "Waiting up to $s s for $l to read the disc..." -ForegroundColor Gray }
+    )
+    if ("$(& $GetDiscType $DriveLetter)") { return 'ok' }
+    # Clearly empty: no point waiting
+    $media = & $GetMediaLoaded $DriveLetter
+    if ($media -eq $false) { return 'empty' }
+    & $OnWait $DriveLetter $WaitSec
+    for ($i = 0; $i -lt $WaitSec; $i++) {
+        & $Sleep
+        if ("$(& $GetDiscType $DriveLetter)") { return 'ok' }
+    }
+    $media = & $GetMediaLoaded $DriveLetter
+    if ($media -eq $false) { return 'empty' }
+    return 'unreadable'
+}
+
+# Windows' own "is a disc in the drive" flag: $true / $false, or $null when it cannot be read.
+function Test-DriveMediaLoaded {
+    param([string]$DriveLetter)
+    $letter = "$DriveLetter".TrimEnd(':', '\')
+    if ($letter.Length -ne 1) { return $null }
+    try {
+        $d = Get-OpticalDriveMedia | Where-Object { $_.Drive -eq "${letter}:" } | Select-Object -First 1
+        if ($d) { return [bool]$d.MediaLoaded }
+    } catch {
+        Write-Log "MediaLoaded lookup failed for ${letter}: $($_.Exception.Message)"
+    }
+    return $null
 }
 
 # Determines what kind of disc is in a drive - Audio CD, Blu-ray, DVD-Video, or a data
@@ -1441,11 +1537,13 @@ function Get-OtherDiscDrives {
 
 # Optical drives as Windows sees them, shaped like the MakeMKV drive listing's rows
 # (Letter, DiscName, Busy) so Get-OtherDiscDrives works on either. Used before MakeMKV is
-# asked anything. Bounded WMI call, as in Get-DiscVolumeLabel. -Devices is a seam for tests.
+# asked anything. Get-OpticalDriveMedia (Load-Config.ps1) stays fast while another drive is
+# being ripped (Win32_CDROMDrive timed out then, so this returned nothing and a DVD in G:
+# went unseen, 2026-11-29). -Devices is a seam for tests.
 function Get-WindowsOpticalDrives {
     param([object[]]$Devices = $null)
     try {
-        if ($null -eq $Devices) { $Devices = @(Get-CimInstance Win32_CDROMDrive -ErrorAction Stop -OperationTimeoutSec 5) }
+        if ($null -eq $Devices) { $Devices = @(Get-OpticalDriveMedia) }
     } catch {
         return @()
     }
@@ -1579,6 +1677,58 @@ function Get-MakeMkvBusyDrives {
         }
         [pscustomobject]@{ Index = [int]$r.Index; Letter = $letter }
     })
+}
+
+# Optical drives from Windows with Busy set, without asking MakeMKV or reading a disc:
+# drives a running MakeMKV rip reads (its log / volume label, Get-MakeMkvBusyDrives) and
+# drives ripaudio has (cyanrip, rip-audio claims). Shared by the music library offer
+# during a rip and -RipAudio.
+function Get-MusicDriveState {
+    param([string]$LogDir)
+    $drives = @(Get-WindowsOpticalDrives)
+    $rips = @(Get-MakeMkvRips)
+    $mkvBusy = @(Get-MakeMkvBusyDrives -Rips $rips -LogDir $LogDir -WinDrives $drives |
+        Where-Object { $_.Letter } | ForEach-Object { $_.Letter } | Sort-Object -Unique)
+    $audioBusy = @(@(Get-CyanripBusyDrives) + @(Get-RipDriveClaimLetters) | Sort-Object -Unique)
+    foreach ($w in $drives) { if (($mkvBusy + $audioBusy) -contains $w.Letter) { $w.Busy = $true } }
+    return [pscustomobject]@{ Drives = $drives; RipCount = $rips.Count; MkvBusy = $mkvBusy; AudioBusy = $audioBusy }
+}
+
+# -RipAudio: which drive to hand to rip-audio.ps1. -Drive given: that drive, unless it is
+# busy (Letter "" and a Message saying so). Otherwise Select-MusicOfferDrive's pick (a free
+# audio CD drive first). -WinDrives have Busy already set (Get-MusicDriveState).
+function Resolve-RipAudioDrive {
+    param([object[]]$WinDrives = @(), [string]$DriveLetter, [switch]$DriveGiven)
+    $target = "$DriveLetter".TrimEnd(':', '\').ToUpper() + ':'
+    if ($DriveGiven) {
+        $row = @($WinDrives | Where-Object { $_ -and $_.Letter -eq $target }) | Select-Object -First 1
+        if ($row -and $row.Busy) { return [pscustomobject]@{ Letter = ""; Message = "$target is already being ripped - pick another drive or wait." } }
+        return [pscustomobject]@{ Letter = $target; Message = "" }
+    }
+    $pick = Select-MusicOfferDrive -WinDrives $WinDrives -DefaultLetter $target
+    if (-not $pick.Letter) { return [pscustomobject]@{ Letter = ""; Message = "Every drive is busy - wait for those rips to finish." } }
+    $note = if ($pick.FreeAudio.Count -gt 1) { "Audio CDs in: $($pick.FreeAudio -join ', ') - run it again for the others afterwards" } else { "" }
+    return [pscustomobject]@{ Letter = $pick.Letter; Message = $note }
+}
+
+# Which drive the music-library offer hands to ripaudio while another MakeMKV rip runs.
+# -WinDrives are Get-WindowsOpticalDrives rows with Busy already set. A free drive whose
+# Windows label is "Audio CD" wins (the default drive first); MakeMKV can never be ripping
+# an audio CD, so that holds even when a rip's drive could not be told. Else the default
+# drive if free, else the first free drive (ripaudio then says what is in it). Letter is ""
+# when every drive is busy - never offer a busy drive.
+function Select-MusicOfferDrive {
+    param([object[]]$WinDrives = @(), [string]$DefaultLetter)
+    $all = @($WinDrives | Where-Object { $_ })
+    $free = @($all | Where-Object { -not $_.Busy })
+    $freeAudio = @($free | Where-Object { $_.DiscName -eq 'Audio CD' } | ForEach-Object { $_.Letter })
+    $letter = if ($freeAudio -contains $DefaultLetter) { $DefaultLetter }
+        elseif ($freeAudio.Count -gt 0) { $freeAudio[0] }
+        elseif ($all.Count -eq 0) { $DefaultLetter }   # Windows could not be asked: as before
+        elseif (@($free | Where-Object { $_.Letter -eq $DefaultLetter }).Count -gt 0) { $DefaultLetter }
+        elseif ($free.Count -gt 0) { $free[0].Letter }
+        else { "" }
+    return [pscustomobject]@{ Letter = $letter; IsAudio = ($freeAudio -contains $letter); FreeAudio = $freeAudio }
 }
 
 # MakeMKV numbers the connected drives disc:0..N-1. When every drive but one is being ripped
@@ -2294,6 +2444,25 @@ $driveDescription = if ($DriveIndex -ge 0) {
     "Drive $driveLetter"
 }
 
+# ========== -RipAudio: STRAIGHT TO RIP-AUDIO.PS1 ==========
+# The same hand-off as [R] at the music library offer, without the questions. The drive is
+# picked like that offer (a free audio CD drive first, never one being ripped); no MakeMKV
+# query and no disc read. Always exits.
+if ($RipAudio) {
+    if ($DriveIndex -ge 0) { Write-Host "ERROR: -RipAudio takes -Drive, not -DriveIndex." -ForegroundColor Red; exit 1 }
+    $ripAudioDir = Get-RipAudioDir
+    if (-not $ripAudioDir) {
+        Write-Host "ERROR: -RipAudio needs the ripaudio checkout beside this one ($(Join-Path (Split-Path $PSScriptRoot -Parent) 'ripaudio'))." -ForegroundColor Red
+        exit 1
+    }
+    $raState = Get-MusicDriveState -LogDir (Join-Path $script:Config_TempRoot 'logs')
+    $raPick = Resolve-RipAudioDrive -WinDrives $raState.Drives -DriveLetter $driveLetter -DriveGiven:$PSBoundParameters.ContainsKey('Drive')
+    if (-not $raPick.Letter) { Write-Host $raPick.Message -ForegroundColor Yellow; exit 1 }
+    if ($raPick.Message) { Write-Host $raPick.Message -ForegroundColor DarkGray }
+    Write-Host "Handing $($raPick.Letter) to rip-audio.ps1..." -ForegroundColor Cyan
+    Start-RipAudioAndExit -DriveLetter $raPick.Letter -RipAudioDir $ripAudioDir
+}
+
 # ========== AUTO-DISCOVERY ==========
 # Build disc source string for MakeMKV
 # Use disc:N format which lets MakeMKV find drives by its own enumeration index.
@@ -2318,17 +2487,44 @@ $script:TargetDriveName = ""
 # away. Skipped while another MakeMKV is running (never probe drives mid-rip) - the normal
 # path below, with its own guard, still covers that case.
 $preMkvRunning = @(Get-Process -Name "makemkvcon64", "makemkvcon" -ErrorAction SilentlyContinue).Count -gt 0
-# Music library picked while another rip runs: still offer ripaudio, without probing any
-# drive (2026-11-24: Music picked during a DVD rip went straight to a MakeMKV lookup that
-# waited behind that rip and timed out). ripaudio checks the drive itself.
+# Music library picked while another rip runs: still offer ripaudio, without a MakeMKV query
+# (2026-11-24: Music picked during a DVD rip went straight to a MakeMKV lookup that waited
+# behind that rip and timed out). The drive offered must not be the one being ripped
+# (2026-12-05: Death Rides a Horse ripping D:, audio CD in G:, and [R] handed D: to
+# ripaudio). Which drive each rip uses comes from its log / the volume label
+# (Get-MakeMkvBusyDrives), cyanrip and ripaudio claims as in the normal path; the disc
+# labels come from Windows' bounded per-drive query, the same one the next-free-drive
+# check below uses. No disc is read.
 if ($DriveIndex -lt 0 -and $preMkvRunning -and $script:MusicLibraryChosen) {
     $ripAudioDir = Get-RipAudioDir
     if ($ripAudioDir) {
+        $musicState = Get-MusicDriveState -LogDir (Join-Path $script:Config_TempRoot 'logs')
+        $musicDrives = $musicState.Drives
+        $musicMkvBusy = $musicState.MkvBusy
+        $musicAudioBusy = $musicState.AudioBusy
+        $pick = Select-MusicOfferDrive -WinDrives $musicDrives -DefaultLetter $driveLetter
         Write-Host "`nThat is a music library. Ripping a music CD? ripaudio does those (ripdisc only rips DVDs / Blu-rays)." -ForegroundColor Cyan
-        Write-Host "  (Another MakeMKV rip is running, so drives are not checked here.)" -ForegroundColor DarkGray
-        Write-Host "  [R] Rip a CD in $driveLetter with rip-audio.ps1 now" -ForegroundColor White
+        foreach ($l in @($musicMkvBusy | Sort-Object -Unique)) {
+            $label = @($musicDrives | Where-Object { $_.Letter -eq $l -and $_.DiscName } | ForEach-Object { " [$($_.DiscName)]" }) -join ''
+            Write-Host "  $l$label is being ripped by MakeMKV." -ForegroundColor DarkGray
+        }
+        foreach ($l in @($musicAudioBusy | Where-Object { $musicMkvBusy -notcontains $_ })) {
+            Write-Host "  $l is already being ripped by ripaudio." -ForegroundColor DarkGray
+        }
+        if ($musicState.RipCount -gt $musicMkvBusy.Count) {
+            Write-Host "  (Another MakeMKV rip is running on a drive that could not be told; an audio CD drive is never that one.)" -ForegroundColor DarkGray
+        }
+        if ($pick.FreeAudio.Count -gt 1) {
+            Write-Host "  Audio CDs in: $($pick.FreeAudio -join ', ') - run ripaudio again for the others afterwards" -ForegroundColor DarkGray
+        }
+        if (-not $pick.Letter) {
+            Write-Host "  Every drive is busy - wait for those rips to finish." -ForegroundColor Yellow
+        } else {
+            $what = if ($pick.IsAudio) { "the audio CD in $($pick.Letter)" } else { "a CD in $($pick.Letter)" }
+            Write-Host "  [R] Rip $what with rip-audio.ps1 now" -ForegroundColor White
+        }
         Write-Host "  Enter: carry on with ripdisc (a music DVD / Blu-ray)" -ForegroundColor Gray
-        if ("$(Read-Host 'Choice')".Trim().ToUpper() -eq 'R') { Start-RipAudioAndExit -DriveLetter $driveLetter -RipAudioDir $ripAudioDir }
+        if ("$(Read-Host 'Choice')".Trim().ToUpper() -eq 'R' -and $pick.Letter) { Start-RipAudioAndExit -DriveLetter $pick.Letter -RipAudioDir $ripAudioDir }
     }
 }
 if ($DriveIndex -lt 0 -and -not $preMkvRunning) {
@@ -2711,6 +2907,35 @@ if (($DriveIndex -lt 0 -or $PSBoundParameters.ContainsKey('Drive')) -and (Get-Di
     Invoke-AudioCdGuard -DriveLetter $driveLetter -DrvLines $drvLines
 }
 
+# ========== NO DISC GUARD ==========
+# MakeMKV lists drives whether or not a disc is in them, so an empty drive used to get as far
+# as auto-discovery (0 titles found) and then offer title searches (2026-11-27, D: empty).
+# Stop here instead. Same -DriveIndex caveat as the audio CD guard.
+if ($DriveIndex -lt 0 -or $PSBoundParameters.ContainsKey('Drive')) {
+    while ($true) {
+        $discState = Get-DriveDiscState -DriveLetter $driveLetter
+        if ($discState -eq 'ok') { break }
+        if ($discState -eq 'empty') {
+            Write-Host "`nNo disc in $driveLetter - nothing to rip." -ForegroundColor Yellow
+            Write-Log "No disc in $driveLetter - stopped before discovery"
+            Write-Host "  [R] Retry (put a disc in first)" -ForegroundColor White
+        } else {
+            Write-Host "`nWindows cannot read the disc in $driveLetter (dirty or damaged, or still loading)." -ForegroundColor Yellow
+            Write-Log "Disc in $driveLetter not readable by Windows"
+            Write-Host "  [R] Retry" -ForegroundColor White
+            Write-Host "  [C] Carry on anyway (let MakeMKV try)" -ForegroundColor White
+        }
+        Write-Host "  [A] or Enter: stop" -ForegroundColor Gray
+        $noDiscChoice = "$(Read-Host 'Choice')".Trim().ToUpper()
+        if ($noDiscChoice -eq 'R') { continue }
+        if ($noDiscChoice -eq 'C' -and $discState -eq 'unreadable') {
+            Write-Log "User chose to carry on with an unreadable disc in $driveLetter"
+            break
+        }
+        exit 1
+    }
+}
+
 # ========== BLU-RAY CHECK WITH -title ==========
 # Auto-discovery switches Blu-ray mode on by itself (it reads the disc type). With -title it
 # never ran, so a Blu-ray ripped without -Bluray was only caught after the rip by the
@@ -2926,17 +3151,21 @@ if ($title -eq "") {
                 if ($newTitle -ne "") {
                     $title = $newTitle
                 }
-                # Allow toggling Series mode
-                $seriesInput = Read-Host "Is this a TV series? (y/N)"
-                if ($seriesInput -eq 'y' -or $seriesInput -eq 'Y') {
-                    $Series = $true
-                    if ($Season -eq 0) {
-                        $seasonInput = Read-Host "Season number (0 for none)"
-                        if ($seasonInput -match '^\d+$') { $Season = [int]$seasonInput }
-                    }
-                } else {
-                    $Series = $false
+                # Allow toggling Series mode. Enter keeps what it is now (2026-11-29: a pick
+                # shown as "TV Series" was switched OFF by Enter at the old "(y/N)" prompt).
+                $seriesPrompt = if ($Series) { "Is this a TV series? (Y/n)" } else { "Is this a TV series? (y/N)" }
+                $seriesInput = "$(Read-Host $seriesPrompt)".Trim()
+                if ($seriesInput -match '^(?i)y') { $Series = $true }
+                elseif ($seriesInput -match '^(?i)n') { $Series = $false }
+                if ($Series) {
+                    $seasonDefault = if ($Season -gt 0) { " (Enter = $Season)" } else { " (0 for none)" }
+                    $seasonInput = "$(Read-Host "Season number$seasonDefault")".Trim()
+                    if ($seasonInput -match '^\d+$') { $Season = [int]$seasonInput }
                 }
+                # Disc number: 2026-11-29 Disc 2 of a series could not be set here, only by
+                # aborting and passing -Disc 2.
+                $discInput = "$(Read-Host "Disc number (Enter = $Disc)")".Trim()
+                if ($discInput -match '^\d+$' -and [int]$discInput -ge 1) { $Disc = [int]$discInput }
                 $discoveryChoice = 'Y'
             }
             'A' {
@@ -3173,7 +3402,22 @@ if ($Series -and -not $script:IsGenreSeries) {
         } elseif ($suggestedStart) {
             Write-Host "  Earlier discs already hold episodes up to E$("{0:D2}" -f ($suggestedStart - 1)) - press Enter to start at E$("{0:D2}" -f $suggestedStart)." -ForegroundColor Gray
         } else {
-            Write-Host "  No numbered episodes found on earlier discs in $previewSeasonDir - type the number." -ForegroundColor Gray
+            # Earlier discs that exist but are not numbered yet: still ripping / encoding in
+            # the staging folder, or ripped without a season (<Series>\Disc1)
+            $stagingBase = Join-Path $script:Config_TempRoot $safeTitle
+            $earlier = @(Get-EarlierSeriesDiscFolders -Disc $Disc -Roots @(
+                $previewSeasonDir, $previewBaseDir, $stagingBase,
+                $(if ($Season -gt 0) { Join-Path $stagingBase "Season$Season" })))
+            if ($earlier.Count -gt 0) {
+                Write-Host "  Earlier disc(s) found but not numbered yet (still ripping or encoding?):" -ForegroundColor Gray
+                foreach ($e in $earlier) { Write-Host "    Disc $($e.Disc): $($e.Path)" -ForegroundColor DarkGray }
+                # No default: guessing "one episode per disc" gave Fred Dibnah (two per disc)
+                # E02 / E03 / E04 twice each, 2026-11-29
+                Write-Host "  Type the number: 1 + the episodes on Discs 1-$($Disc - 1) (a disc can hold several)." -ForegroundColor Gray
+                Write-Host "  Checked again when this disc is renamed: if earlier discs by then reach that number, it moves on after them." -ForegroundColor DarkGray
+            } else {
+                Write-Host "  No earlier discs found in $previewSeasonDir - type the number." -ForegroundColor Gray
+            }
         }
         $StartEpisode = Read-StartEpisode -Disc $Disc -Suggested $suggestedStart
         $script:StartEpisodeExplicit = $true
@@ -3517,12 +3761,12 @@ function ConvertFrom-MakeMkvProgressLine {
     return $null
 }
 
-# Short human-readable duration: "45s", "12m 03s", "1h 05m"
+# Short human-readable duration, no seconds: "<1m", "12m", "1h 05m"
 function Format-RipDuration {
     param([TimeSpan]$Span)
     if ($Span.TotalHours -ge 1) { return ("{0}h {1:00}m" -f [int][math]::Floor($Span.TotalHours), $Span.Minutes) }
-    if ($Span.TotalMinutes -ge 1) { return ("{0}m {1:00}s" -f [int][math]::Floor($Span.TotalMinutes), $Span.Seconds) }
-    return ("{0}s" -f [int][math]::Floor($Span.TotalSeconds))
+    if ($Span.TotalMinutes -ge 1) { return ("{0}m" -f [int][math]::Floor($Span.TotalMinutes)) }
+    return '<1m'
 }
 
 # Linear ETA from elapsed time and overall percent. $null until there's enough to go on.
@@ -3530,6 +3774,21 @@ function Get-RipEta {
     param([TimeSpan]$Elapsed, [int]$TotalPercent)
     if ($TotalPercent -lt 1 -or $TotalPercent -ge 100) { return $null }
     return [TimeSpan]::FromSeconds($Elapsed.TotalSeconds * (100 - $TotalPercent) / $TotalPercent)
+}
+
+# Time left plus the finish time on a 24-hour local clock, no seconds:
+# "~35m | will finish at about 14:32", "~1h 05m | will finish at about 01:10".
+# A finish on a later day says so: "~40m | will finish at about 00:15 tomorrow".
+function Format-RipEtaText {
+    param([TimeSpan]$Remaining, [datetime]$Now = (Get-Date))
+    $finish = $Now + $Remaining
+    $clock = $finish.ToString('HH:mm')
+    $days = ($finish.Date - $Now.Date).Days
+    if ($days -eq 1) { $clock += ' tomorrow' } elseif ($days -gt 1) { $clock += " in $days days" }
+    $mins = [int][math]::Ceiling($Remaining.TotalMinutes)
+    $left = if ($Remaining.TotalMinutes -lt 1) { '<1m' } elseif ($mins -ge 60) { "{0}h {1:00}m" -f [int][math]::Floor($mins / 60), ($mins % 60) } else { "${mins}m" }
+    $approx = if ($left -eq '<1m') { '' } else { '~' }
+    return "$approx$left | will finish at about $clock"
 }
 
 function Stop-WithError {
@@ -3849,6 +4108,7 @@ $wasKilledForAuth = $false
 $progressStartTime = $null
 $lastProgressKey = ""
 $lastMilestone = 0
+$ripEtaText = "calculating..."
 $mkvOperation = ""
 $mkvAction = ""
 $script:RipBarShown = $false
@@ -3888,6 +4148,7 @@ while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
                 $progressStartTime = $null
                 $lastProgressKey = ""
                 $lastMilestone = 0
+                $ripEtaText = "calculating..."
                 Hide-RipProgressBar
                 Write-Host "  $line" -ForegroundColor Cyan
             }
@@ -3905,18 +4166,23 @@ while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
         if ($progressKey -ne $lastProgressKey) {
             $lastProgressKey = $progressKey
             $elapsed = (Get-Date) - $progressStartTime
-            $eta = Get-RipEta -Elapsed $elapsed -TotalPercent $mkvProgress.Total
-            $etaText = if ($eta) { Format-RipDuration $eta } else { "calculating..." }
+            # Time left and finish time are worked out once per 10% block, not on every
+            # progress line, so they hold still in between.
+            $milestone = [int]([math]::Floor($mkvProgress.Total / 10) * 10)
+            $newBlock = $milestone -gt $lastMilestone -and $milestone -lt 100
+            if ($newBlock) {
+                $eta = Get-RipEta -Elapsed $elapsed -TotalPercent $mkvProgress.Total
+                if ($eta) { $ripEtaText = Format-RipEtaText -Remaining $eta }
+            }
             $activity = if ($mkvOperation) { "MakeMKV - $mkvOperation" } else { "MakeMKV" }
             Write-Progress -Id 1 -Activity $activity `
-                -Status "Total $($mkvProgress.Total)% | Elapsed $(Format-RipDuration $elapsed) | ETA $etaText" `
+                -Status "Total $($mkvProgress.Total)% | Elapsed $(Format-RipDuration $elapsed) | Left $ripEtaText" `
                 -PercentComplete ([math]::Min(100, $mkvProgress.Total)) `
                 -CurrentOperation "Current title $($mkvProgress.Current)%$(if ($mkvAction) { " - $mkvAction" })"
             $script:RipBarShown = $true
-            $milestone = [int]([math]::Floor($mkvProgress.Total / 10) * 10)
-            if ($milestone -gt $lastMilestone -and $milestone -lt 100) {
+            if ($newBlock) {
                 $lastMilestone = $milestone
-                $milestoneText = "MakeMKV $milestone% complete - elapsed $(Format-RipDuration $elapsed), ETA ~$etaText"
+                $milestoneText = "MakeMKV $milestone% complete - elapsed $(Format-RipDuration $elapsed), left $ripEtaText"
                 Hide-RipProgressBar
                 Write-Host "  [$(Get-Date -Format 'HH:mm:ss')] $milestoneText" -ForegroundColor Green
                 Write-Log $milestoneText

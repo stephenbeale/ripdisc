@@ -11,6 +11,8 @@ echo  and help you install anything that's missing.
 echo.
 pause
 
+powershell -ExecutionPolicy Bypass -NoProfile -Command "Get-ChildItem -LiteralPath '%~dp0' -Recurse -Include *.ps1,*.psm1 -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue"
+
 powershell -ExecutionPolicy Bypass -NoProfile -File "%~dp0setup.ps1"
 
 echo.
