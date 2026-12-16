@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-16 - End Screen: Share With a Friend
+
+### Added
+- The end screen (`Show-CoffeeBadge` in rip-disc.ps1 and continue-rip.ps1) has a "Share ripdisc with a friend" section just before the last coffee box. In Windows Terminal or the VS Code terminal, ">> Email a friend about ripdisc" is a Ctrl+clickable link (OSC 8, via the existing `Format-TerminalLink`) to a `mailto:` that opens a new message in the default email app with the subject "Free DVD/Blu-ray/CD ripping tool for media server that I've been using" and a body pointing at the GitHub page and its video tutorial, ending "All the best,". The link has no recipient: the user adds the friend's address. In a console without hyperlinks (the old conhost window) the repo URL is shown to pass on instead, since the full mailto link is far wider than the box. New `Get-ShareEmailUri` builds the link.
+- New `tests/Test-ShareEmailLink.ps1` (26/26 in pwsh 7.4.6 on Linux): the link decodes to the agreed subject and body in both scripts; every end-screen line stays 72 columns with and without hyperlinks; the section sits before the last coffee.
+
+**Testing status:** rendered in pwsh on Linux only. **Not yet seen in Windows Terminal: the Ctrl+click opening the email app is unconfirmed** (Windows Terminal should hand `mailto:` to the default mail app; check once on a real run).
+
 ## 2026-12-15 - Simple Windows App (RipDiscGui.exe)
 
 ### Added
