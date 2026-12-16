@@ -358,7 +358,8 @@ try {
     $again = Invoke-SeriesEpisodeRename -Directory $discDir -Title '30 Rock' -Season 1 -DiscDbDisc $lookup.Disc -ReadInput (New-InputQueue @('')) -GetDuration $getDuration 6>$null
     Assert-Equal 0 $again.Renamed 're-running organize leaves the named extra alone'
 
-    $discDir2 = Join-Path $tempRoot 'Series\30 Rock\Season 1\Disc9'
+    # Own series folder: beside Disc2 (E07-E10) the earlier-disc rule would rightly start at E11
+    $discDir2 = Join-Path $tempRoot 'Series\30 Rock fallback\Season 1\Disc9'
     New-Item -ItemType Directory -Path $discDir2 -Force | Out-Null
     'title_t00.mp4', 'title_t01.mp4' | ForEach-Object { Set-Content -Path (Join-Path $discDir2 $_) -Value $_ }
     $durations2 = @{ 'title_t00.mp4' = 2700; 'title_t01.mp4' = 2650 }

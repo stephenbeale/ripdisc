@@ -135,6 +135,20 @@ That's it. Insert a disc, run the script, and it handles ripping, encoding, and 
 
 Run `.\setup.ps1` directly instead of the bat file. Or skip setup entirely — the scripts auto-detect tool locations and fall back to sensible defaults.
 
+### Troubleshooting: "... is not digitally signed. You cannot run this script ..."
+
+Files downloaded from GitHub as a ZIP get tagged by Windows as "from the internet," and PowerShell refuses to run them like that under the common `RemoteSigned` policy. `Start.bat` and `setup.ps1` both clear this automatically, so following the steps above you shouldn't see it — but if you skipped setup entirely and ran `.\rip-disc.ps1` straight away, fix it once with:
+
+```powershell
+Get-ChildItem -Recurse -Include *.ps1,*.psm1 | Unblock-File
+```
+
+Or, to run a single command without unblocking anything:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\rip-disc.ps1 -title "The Matrix"
+```
+
 ### C# Version
 
 ```bash
@@ -219,6 +233,10 @@ Both versions use the same command-line parameters:
 -genre <string>         Any other genre folder: -genre Basketball outputs to Basketball\<Title>.
                         An unknown switch such as -Basketball asks whether to use it as
                         this; answering N rips into the standard DVDs/Bluray folder
+-ripAudio               Audio CD: skip every question and hand a free audio CD drive straight
+                        to rip-audio.ps1 (the ripaudio checkout beside this one), as [R] at
+                        the music library offer does. -drive picks the drive; -outputDrive is
+                        passed on (PowerShell version only)
 -year <YYYY>            Year in the movie / genre-film folder name: "Slow Dance (2014)"
                         (see Movie folder naming; series folders are unchanged)
 -startEpisode <int>     Starting episode number for series (default: 1). For plain -series
@@ -325,6 +343,13 @@ script falls back to querying Windows for the same drive letter before giving up
 **Rip special features (disc 2):**
 ```powershell
 .\rip-disc.ps1 -title "The Matrix" -disc 2
+```
+
+**Rip an audio CD with ripaudio (no questions):**
+```powershell
+.ip-disc.ps1 -RipAudio -OutputDrive F
+# same as: cd ..ipaudio; .ip-audio.ps1 -Drive D -OutputDrive F
+# without -Drive, a free drive holding an audio CD is picked (never one being ripped)
 ```
 
 **Rip a TV series:**
@@ -809,7 +834,6 @@ Remove-Item 'C:\Video\recovery_{title}_*.ps1' -Force
 
 ## Additional Tools
 
-- **series-cleanup.ps1** - Utility for cleaning up series naming
 - **rename-series.ps1** - Renames series that are ALREADY ripped on disk; dry run by default, `-Apply` to rename. Full usage in [rename-series.ps1](#rename-seriesps1-rename-series-already-ripped-on-disk) below.
 - **continue-rip.ps1** - Resume failed rips from a specific step
 - **undo-rename.ps1** - Reverses a plain `-Series` rename using the Disc folder's `rename-manifest.csv` (see [TV series episode naming](#tv-series-episode-naming--series) above). A copy is placed in every Disc folder automatically; the repo-root copy takes an explicit `-ManifestPath`
@@ -915,7 +939,6 @@ ripdisc/
 ├── SeriesRetroRename.ps1  # Folder discovery/orchestration for rename-series.ps1 (dot-sourced)
 ├── undo-rename.ps1        # Reverses a -Series rename from a rename-manifest.csv
 ├── watch-drives.ps1       # Opens rip-disc.ps1 in a new window when a disc is inserted
-├── series-cleanup.ps1     # Series cleanup utility
 ├── CHANGELOG.md           # Release history
 ├── Roadmap.md             # Open feature requests and backlog
 ├── CLAUDE.md              # Development notes

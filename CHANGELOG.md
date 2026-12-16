@@ -9,6 +9,98 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - Picking `[3] Continue with existing files` at the "Directory already exists" prompt skipped the MakeMKV rip and the eject with it, so the disc stayed in the drive. The eject now runs after Step 1 either way (still not with `-NoEject`, and not when the drive is empty). tests/Test-EjectAfterSkip.ps1 6/6.
 
+## 2026-12-01 - `-Series 4` Asks Whether 4 Is the Season
+
+### Fixed
+- `rip-disc.ps1 -Series 4` put the 4 in `-title` (`-Series` takes no value), so the rip went to `F:\Series\4` as `4-S01-E01.mp4` and no title was looked up. A one- or two-digit title with `-Series` now asks first, before the drive prompts: `[S] Season 4, find the title from the disc` (Enter) / `[T] Keep "4" as the title` (for shows like *24*) / `[A] Abort`. With `-Season` already given, the first option is `[F] Find the title from the disc`. New `Resolve-NumericSeriesTitle` in Load-Config.ps1; tests/Test-NumericSeriesTitle.ps1 14/14.
+
+## 2026-12-16 - End Screen: Flyweight Wording
+
+### Changed
+- The Flyweight line on the end screen now reads "Cut, annotate and export videos, ideal for YouTube, Shorts, TikTok" over two rows (it said "YouTube videos"); its link moves down one row. A "|" in a tool one-liner now splits it over two rows. Every end-screen row is still 72 columns (checked in Windows PowerShell and pwsh).
+
+## 2026-12-16 - End Screen: Share With a Friend
+
+### Added
+- The end screen (`Show-CoffeeBadge` in rip-disc.ps1 and continue-rip.ps1) has a "Share ripdisc with a friend" section just before the last coffee box. In Windows Terminal or the VS Code terminal, ">> Email a friend about ripdisc" is a Ctrl+clickable link (OSC 8, via the existing `Format-TerminalLink`) to a `mailto:` that opens a new message in the default email app with the subject "Free DVD/Blu-ray/CD ripping tool for media server that I've been using" and a body pointing at the GitHub page and its video tutorial, ending "All the best,". The link has no recipient: the user adds the friend's address. In a console without hyperlinks (the old conhost window) the repo URL is shown to pass on instead, since the full mailto link is far wider than the box. New `Get-ShareEmailUri` builds the link.
+- New `tests/Test-ShareEmailLink.ps1` (26/26 in pwsh 7.4.6 on Linux): the link decodes to the agreed subject and body in both scripts; every end-screen line stays 72 columns with and without hyperlinks; the section sits before the last coffee.
+
+**Testing status:** rendered in pwsh on Linux only. **Not yet seen in Windows Terminal: the Ctrl+click opening the email app is unconfirmed** (Windows Terminal should hand `mailto:` to the default mail app; check once on a real run).
+
+## 2026-12-15 - Simple Windows App (RipDiscGui.exe)
+
+### Added
+- New `RipDisc.WinForms` project builds `RipDiscGui.exe`: a window over the same C# pipeline as `RipDisc.exe`. Fields for title, TV series + season, disc number, disc drive and output drive (listed from Windows with disc label / free space), Queue and Blu-ray options; Start rip, Cancel (stops MakeMKV/HandBrake through the pipeline's CancellationToken), Process queue and Open logs; a coloured log of everything the pipeline and the tools print. Pipeline questions open a Yes/No or pick-list dialog; a closed dialog or window is never taken as yes. Closing the window mid-rip asks, then cancels cleanly before closing.
+- The title is filled from the disc's volume label (new `DiscLabel` in RipDisc.Core, a port of `Clean-DiscName` in rip-disc.ps1) when the window opens, when another drive is picked and when a disc is inserted or ejected. A typed title is never replaced automatically; the **From disc** button always fills. `S2D3` / `Season 2 Disc 3` labels tick TV series and set season and disc. Generic labels (Audio CD, DVD_VIDEO, BDROM, ...) are ignored. Unlike the PowerShell version, separate `S1` / `D2` tokens are also removed ("SILICON VALLEY S1 D2" -> "Silicon Valley"). Labels are read off the UI thread with a 3 s limit, so a drive busy with another rip shows "(busy, not answering)"; MakeMKV is never asked.
+- Same feature set as `RipDisc.exe`: none of the PowerShell-only features (title discovery, series episode naming, music-CD offer, resume).
+
+**Testing status:** builds with 0 warnings; C# tests 79/79 (16 new `DiscLabelTests`). The window was opened and screenshotted on this machine: real disc `DIRE_STRAITS` in D: filled the title "Dire Straits". **No rip started from the app yet; disc insert/eject refresh not seen live.**
+
+## 2026-12-07 - Unblock Downloaded Scripts on First Run
+
+### Fixed
+- Reported bug (a YouTube viewer, replying to the project's own video): ripping worked through `setup.ps1` fine, but running `.\rip-disc.ps1` directly later failed with `... is not digitally signed. You cannot run this script on the current system.` A file downloaded from GitHub as a ZIP carries Windows' "Mark of the Web" (`Zone.Identifier`), which every file in the ZIP inherits on extraction, and PowerShell refuses to load a blocked, unsigned script under the common `RemoteSigned` policy. `Start.bat` already ran `setup.ps1` itself under `-ExecutionPolicy Bypass`, which sidesteps the block for that one process, but nothing unblocked the *other* scripts (`rip-disc.ps1`, `continue-rip.ps1`, etc.) before the user tried to run them directly, as step 3 of the README's own Getting Started flow says to do.
+- Fix: `Start.bat` now runs `Get-ChildItem -Recurse -Include *.ps1,*.psm1 | Unblock-File` (under `-ExecutionPolicy Bypass`, so it isn't itself blocked by policy) before launching `setup.ps1`, clearing every script in the folder up front. `setup.ps1` does the same for itself (non-fatal `try`/`catch` - e.g. a read-only or network volume without ADS support), covering the README's "Already familiar with PowerShell? Run `.\setup.ps1` directly" shortcut too.
+- Not fixed by this (same root cause, no code path to fix it from): the README's "Or skip setup entirely" shortcut, where a user runs `.\rip-disc.ps1` as their very first action with no unblocking having happened at all. New README "Troubleshooting" subsection under Getting Started documents the exact error text (so it's findable by search) and gives the one-line manual fix (`Get-ChildItem -Recurse -Include *.ps1,*.psm1 | Unblock-File`) plus the `-ExecutionPolicy Bypass` one-off alternative.
+- New `tests/Test-UnblockOnFirstRun.ps1`: extracts the real `try`/`catch` block from `setup.ps1` via the PowerShell parser and runs it against a throwaway temp directory (never the repo itself) to confirm it doesn't halt the caller even where `Unblock-File` itself isn't supported (confirmed live: it throws "The cmdlet does not support Linux" on this non-Windows test host, and the `try`/`catch` swallows it as designed) and that the `*.ps1`/`*.psm1` glob matches only script files; checks `Start.bat` unblocks before launching `setup.ps1`, not after; checks `README.md` documents both the exact error text and the fallback fix.
+
+**Testing status:** `pwsh` 7.4.6 (Linux). `Parser::ParseFile` - 0 errors on `setup.ps1` (also spot-checked `rip-disc.ps1`, `continue-rip.ps1`, `Load-Config.ps1`, unaffected). New test 13/13. Full suite run before and after (via `git stash`) on this same host: identical 11 pre-existing failures both times, all Windows-only environment gaps (registry drives, `$env:LOCALAPPDATA`, spawning `powershell.exe`) unrelated to this change - nothing newly broken. **Not exercised on real Windows** - `Unblock-File`/`Zone.Identifier` is an NTFS/Windows-only mechanism this sandbox cannot reproduce at all (confirmed: the cmdlet just refuses to run here). The real confirmation is a fresh Windows machine: download the ZIP from GitHub (not `git clone`, which doesn't set the Mark of the Web), extract it, double-click `Start.bat`, then open a **new** plain PowerShell window and run `.\rip-disc.ps1` directly - it should no longer show the "not digitally signed" error.
+
+## 2026-12-06 - -RipAudio: Straight to rip-audio.ps1
+
+### Added
+- `rip-disc.ps1 -RipAudio [-OutputDrive F] [-Drive G]` skips the output drive, library and music offer questions and hands an audio CD drive straight to rip-audio.ps1, as `f`, `5`, `r` at those prompts did. Without `-Drive` it picks like the music offer: a free "Audio CD" drive first (the default drive first), never a drive being ripped by MakeMKV or ripaudio; with every drive busy it stops and says so. `-Drive` naming a busy drive is refused. No MakeMKV query and no disc read. `-OutputDrive` is passed on; without it ripaudio decides. The busy-drive lookup is now shared with the music offer (`Get-MusicDriveState`); new `Resolve-RipAudioDrive`. Checked live with ripaudio ripping D: and G:: both busy, nothing handed over, ~3 s. Test-AutoVideoDrive 113/113.
+
+## 2026-12-05 - Series Rename Names Missing Episode Numbers
+
+### Added
+- When every file in a disc folder already has its final `S##-E##` name but numbers are missing (E01 deleted by hand, E02-E07 left), the `-Series` rename and `rename-series.ps1` now say `Missing: E01 (the named files run E02-E07)` and point at `rename-series.ps1 -Renumber` instead of just "No files to rename". Nothing is renamed by the hint. A later disc whose earlier discs are not renamed does not count E01-E04 as missing. New `Get-SeriesEpisodeGaps`; Test-SeriesEpisodeRename 188/188.
+
+## 2026-12-05 - Music Library Offer Skips the Drive Being Ripped
+
+### Fixed
+- **Music library picked during a DVD rip offered the drive being ripped.** Real run: Death Rides a Horse ripping D:, audio CD in G:. The offer said "drives are not checked here" and [R] handed D: to rip-audio.ps1, which warned that D: held DEATH_RIDES. The offer now marks busy drives without asking MakeMKV: the running rip's drive from its log or volume label (`Get-MakeMkvBusyDrives`), plus cyanrip and rip-audio claims. New `Select-MusicOfferDrive` picks a free "Audio CD" drive first (the default drive first). MakeMKV never rips an audio CD, so this holds even when a rip's drive cannot be told. Otherwise it picks a free drive, never a busy one; with every drive busy there is no [R]. Checked live with the rip running: D: found busy from its log, G: offered, ~1 s. Seen working on a real run. Test-AutoVideoDrive 101/101; full suite 26 files pass in Windows PowerShell (in pwsh the existing Test-SeriesEpisodeRename failure remains).
+
+## 2026-12-05 - Rip ETA: Finish Time on a 24-Hour Clock, Updated Every 10%
+
+### Changed
+- While MakeMKV rips, the bar and the 10% milestone lines show the time left and the local finish time on a 24-hour clock, no seconds: `Left ~35m | will finish at about 14:32` (was `ETA 28m 13s`, counting down every second). A finish after midnight reads `will finish at about 00:15 tomorrow`.
+- The time left and finish time are worked out once per 10% block (at each milestone line) and stay as they are in between; before the first 10% the bar says `Left calculating...`.
+- Elapsed time on the bar and milestone lines, and the "MakeMKV took" duration, drop seconds: `14m`, `1h 05m`, `<1m` (was `14m 05s`). New `Format-RipEtaText`.
+
+## 2026-12-05 - End Screen: Waffley Removed From the Other-Tools List
+
+### Changed
+- The "More free tools by me" section of the end-of-run box (`rip-disc.ps1` and `continue-rip.ps1`) no longer lists Waffley. It now shows ripaudio and Flyweight. The box is still 72 columns and every row is the same width in Windows PowerShell 5.1 and pwsh.
+
+## 2026-12-05 - series-cleanup.ps1 Retired
+
+### Removed
+- `series-cleanup.ps1`, from the first commit. It only handled disc folders named like `Show-S01 D01` with the season in the folder name, and renamed every mp4 in the season folder to a bare `S01E01.mp4` without asking, a manifest or an undo: on a folder that was already tidy (titled `S01E01 - <title>` files with Jellyfin artwork) it would have dropped the episode titles and left the artwork unmatched. Use `rename-series.ps1` (dry run by default, manifest and `undo-rename.ps1`).
+## 2026-12-01 - A Drive Being Read No Longer Hides the Others
+
+### Fixed
+- With MakeMKV retrying unreadable sectors on D:, the one Windows query for all optical drives (`Win32_LogicalDisk`) timed out three times running, so a second run said "D: is busy with another rip, and no other drive holds a DVD or Blu-ray" with Extras Disc 2 in G:. `Get-OpticalDriveMedia` now asks each drive on its own, in parallel, with a 4 s limit (G: answered in 0.15 s); a drive that does not answer in time counts as holding a disc. Live: both drives found with their labels, ~0.2 s per call after a one-off ~2.7 s first call. Test-NoDiscGuard 37/37.
+
+## 2026-11-29 - Find a DVD in Another Drive While One Is Ripping
+
+### Fixed
+- **A second disc of a series could not be set up properly, and could reuse an episode number.** Real run: Fred Dibnah Disc 1 ripping in D:, Disc 2 (one episode per disc) in G:. (1) `[E] Edit` at "Discovered Metadata" never asked for the disc number. Its "TV series? (y/N)" also turned Series off on Enter, even when the pick was already a TV series. It now asks series (Enter keeps the current answer), season (Enter keeps it) and disc number (Enter keeps it). (2) The Disc 2 start-episode question looked only in the final `Season N` folder, so with Disc 1 still encoding in `C:\Video` it said "type the number" with no hint, and the user typed 1. New `Get-EarlierSeriesDiscFolders` (SeriesEpisodes.ps1) also looks in the series folder and the staging folders. When earlier discs are found but not yet numbered, it lists them and asks for the number with no default. A "one episode per disc" default was tried and dropped: Fred Dibnah has two episodes per disc, and guessing E02 / E03 / E04 for Discs 2-4 gave each of those numbers twice. (3) New `Get-SeriesEarlierDiscMaxEpisode`: at rename time a disc starts after the highest episode on any LOWER-numbered disc of the season. The title matches with or without a trailing " (YYYY)", because Disc 1 was named "Title" and the later discs "Title (2006)". So a wrong start number moves on instead of repeating an earlier disc's numbers. This is printed and logged. Later discs never push an earlier one. A first version reserved every sibling disc's numbers, and rename-series then moved Disc 1's E02 to E06 because Disc 2 held a wrong E02.
+- (Fred Dibnah Discs 1-4 were renumbered by hand to E01-E08. TVmaze lists 12 episodes of 30 min, so two more discs are to come.)
+
+### Added
+- **`rename-series.ps1 -Renumber`** numbers every episode again, in disc order, including files already named `<Title>[ (YYYY)]-S##-E##`. It ignores the numbers in their names, so it fixes discs that repeat each other's numbers. Each disc starts after the previous disc's planned episodes, never after numbers read from disk. Files already right show as "unchanged" (grey, not in the manifest). When new names overlap current ones in a folder (E02 -> E03 while E03 -> E04), every file goes through a temporary name `<name>.renumber-<stamp>.tmp`. Both steps are manifest rows, so `undo-rename.ps1` walks back through them for any shuffle. Extras are left alone. Tested on a copy of the broken Fred Dibnah layout: apply gives E01-E08, a second run finds all 8 unchanged, and every folder's undo restores the original names. On the real folder (already fixed by hand), the preview shows all 8 unchanged. Test-SeriesRetroRename 166/166 (powershell.exe and pwsh).
+- Test-SeriesEpisodeRename 179/179 in Windows PowerShell (new tests: two episodes per disc, title with/without year, a later disc does not count). Test-TheDiscDbLookup's fallback case moved to its own folder, because beside Disc2 (E07-E10) the new rule rightly starts at E11. In pwsh, "overrides from the edit prompt always win" fails, and it fails on the code before this change too. Full suite 26 files pass.
+- **A DVD in G: was not seen while D: was ripping.** Real run: Fred Dibnah ripping in D:, a DVD in G: (open in File Explorer), and the run said "D: is busy with another rip, and no other drive holds a DVD or Blu-ray to start." `Win32_CDROMDrive` asks every drive's hardware and waits behind the drive MakeMKV is using. With D: mid-rip it took 13-25 s, so every 5 s call timed out. The drive list came back empty, and the earlier "anything to rip?" check gave up without saying so. New `Get-OpticalDriveMedia` (Load-Config.ps1) lists every optical drive in one `Win32_LogicalDisk` (DriveType 5) call, about 0.3-0.5 s even mid-rip. It returns the same Drive / MediaLoaded / VolumeName fields, and a drive with no disc has no size. `Get-WindowsOpticalDrives`, `Get-DiscVolumeLabel`, `Test-DriveMediaLoaded` and `Get-FreeDiscSummary` now use it. setup.ps1 keeps `Win32_CDROMDrive` (it needs drive model names and never runs mid-rip).
+- Checked live with D: ripping, in Windows PowerShell 5.1 and pwsh: both drives listed in under 0.5 s, D: marked busy from the rip log, G: picked as the next drive (DVD-Video), summary Loaded 2 / Busy 1 / Free 1. Test-NoDiscGuard 33/33 (8 new; the last one fails on the old code); full suite 26 files pass.
+
+## 2026-11-27 - Stop When the Drive Is Empty
+
+### Fixed
+- **An empty drive went on to title searches.** Real run: no disc in D:, but MakeMKV still listed the drive (it lists drives, not discs), its scan found 0 titles ("Could not parse disc info"), and auto-discovery offered "Search again". A new NO DISC GUARD after the audio CD guard (before discovery, also with `-title`) runs `Get-DriveDiscState`. If Windows reads a disc, it carries on. If Windows says no media is loaded (`Win32_CDROMDrive.MediaLoaded`), it shows "No disc in D: - nothing to rip" with `[R] Retry` / Enter to stop. Otherwise it waits up to 15 s for a disc still spinning up, then shows "Windows cannot read the disc" with `[R] Retry`, `[C] Carry on anyway (let MakeMKV try)` / Enter to stop. Same `-DriveIndex` caveat as the audio CD guard (only when the letter can be trusted).
+- **Nothing to rip is now found before the first question.** The same evening a second run asked for the output drive and library, then said "D: is busy with another rip, and no other drive holds a DVD or Blu-ray". A new check runs before the output drive prompt (`Get-FreeDiscSummary` / `Get-NothingToRipMessage` in Load-Config.ps1, Windows only, about 1.5 s, no disc is read). It counts the drives holding a disc, minus the rips running (makemkvcon `mkv` processes, cyanrip drives, live rip-audio.ps1 claims). With nothing free it shows "No disc in any drive - nothing to rip." or "Every disc in a drive (D:) is already being ripped (1 rip running) - nothing new to rip." with `[R] Retry` / Enter to stop. If Windows cannot be asked, the run carries on as before. `RIPDISC_SKIP_DISC_CHECK=1` turns the check off (Test-OutputDriveAndGenre sets it for its real-script runs).
+- tests/Test-NoDiscGuard.ps1 25/25 (Windows PowerShell and pwsh); full suite 26 files pass. Checked live: with The Girl With All the Gifts ripping in D: and no other disc, the summary is Loaded 1, Busy 1, Free 0 and gives the "already being ripped" message; the D: disc reads `ok` for the per-drive guard.
+
 ## 2026-11-27 - Music Offer Skips Drives a ripaudio Window Has Just Picked
 
 ### Fixed
