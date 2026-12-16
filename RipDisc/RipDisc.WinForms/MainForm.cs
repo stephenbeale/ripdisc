@@ -31,9 +31,25 @@ public class MainForm : Form
     private readonly RichTextBox _log = new()
     {
         Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.FromArgb(24, 24, 24),
-        ForeColor = Color.Gainsboro, Font = new Font("Consolas", 9.5f), WordWrap = false,
+        ForeColor = Color.Gainsboro, Font = new Font("Consolas", 11f), WordWrap = false,
         BorderStyle = BorderStyle.None
     };
+
+    private readonly ProgressBar _progressBar = new() { Dock = DockStyle.Fill, Style = ProgressBarStyle.Continuous, Maximum = 1000, Height = 22 };
+    private readonly Label _progressText = new()
+    {
+        Dock = DockStyle.Top, AutoSize = false, Height = 26, TextAlign = ContentAlignment.MiddleLeft,
+        Font = new Font("Segoe UI", 10.5f), Text = ""
+    };
+    private Panel _progressPanel = null!;
+
+    // Progress state for the current run: when each tool started, and which encode is running
+    private ProgressTool? _progressTool;
+    private DateTime _progressToolStarted;
+    private int _encodeFile = 1;
+    private int _encodeFiles = 1;
+    private static readonly System.Text.RegularExpressions.Regex EncodeFileLine =
+        new(@"Encoding file (\d+) of (\d+)", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private readonly ToolStripStatusLabel _statusLabel = new() { Text = "Ready", Spring = true, TextAlign = ContentAlignment.MiddleLeft };
 
@@ -114,10 +130,18 @@ public class MainForm : Form
         var logPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 0) };
         logPanel.Controls.Add(_log);
 
+        // Progress bar with a line of text above it; shown only while a rip or encode runs
+        _progressPanel = new Panel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(10, 0, 10, 8), Visible = false };
+        var barHolder = new Panel { Dock = DockStyle.Top, Height = 22 };
+        barHolder.Controls.Add(_progressBar);
+        _progressPanel.Controls.Add(barHolder);
+        _progressPanel.Controls.Add(_progressText);
+
         var status = new StatusStrip();
         status.Items.Add(_statusLabel);
 
         Controls.Add(logPanel);
+        Controls.Add(_progressPanel);
         Controls.Add(buttons);
         Controls.Add(fields);
         Controls.Add(status);
@@ -413,6 +437,7 @@ public class MainForm : Form
             return;
 
         _log.Clear();
+        ResetProgress();
         SetRunning(true);
         _statusLabel.Text = description + "...";
         _cancellation = new CancellationTokenSource();
@@ -439,6 +464,7 @@ public class MainForm : Form
             return;
 
         SetRunning(false);
+        _progressPanel.Visible = false;
         _statusLabel.Text = result switch
         {
             RipResult.Success => "Finished",
@@ -493,8 +519,60 @@ public class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    private void ResetProgress()
+    {
+        _progressTool = null;
+        _encodeFile = 1;
+        _encodeFiles = 1;
+        _progressBar.Value = 0;
+        _progressText.Text = "";
+        _progressPanel.Visible = false;
+    }
+
+    /// <summary>
+    /// Moves the progress bar. MakeMKV: the whole disc, time left estimated from the time so
+    /// far. HandBrake: across all files ("file 2 of 5"), with HandBrake's own estimate for
+    /// the current file.
+    /// </summary>
+    internal void ShowToolProgress(ToolProgressUpdate update)
+    {
+        if (_progressTool != update.Tool)
+        {
+            _progressTool = update.Tool;
+            _progressToolStarted = DateTime.Now;
+        }
+
+        double overall;
+        string text;
+        if (update.Tool == ProgressTool.MakeMkv)
+        {
+            overall = update.Percent;
+            var left = ToolProgress.EstimateRemaining(DateTime.Now - _progressToolStarted, update.Percent);
+            text = $"Ripping the disc (MakeMKV): {update.Percent:0}%" + (left is { } l ? $" - about {ToolProgress.FormatDuration(l)} left" : "");
+        }
+        else
+        {
+            var files = Math.Max(1, _encodeFiles);
+            var file = Math.Min(Math.Max(1, _encodeFile), files);
+            overall = ((file - 1) + update.Percent / 100.0) / files * 100.0;
+            text = (files > 1 ? $"Encoding file {file} of {files} (HandBrake): " : "Encoding (HandBrake): ") + $"{update.Percent:0}%"
+                + (update.Eta is { } eta ? $" - about {ToolProgress.FormatDuration(eta)} left for this file" : "");
+        }
+
+        _progressBar.Value = (int)Math.Round(Math.Max(0, Math.Min(100, overall)) * 10);
+        _progressText.Text = text;
+        _progressPanel.Visible = true;
+    }
+
     internal void AppendLog(string message, MessageKind kind)
     {
+        var encodeLine = EncodeFileLine.Match(message);
+        if (encodeLine.Success)
+        {
+            _encodeFile = int.Parse(encodeLine.Groups[1].Value);
+            _encodeFiles = int.Parse(encodeLine.Groups[2].Value);
+        }
+
         if (_log.TextLength > MaxLogChars)
         {
             _log.Select(0, _log.TextLength / 2);

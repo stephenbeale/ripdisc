@@ -7,10 +7,26 @@ public class ConsoleRipUI : IRipUI
 {
     private readonly object _consoleLock = new();
 
+    // A progress line is redrawn in place (\r) rather than printed thousands of times;
+    // the next ordinary line starts on a fresh row.
+    private bool _progressShown;
+    private string? _lastProgressText;
+
+    private void EndProgressLine()
+    {
+        if (_progressShown)
+        {
+            Console.WriteLine();
+            _progressShown = false;
+            _lastProgressText = null;
+        }
+    }
+
     public void Write(string message, MessageKind kind = MessageKind.Info)
     {
         lock (_consoleLock)
         {
+            EndProgressLine();
             switch (kind)
             {
                 case MessageKind.Header: ConsoleHelper.WriteHeader(message); break;
@@ -25,8 +41,24 @@ public class ConsoleRipUI : IRipUI
 
     public void WriteProcessOutput(string line)
     {
+        var progress = ToolProgress.Parse(line);
         lock (_consoleLock)
-            Console.WriteLine(line);
+        {
+            if (progress == null)
+            {
+                EndProgressLine();
+                Console.WriteLine(line);
+                return;
+            }
+            var text = progress.Tool == ProgressTool.MakeMkv
+                ? $"  MakeMKV: {progress.Percent:0}%"
+                : $"  HandBrake: {progress.Percent:0}%" + (progress.Eta is { } eta ? $" - about {ToolProgress.FormatDuration(eta)} left" : "");
+            if (text == _lastProgressText)
+                return;
+            Console.Write("\r" + text.PadRight(48));
+            _progressShown = true;
+            _lastProgressText = text;
+        }
     }
 
     public void SetStatus(string status) => ConsoleHelper.SetWindowTitle(status);
@@ -76,7 +108,10 @@ public class ConsoleRipUI : IRipUI
     private string? ReadLine(string prompt)
     {
         lock (_consoleLock)
+        {
+            EndProgressLine();
             Console.Write(prompt);
+        }
         return Console.ReadLine();
     }
 }
