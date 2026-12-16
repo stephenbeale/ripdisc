@@ -516,6 +516,41 @@ try {
     New-Item -ItemType Directory -Path $emptyDir | Out-Null
     $s = Invoke-SeriesRetroRename -Root $emptyDir -Apply -NoTmdb -ReadInput { param($p) throw "asked: $p" } 6>&1 | Where-Object { $_ -is [pscustomobject] } | Select-Object -Last 1
     Assert-Equal 0 $s.Units 'empty folder: no units, no prompt'
+
+    # ---------------------------------------------------------------------------
+    Write-Host "`n-Renumber: discs that repeat each other's numbers (Fred Dibnah, 2026-11-29)" -ForegroundColor Cyan
+    $fred = Join-Path $tempRoot 'Fred (2006)'
+    $fs = Join-Path $fred 'Season 1'
+    New-DiscFolder (Join-Path $fs 'Disc1') @{ 'Fred-S01-E01.mp4' = 29; 'Fred-S01-E02.mp4' = 29 }
+    New-DiscFolder (Join-Path $fs 'Disc2') @{ 'Fred (2006)-S01-E02.mp4' = 29; 'Fred (2006)-S01-E03.mp4' = 29 }
+    New-DiscFolder (Join-Path $fs 'Disc3') @{ 'Fred (2006)-S01-E03.mp4' = 29; 'Fred (2006)-S01-E04.mp4' = 29 }
+    New-DiscFolder (Join-Path $fs 'Disc4') @{ 'Fred (2006)-S01-E04.mp4' = 29; 'Fred (2006)-S01-E05.mp4' = 29 }
+    $before = Get-RelNames $fred
+    $undoSrc = Join-Path $repoRoot 'undo-rename.ps1'
+
+    $plain = Invoke-SeriesRetroRename -Root $fred -NoTmdb -GetDuration $getDuration 6>&1 | Where-Object { $_ -is [pscustomobject] } | Select-Object -Last 1
+    Assert-Equal $before (Get-RelNames $fred) 'dry run changes nothing'
+
+    $dry = Invoke-SeriesRetroRename -Root $fred -NoTmdb -Renumber -GetDuration $getDuration 6>&1 | Where-Object { $_ -is [pscustomobject] } | Select-Object -Last 1
+    $planned = @($dry.Results | ForEach-Object { $_.Result.Plan } | Where-Object { $_.Kind -eq 'Episode' } | ForEach-Object { $_.FileName -replace '^Fred \(2006\)-S01-', '' }) -join ','
+    Assert-Equal 'E01.mp4,E02.mp4,E03.mp4,E04.mp4,E05.mp4,E06.mp4,E07.mp4,E08.mp4' $planned '-Renumber plans E01-E08 across the four discs'
+    Assert-Equal $before (Get-RelNames $fred) '-Renumber dry run changes nothing'
+
+    $applied = Invoke-SeriesRetroRename -Root $fred -NoTmdb -Renumber -Apply -Yes -GetDuration $getDuration -UndoScriptSource $undoSrc 6>&1 | Where-Object { $_ -is [pscustomobject] } | Select-Object -Last 1
+    $expected = (1..8 | ForEach-Object { "Season 1\Disc$([math]::Ceiling($_ / 2))\Fred (2006)-S01-E{0:D2}.mp4" -f $_ }) -join ','
+    Assert-Equal $expected (Get-RelNames $fred) 'applied: E01-E08, two per disc, all with the year, no repeats'
+    Assert-Equal 0 @(Get-ChildItem -LiteralPath $fred -Recurse -File -Filter '*.tmp').Count 'no temporary names left behind'
+    Assert-Equal 8 $applied.Renamed 'eight files renamed'
+
+    $again = Invoke-SeriesRetroRename -Root $fred -NoTmdb -Renumber -GetDuration $getDuration 6>&1 | Where-Object { $_ -is [pscustomobject] } | Select-Object -Last 1
+    $unch = @($again.Results | ForEach-Object { $_.Result.Plan } | Where-Object { $_.Unchanged }).Count
+    Assert-Equal 8 $unch 'a second -Renumber finds every file unchanged'
+    Assert-Equal 0 $again.Planned 'and plans nothing'
+
+    foreach ($d in 1..4) {
+        & (Join-Path $fs "Disc$d\undo-rename.ps1") 6>$null 3>$null | Out-Null
+    }
+    Assert-Equal $before (Get-RelNames $fred) 'every folder''s undo restores the original (repeated) names, temporary names included'
 }
 finally {
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

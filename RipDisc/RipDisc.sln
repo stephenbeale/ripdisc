@@ -9,6 +9,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RipDisc.Cli", "RipDisc.Cli\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RipDisc.Tests", "RipDisc.Tests\RipDisc.Tests.csproj", "{EF54D57F-7761-4D7D-921D-98FED00691DA}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RipDisc.WinForms", "RipDisc.WinForms\RipDisc.WinForms.csproj", "{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -55,6 +57,18 @@ Global
 		{EF54D57F-7761-4D7D-921D-98FED00691DA}.Release|x64.Build.0 = Release|Any CPU
 		{EF54D57F-7761-4D7D-921D-98FED00691DA}.Release|x86.ActiveCfg = Release|Any CPU
 		{EF54D57F-7761-4D7D-921D-98FED00691DA}.Release|x86.Build.0 = Release|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Debug|x64.Build.0 = Debug|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Debug|x86.Build.0 = Debug|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Release|x64.ActiveCfg = Release|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Release|x64.Build.0 = Release|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Release|x86.ActiveCfg = Release|Any CPU
+		{8A653BB5-6740-4EAA-AF7F-46B6BF3CFB69}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

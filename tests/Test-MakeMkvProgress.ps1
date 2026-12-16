@@ -37,7 +37,7 @@ function Import-FunctionFromScript {
     return $fn.Extent.Text
 }
 
-foreach ($fnName in 'ConvertFrom-MakeMkvProgressLine', 'Format-RipDuration', 'Get-RipEta') {
+foreach ($fnName in 'ConvertFrom-MakeMkvProgressLine', 'Format-RipDuration', 'Get-RipEta', 'Format-RipEtaText') {
     . ([scriptblock]::Create((Import-FunctionFromScript -ScriptPath $ripDiscPath -FunctionName $fnName)))
 }
 
@@ -76,10 +76,10 @@ Assert-Equal $null (ConvertFrom-MakeMkvProgressLine -Line "Error 'Scsi error' oc
 
 Write-Host "`nFormat-RipDuration" -ForegroundColor Cyan
 
-Assert-Equal "45s" (Format-RipDuration ([TimeSpan]::FromSeconds(45))) "seconds only under a minute"
-Assert-Equal "12m 03s" (Format-RipDuration ([TimeSpan]::FromSeconds(723))) "minutes with zero-padded seconds"
+Assert-Equal "<1m" (Format-RipDuration ([TimeSpan]::FromSeconds(45))) "under a minute, no seconds"
+Assert-Equal "12m" (Format-RipDuration ([TimeSpan]::FromSeconds(723))) "minutes only, no seconds"
 Assert-Equal "1h 05m" (Format-RipDuration ([TimeSpan]::FromMinutes(65))) "hours with zero-padded minutes"
-Assert-Equal "0s" (Format-RipDuration ([TimeSpan]::Zero)) "zero duration"
+Assert-Equal "<1m" (Format-RipDuration ([TimeSpan]::Zero)) "zero duration"
 
 Write-Host "`nGet-RipEta" -ForegroundColor Cyan
 
@@ -87,6 +87,23 @@ Assert-Equal $null (Get-RipEta -Elapsed ([TimeSpan]::FromMinutes(1)) -TotalPerce
 Assert-Equal $null (Get-RipEta -Elapsed ([TimeSpan]::FromMinutes(30)) -TotalPercent 100) "no ETA once complete"
 Assert-Equal 1800 ([int](Get-RipEta -Elapsed ([TimeSpan]::FromMinutes(10)) -TotalPercent 25).TotalSeconds) "10 min for 25% leaves 30 min"
 Assert-Equal 600 ([int](Get-RipEta -Elapsed ([TimeSpan]::FromMinutes(10)) -TotalPercent 50).TotalSeconds) "10 min for 50% leaves 10 min"
+
+Write-Host "`nFormat-RipEtaText (24-hour clock, no seconds)" -ForegroundColor Cyan
+
+$now = [datetime]'2026-12-01 13:57:40'
+Assert-Equal "~35m | will finish at about 14:32" (Format-RipEtaText -Remaining ([TimeSpan]::FromMinutes(35)) -Now $now) "clock time plus minutes left"
+Assert-Equal "~1h 05m | will finish at about 15:02" (Format-RipEtaText -Remaining ([TimeSpan]::FromMinutes(65)) -Now $now) "over an hour reads as h/m"
+Assert-Equal "<1m | will finish at about 13:58" (Format-RipEtaText -Remaining ([TimeSpan]::FromSeconds(20)) -Now $now) "under a minute left"
+Assert-Equal "~5m | will finish at about 14:02" (Format-RipEtaText -Remaining ([TimeSpan]::FromSeconds(270)) -Now $now) "part minutes round up"
+Assert-Equal "~40m | will finish at about 00:15 tomorrow" (Format-RipEtaText -Remaining ([TimeSpan]::FromMinutes(40)) -Now ([datetime]'2026-12-01 23:35:00')) "finish after midnight says tomorrow"
+Assert-Equal "~6h 02m | will finish at about 19:59" (Format-RipEtaText -Remaining ([TimeSpan]::FromMinutes(362)) -Now $now) "24-hour clock, not 8 PM"
+Assert-True ((Format-RipEtaText -Remaining ([TimeSpan]::FromMinutes(35)) -Now $now) -notmatch '\d:\d\d:\d\d') "no seconds in the clock time"
+
+Write-Host "`nETA once per 10% block" -ForegroundColor Cyan
+$loopText = Get-Content $ripDiscPath -Raw
+Assert-True ($loopText -match '(?s)if \(\$newBlock\) \{\s*\$eta = Get-RipEta') "ETA is worked out only when a new 10% block starts"
+Assert-True ($loopText -notmatch 'ETA \$etaText') "bar no longer recomputes the ETA on every progress line"
+Assert-True ($loopText -match '\| Left \$ripEtaText') "bar shows the held ETA text"
 
 Write-Host "`nWatchdog regression guard" -ForegroundColor Cyan
 
