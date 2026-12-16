@@ -185,7 +185,9 @@ public class MainForm : Form
             {
                 _refreshAgain = false;
                 var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.CDRom).ToList();
-                var reads = drives.Select(d => ReadOpticalAsync(d)).ToList();
+                // Drives another rip is using are never read: even a label read can disturb a rip
+                var busy = await GetBusyDrivesAsync();
+                var reads = drives.Select(d => ReadOpticalAsync(d, busy)).ToList();
                 var items = await Task.WhenAll(reads);
                 if (IsDisposed)
                     return;
@@ -213,11 +215,13 @@ public class MainForm : Form
         }
     }
 
-    private static async Task<DriveItem?> ReadOpticalAsync(DriveInfo drive)
+    private static async Task<DriveItem?> ReadOpticalAsync(DriveInfo drive, IReadOnlyCollection<string> busy)
     {
         var letter = SafeNormalize(drive.Name);
         if (letter == null)
             return null;
+        if (busy.Contains(letter, StringComparer.OrdinalIgnoreCase))
+            return new DriveItem(letter, $"{letter} (busy - another rip is using it)", null, DiscKind.Unknown, Busy: true);
 
         var read = Task.Run(() =>
         {
@@ -243,6 +247,33 @@ public class MainForm : Form
     }
 
     /// <summary>
+    /// Drives ripaudio has claimed or a cyanrip is reading, found without touching any drive
+    /// (see <see cref="BusyDrives"/>). Gives up after a few seconds and returns what it has:
+    /// the claims alone when Windows is slow to list processes.
+    /// </summary>
+    private static async Task<IReadOnlyCollection<string>> GetBusyDrivesAsync()
+    {
+        var claimed = await Task.Run(() => BusyDrives.ClaimedDrives(BusyDrives.DefaultClaimDirectory, BusyDrives.ProcessStartTime));
+        var cyanrip = Task.Run(() =>
+        {
+            try
+            {
+                using var searcher = new System.Management.ManagementObjectSearcher(
+                    "SELECT CommandLine FROM Win32_Process WHERE Name = 'cyanrip.exe'");
+                using var results = searcher.Get();
+                return BusyDrives.CyanripDrives(results.Cast<System.Management.ManagementObject>().Select(o => o["CommandLine"] as string).ToList());
+            }
+            catch (Exception ex) when (ex is System.Management.ManagementException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
+            {
+                return (IReadOnlyList<string>)Array.Empty<string>();
+            }
+        });
+        var finished = await Task.WhenAny(cyanrip, Task.Delay(TimeSpan.FromSeconds(4)));
+        var fromCyanrip = finished == cyanrip ? cyanrip.Result : Array.Empty<string>();
+        return claimed.Concat(fromCyanrip).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
     /// Puts the selected disc's cleaned label in the title box, and its season/disc numbers
     /// in the series fields. Automatic fills (drive picked, disc inserted) never replace a
     /// title the user typed; the From disc button always does.
@@ -253,6 +284,14 @@ public class MainForm : Form
             return;
 
         var item = _drive.SelectedItem as DriveItem;
+        if (item?.Busy == true)
+        {
+            _statusLabel.Text = $"{item.Letter} is busy - another rip is using it. Pick another drive.";
+            if (userAsked)
+                MessageBox.Show(this, $"{item.Letter} is busy - another rip (ripaudio or cyanrip) is using it, so RipDisc does not read it. Pick another drive, or wait until that rip finishes.",
+                    "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         if (item?.Kind == DiscKind.AudioCd)
         {
             _statusLabel.Text = $"{item.Letter} holds a music CD - RipDisc rips DVDs and Blu-rays; rip music CDs with ripaudio";
@@ -320,6 +359,12 @@ public class MainForm : Form
 
     private async Task StartRipAsync()
     {
+        if (_drive.SelectedItem is DriveItem { Busy: true } busy)
+        {
+            MessageBox.Show(this, $"{busy.Letter} is busy - another rip (ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
+                "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         // MakeMKV cannot rip a music CD: hand it to ripaudio instead of starting a rip that fails
         if (_drive.SelectedItem is DriveItem { Kind: DiscKind.AudioCd } audio)
         {
@@ -537,7 +582,7 @@ public class MainForm : Form
         }
     }
 
-    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown)
+    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false)
     {
         public override string ToString() => Display;
     }
