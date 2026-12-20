@@ -38,6 +38,44 @@ Cloud session (Linux container, no Windows, no drives). All three MERGED via sig
 5. Optional: the same share section in ripaudio's end screens.
 6. Carry forward the 2026-12-16 and older NEXT SESSION lists unchanged; untracked `ripdisc-config.json.bak-20261029` still undecided (do not commit, delete or move).
 
+### 2026-12-20 (local session) - Never-touch-existing-files (#237 OPEN), share-link terminal fix (#238 OPEN), selling research; no merges (origin/main = 6b3c403)
+
+Nothing from this session is merged and **nothing was run on a real disc**. Real rips were running from the main checkout the whole time (Everest Beyond the Limit S2 discs 1-4, Everest 2 Beyond the Limit S1, After the Climb discs 1-2, Million Dollar Baby), so the main checkout (on main, 3 commits behind origin/main) was not touched.
+
+**PR #237 OPEN, NOT merged:** `fix/never-touch-existing-files` (a25c9bd, worktree `ripdisc-safe-files`). Rule: a rip only renames, moves or deletes files it made itself (C# app and scripts).
+- C#: RipPipeline `_ownFiles`; `ConfirmExistingFilmFolder` ("Add this rip beside it?", default No); encodes go to `FileHelper.ReserveUniqueFilePath` (CreateNew); a failed or cancelled encode deletes only its own partial; image deletion removed; MKV removal is non-recursive (Disc 1 clean-up used to delete Disc 2's MKVs); prefix, rename and extras moves touch own files only; `ProcessRunner.KillTree` waits 10 s.
+- Scripts: `$script:OwnRipFiles` limits Step 3; image clean-up removed; MKVs removed only if every encode exists; `-LiteralPath` throughout (brackets in names were wildcards); continue-rip checks a finished encode with `Test-Mp4Complete` / `Get-FinishedEncode` (moov box present and not older than the MKV), and `-Force` keeps the old MP4; `Invoke-SeriesEpisodeRename -OnlyFiles`.
+- Tests: new tests/Test-NeverTouchExistingFiles.ps1 45/45 (the old scripts fail it); C# 124/124; every PowerShell test file passes in Windows PowerShell; Test-OutputDriveAndGenre 52/52 (run later, on that branch).
+- **Owed on a real disc:** a rip-disc.ps1 DVD rip into a film folder that has artwork; an app rip into an existing film folder (the "Add this rip beside it?" question); continue-rip after an interrupted encode.
+
+**PR #238 OPEN, NOT merged:** `fix/share-email-link` (bdfec11, worktree `ripdisc-share-email`). The end screen said "email is pre-written" but only showed the repo URL, because Windows Terminal does not set WT_SESSION in windows started by Start-Process or a double-click. New `Test-WindowsTerminal` in Load-Config.ps1 (the console window's root owner class is CASCADIA_HOSTING_WINDOW_CLASS, ~0.6 s); plain consoles no longer claim a pre-written email. Test-ShareEmailLink 34/34, all other test files pass. It touches the same files as #237 (different lines); CHANGELOG will conflict: merge one, then update the other.
+
+**NEW BUG, NOT fixed:** Ctrl+click on "Email a friend about ripdisc" (mailto:) only opens the browser with nothing in it. This PC's default mailto handler is an AppX app (AppXydk58wgm44se4b399557yyyj1w7mbmvd, not identified). Offered fix: add a Gmail compose link (`https://mail.google.com/mail/?view=cm&fs=1&su=...&body=...`) beside the mailto link, on #238. Alternative: change the default mailto app in Windows. User has not chosen.
+
+**Million Dollar Baby (2004) Blu-ray** ripped on the OLD scripts into `F:\Bluray\Million Dollar Baby (2004)`. Jellyfin added backdrop.jpg, folder.jpg, landscape.jpg and logo.png at 20:07 mid-rip and the old Step 3 deletes images. Copies were saved in the session scratchpad (`...\scratchpad\mdb-artwork`, which may have been cleared). Restoring them after the rip was offered; the user has not answered. Check whether the artwork survived.
+
+**Safety test folder:** `E:\DVDs\Ripdisc Safety Test` (made by Claude: folder.jpg, backdrop.jpg, movie.nfo, .en.srt, Home video.mp4, a dummy title_t00.mp4, extras\Trailer.mp4; random data; checker script and snapshot were in the scratchpad). Untouched; the test rip was NOT done. Delete the folder after the test (ask the user).
+
+**RipDiscGui.exe** was built from `ripdisc-safe-files` (Release, 0 warnings) and opened. The user started a rip from it, but it was not the safety test: "Deadliest Climb", TV series Season 1, from D:, output drive C: (96% full, 21 GB free), final folder `C:\Series\Deadliest Climb\Season 1`. Advised cancelling and re-running to F:; outcome unknown. Possible app issues to look at: the output drive defaulting to C:, and the title coming from the disc label. The app still cannot detect MakeMKV-busy drives. `ripdisc-config.json` (git-ignored) was copied into `ripdisc-safe-files`.
+
+**Selling research (no code):** the user asked about selling the Windows app with a 30-day trial and a $30-50 lifetime licence, like MakeMKV ($80, DVD free, 30-day Blu-ray trial). Decision: keep the PowerShell CLI free (MIT), stop developing the C# console exe, and put any paid product in a private repo. Advice given: do not sell the ripper.
+- UK CDPA ss.296ZB/296ZD make selling circumvention tools an offence even if MakeMKV does the decrypting; payment providers refuse or need written approval (FastSpring, Paddle and Polar are a poor fit; Lemon Squeezy is closing 31 Mar 2027; Gumroad and Stripe need written approval); MakeMKV cannot be redistributed and blocks third-party apps from starting its evaluation (ask its author in writing).
+- Better: a separate paid naming/organising app (~25 GBP, trial limited by file count; check TMDb and TheDiscDB commercial terms; FileBot is $80 lifetime / $8 a year). Licence signing would be ECDSA (.NET 8 has no built-in Ed25519).
+- The user has not chosen a next step on selling.
+
+**Worktrees (leave alone until the PRs merge):** `ripdisc-safe-files` (#237), `ripdisc-share-email` (#238), `ripdisc-winforms` (undecided, from 2026-12-16).
+
+### 2026-12-20 (local session) - NEXT SESSION items
+
+1. Real-disc safety test (rip into `E:\DVDs\Ripdisc Safety Test` and run the checker), then merge #237; then #238, resolving the CHANGELOG conflict.
+2. Decide the Gmail compose link for the share box (the mailto Ctrl+click opens nothing here).
+3. Check whether the Million Dollar Baby artwork survived the rip; if deleted, restore it from the saved copies (ask the user first).
+4. Find out what happened to the Deadliest Climb rip from the app on C: (and why the app offered C: and that title).
+5. Delete `E:\DVDs\Ripdisc Safety Test` after the test (ask the user).
+6. After the merges, pull main into the main checkout only when no rip is running; then remove worktrees `ripdisc-safe-files` and `ripdisc-share-email`.
+7. Selling: the user to pick (research a separate organiser app, or stay free).
+8. Carry forward the 2026-12-16 NEXT SESSION list unchanged; untracked `ripdisc-config.json.bak-20261029` is still undecided (do not commit, delete or move).
+
 ### 2026-12-16 - Open PR backlog merged (#212-#227), end-screen wording (#231), app music-CD/busy-drive/progress (#232) (main = 9d9ceb7)
 
 **NONE of today's merges has been run on a real disc.** Full PowerShell suite on main afterwards: 33 files, 1651 tests, 0 failures (Windows PowerShell only; the known pwsh-only Test-SeriesEpisodeRename failure was not re-run in pwsh).
