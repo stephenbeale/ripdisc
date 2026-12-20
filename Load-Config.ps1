@@ -700,15 +700,76 @@ function Rename-FeatureToPartOne {
     return "$feature -> $newName"
 }
 
-# Names of the image files already in $Dir (empty when it does not exist). Taken before
-# a run so Step 3's image clean-up only removes images that appeared during the run and
-# never an existing film's Jellyfin artwork (folder.jpg, backdrop.jpg ...) when a Disc 2,
-# -Extras or continue run writes into that film's folder.
-function Get-ImageFileNames {
+# ========== NEVER TOUCH FILES THIS RIP DID NOT MAKE ==========
+# The output folder may already hold someone's library (films, artwork, .nfo, subtitles).
+# Step 3 only renames and moves names in $script:OwnRipFiles, nothing in the output folder is
+# deleted, and only MKVs that were encoded are removed from the temp folder.
+
+# True when an MP4 was finished: HandBrake writes the "moov" index last, so a half-written
+# file has none and cannot be played. Reads only the top-level box headers.
+function Test-Mp4Complete {
+    param([Parameter(Mandatory)][string]$Path)
+    $stream = $null
+    try {
+        $stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+        $header = New-Object byte[] 16
+        $pos = [long]0
+        while ($pos + 8 -le $stream.Length) {
+            $stream.Position = $pos
+            $read = $stream.Read($header, 0, 16)
+            if ($read -lt 8) { return $false }
+            $size = ([long]$header[0] * 16777216) + ([long]$header[1] * 65536) + ([long]$header[2] * 256) + [long]$header[3]
+            $type = [System.Text.Encoding]::ASCII.GetString($header, 4, 4)
+            if ($size -eq 1) {
+                if ($read -lt 16) { return $false }
+                $size = [long]0
+                for ($i = 8; $i -lt 16; $i++) { $size = $size * 256 + $header[$i] }
+            } elseif ($size -eq 0) {
+                $size = $stream.Length - $pos
+            }
+            if ($size -lt 8 -or $pos + $size -gt $stream.Length) { return $false }
+            if ($type -eq 'moov') { return $true }
+            $pos += $size
+        }
+        return $false
+    } catch {
+        return $false
+    } finally {
+        if ($stream) { $stream.Dispose() }
+    }
+}
+
+# The finished encode of $Mkv already in $Dir (FileInfo), or $null. The same name is not
+# enough: every disc has a title_t00, and an interrupted encode leaves half a file. It must
+# be complete and no older than the MKV. "-1", "-2" are the names rip-disc.ps1 uses when the
+# plain one was taken.
+function Get-FinishedEncode {
+    param([Parameter(Mandatory)][System.IO.FileInfo]$Mkv, [Parameter(Mandatory)][string]$Dir)
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return $null }
+    $pattern = '^' + [regex]::Escape($Mkv.BaseName) + '(-\d+)?\.mp4$'
+    return Get-ChildItem -LiteralPath $Dir -File |
+        Where-Object { $_.Name -match $pattern -and $_.LastWriteTimeUtc -ge $Mkv.LastWriteTimeUtc -and (Test-Mp4Complete $_.FullName) } |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+}
+
+# Names in $Dir that still carry MakeMKV's title number (title_t00.mp4, Southpaw-t01.mp4,
+# Cream-title_t02-1.mp4): what an interrupted rip leaves behind, less any half-written MP4. Used only when resuming at
+# Step 3, where the MKVs are gone and the name is all there is to go on.
+function Get-RawRipFileNames {
     param([string]$Dir)
     if (-not $Dir -or -not (Test-Path -LiteralPath $Dir -PathType Container)) { return @() }
-    return @(Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Extension -match '^\.(jpg|jpeg|png|gif|bmp)$' } | ForEach-Object { $_.Name })
+    return @(Get-ChildItem -LiteralPath $Dir -File |
+        Where-Object { $_.Name -match '(^|[_-])t\d{2,}(-\d+)?\.(mp4|avi|mkv|mov|wmv)$' -and ($_.Extension -ne '.mp4' -or (Test-Mp4Complete $_.FullName)) } | ForEach-Object { $_.Name })
+}
+
+# Removes the MKVs that were encoded, then $Dir if that leaves it empty. Never recursive.
+# Returns $true when the folder itself was removed.
+function Remove-EncodedMkvs {
+    param([string[]]$Paths, [Parameter(Mandatory)][string]$Dir)
+    foreach ($p in $Paths) { Remove-Item -LiteralPath $p -Force -ErrorAction Stop }
+    if (@(Get-ChildItem -LiteralPath $Dir -Force -ErrorAction Stop).Count -gt 0) { return $false }
+    Remove-Item -LiteralPath $Dir -Force -ErrorAction Stop
+    return $true
 }
 
 # ========== FIRST-RUN CHECK ==========
