@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-20 - Publish the Windows App for Other People
+
+### Changed
+- `RipDisc\publish.bat` now publishes the Windows app `RipDiscGui.exe` as well as the console `RipDisc.exe`, both self-contained single files with compression on (no .NET install needed; about 72 MB and 35 MB, from 162 MB and 68 MB uncompressed). Both are copied with `ripdisc-config.sample.json` into `RipDisc\publish\` (git-ignored), ready to attach to a GitHub release. It stops at the first failed step instead of reporting success.
+- RipDisc/README.md has a "Publishing for other people" section: what each file is, that MakeMKV and HandBrakeCLI are still needed, and the SmartScreen "More info > Run anyway" step for unsigned files.
+
+### Fixed
+- README.md: two more literal carriage returns where `\r` belonged (`.\rip-disc.ps1` and `RipTools\rip-tickets` in the resume section), the same defect #188 fixed elsewhere.
+
+**Testing status:** both publish commands built with 0 warnings and 0 errors in Microsoft's .NET 8 SDK container on Linux (`-p:EnableWindowsTargeting=true` added there only); both outputs are valid x64 Windows executables. **`publish.bat` itself was not run (no Windows here), and neither exe has been started on Windows.** C# tests not run (they target Windows); no C# code changed.
+
 ## 2026-12-16 - Windows App: Progress Bar, Larger Log Text
 
 ### Added
@@ -43,7 +54,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ## 2026-12-01 - "Your Rip Didn't Finish - Continue Now?"; Typed Words Search the Pick List
 
 ### Added
-- **Unfinished rips are offered on the next run.** `rip-disc.ps1` keeps a rip ticket (`%LOCALAPPDATA%\RipToolsip-tickets\<id>.json`: title, settings, step, the file being encoded, process id) from Step 1 until the run ends normally. A ticket whose process has gone (Ctrl+C, window closed, crash, error) is an unfinished rip: the next run asks before the output drive prompt, with no drive access, so it works with every drive empty. [C] (Enter) continues it (`continue-rip.ps1 -FromStep handbrake/organize/open` with the rip's own parameters, or `rip-disc.ps1` again if MakeMKV was still ripping), [D] forgets it (no files touched), [S] skips. A half-written MP4 named in the ticket is deleted before encoding resumes, since `continue-rip.ps1` would otherwise take it as already encoded; only a file written after the ticket marked it. Rips running in other windows are never offered (process id + start time). `continue-rip.ps1` deletes the ticket when it finishes. Skipped when input is redirected or with `RIPDISC_SKIP_RESUME_CHECK=1`. New `RipTickets.ps1` (shared); `Get-ContinueRipCommand -AsParams`; tests/Test-RipTickets.ps1 47/47.
+- **Unfinished rips are offered on the next run.** `rip-disc.ps1` keeps a rip ticket (`%LOCALAPPDATA%\RipTools
+ip-tickets\<id>.json`: title, settings, step, the file being encoded, process id) from Step 1 until the run ends normally. A ticket whose process has gone (Ctrl+C, window closed, crash, error) is an unfinished rip: the next run asks before the output drive prompt, with no drive access, so it works with every drive empty. [C] (Enter) continues it (`continue-rip.ps1 -FromStep handbrake/organize/open` with the rip's own parameters, or `rip-disc.ps1` again if MakeMKV was still ripping), [D] forgets it (no files touched), [S] skips. A half-written MP4 named in the ticket is deleted before encoding resumes, since `continue-rip.ps1` would otherwise take it as already encoded; only a file written after the ticket marked it. Rips running in other windows are never offered (process id + start time). `continue-rip.ps1` deletes the ticket when it finishes. Skipped when input is redirected or with `RIPDISC_SKIP_RESUME_CHECK=1`. New `RipTickets.ps1` (shared); `Get-ContinueRipCommand -AsParams`; tests/Test-RipTickets.ps1 47/47.
 
 ### Changed
 - At "Pick a title", typed words (3+ characters, e.g. `the detectives 1993`) search straight away instead of "Invalid choice"; offline they are taken as the title. The prompt says "or type words to search". Test-TitleSuggestions 115/115.
