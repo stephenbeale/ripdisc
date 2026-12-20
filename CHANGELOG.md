@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-20 - Disc Labels With Brackets
+
+### Fixed
+- A disc labelled `<HISTORY_OF_DAVID_COPPERFIELD>` was offered as the title "<History Of David Copperfield>". `Clean-DiscName` now drops characters a folder name cannot hold (`< > : " / \ | ? *`), giving "History Of David Copperfield".
+
 ## 2026-12-20 - Publish the Windows App for Other People
 
 ### Changed
