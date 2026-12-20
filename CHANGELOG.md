@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-20 - Windows App: Tabs, One Rip per Tab
+
+### Added
+- RipDiscGui.exe holds any number of rips in one window, one per tab. New tab: the "+" tab or Ctrl+T. Close a tab: its cross, a middle click, right-click > Close tab, or Ctrl+W (a running rip asks first, then stops cleanly). Ctrl+Tab moves between tabs. Each tab has its own title, drives, log and progress bar; the tab shows the title, the progress while it runs, and a tick, cross or square when it ends. A question from a tab in the background brings that tab to the front.
+- Tabs never clash (new `RunClaims` in RipDisc.Core): a drive another tab is ripping shows as busy, and Start rip refuses a drive or title another tab is using (two rips of one title would share its folders). Only one tab at a time can process the encode queue. Closing the window with rips running asks once, stops them all and closes when they have.
+- A typed title with characters a folder name cannot hold is no longer refused: the app offers a cleaned one ("AC/DC: Live" becomes "AC DC Live"; new `FolderName`).
+
+### Fixed
+- The app filled the title "<History Of David Copperfield>" from the disc label `<HISTORY_OF_DAVID_COPPERFIELD>`; `DiscLabel.Clean` now drops characters a folder name cannot hold (the PowerShell twin is #241).
+
 ## 2026-12-20 - Windows App: MakeMKV-Busy Drives, Season Drop-Down
 
 ### Added
