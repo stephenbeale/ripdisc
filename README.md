@@ -20,8 +20,11 @@ This repository contains two implementations of the same disc ripping workflow:
 
 1. **PowerShell Script** (`rip-disc.ps1`) - Original implementation
 2. **C# Console Application** (`RipDisc/`) - Modern cross-language port
+3. **Windows app** (`RipDiscGui.exe`, in `RipDisc/`) - a simple window over the C# version. **Very much experimental** (see below)
 
 The PowerShell version is the primary implementation and has the most features. The C# version covers core ripping functionality but is behind on some newer features (see [Feature Parity](#feature-parity) below).
+
+> **Experimental:** the Windows app `RipDiscGui.exe` is very much experimental. It has not yet completed a real rip, has fewer features than the PowerShell scripts (no title lookup, series episode naming or resume) and may change or break between versions. For everyday ripping, use `rip-disc.ps1`.
 
 ## Features
 
@@ -748,7 +751,7 @@ cd RipDisc
 .\build.bat
 ```
 
-Create self-contained executables (`RipDisc.exe` and the Windows app `RipDiscGui.exe`, no .NET install needed) in `RipDisc\publish\`:
+Create self-contained executables (`RipDisc.exe` and the Windows app `RipDiscGui.exe`, no .NET install needed) in `RipDisc\publish\`. The Windows app is very much experimental:
 ```bash
 cd RipDisc
 .\publish.bat
