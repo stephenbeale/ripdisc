@@ -90,6 +90,30 @@ public class RipPathsTests
     }
 
     [Fact]
+    public void Series_SpecialsSeason_GoesToSeason0()
+    {
+        var options = new RipOptions { Title = "Fargo", Series = true, Season = 0, SpecialsSeason = true };
+        Assert.True(options.HasSeasonFolder);
+        Assert.Equal(@"F:\Series\Fargo\Season 0", RipPaths.Create(options, Config).FinalOutputDir);
+    }
+
+    [Fact]
+    public void SpecialsSeason_IsIgnoredForFilmsAndOtherSeasons()
+    {
+        Assert.False(new RipOptions { Title = "X", SpecialsSeason = true }.HasSeasonFolder);
+        Assert.Equal(@"F:\DVDs\X", RipPaths.Create(new RipOptions { Title = "X", SpecialsSeason = true }, Config).FinalOutputDir);
+        Assert.Equal(@"F:\Series\Fargo\Season 2",
+            RipPaths.Create(new RipOptions { Title = "Fargo", Series = true, Season = 2, SpecialsSeason = true }, Config).FinalOutputDir);
+    }
+
+    [Fact]
+    public void QueueEntry_KeepsSpecialsSeason()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(new QueueEntry { Title = "Fargo", Series = true, SpecialsSeason = true });
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<QueueEntry>(json)!.SpecialsSeason);
+    }
+
+    [Fact]
     public void ExplicitDrives_OverrideConfigDefaults()
     {
         var paths = RipPaths.Create(new RipOptions { Title = "X", Drive = @"G:\", OutputDrive = "H" }, Config);

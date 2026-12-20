@@ -14,7 +14,8 @@ public class MainForm : Form
 
     private readonly TextBox _title = new() { Width = 320 };
     private readonly CheckBox _series = new() { Text = "TV series", AutoSize = true };
-    private readonly NumericUpDown _season = new() { Minimum = 0, Maximum = 99, Width = 60, Enabled = false };
+    // Season 1 by default; 0 is Jellyfin's extras/specials season; None is a series with no season folders
+    private readonly ComboBox _season = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, Enabled = false };
     private readonly NumericUpDown _disc = new() { Minimum = 1, Maximum = 99, Value = 1, Width = 60 };
     private readonly ComboBox _drive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly ComboBox _outputDrive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
@@ -84,6 +85,11 @@ public class MainForm : Form
         BuildLayout();
         FillDrives();
 
+        _season.Items.Add(new SeasonChoice(null, "None (no season folder)"));
+        _season.Items.Add(new SeasonChoice(0, "0 (extras/specials)"));
+        for (var n = 1; n <= 99; n++)
+            _season.Items.Add(new SeasonChoice(n, n.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        SelectSeason(1);
         _series.CheckedChanged += (_, _) => _season.Enabled = _series.Checked;
         _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) FillFromDisc(userAsked: false); };
         _fromDisc.Click += (_, _) => FillFromDisc(userAsked: true);
@@ -250,13 +256,16 @@ public class MainForm : Form
         }
     }
 
-    private static async Task<DriveItem?> ReadOpticalAsync(DriveInfo drive, IReadOnlyCollection<string> busy)
+    private static async Task<DriveItem?> ReadOpticalAsync(DriveInfo drive, BusyState busy)
     {
         var letter = SafeNormalize(drive.Name);
         if (letter == null)
             return null;
-        if (busy.Contains(letter, StringComparer.OrdinalIgnoreCase))
+        if (busy.Drives.Contains(letter, StringComparer.OrdinalIgnoreCase))
             return new DriveItem(letter, $"{letter} (busy - another rip is using it)", null, DiscKind.Unknown, Busy: true);
+        // A MakeMKV rip whose drive is not known could be reading this one: do not read it
+        if (busy.UnknownMakeMkvRips > 0)
+            return new DriveItem(letter, $"{letter} (not read - a MakeMKV rip is running, drive not known)", null, DiscKind.Unknown, Unsure: true);
 
         var read = Task.Run(() =>
         {
@@ -282,31 +291,43 @@ public class MainForm : Form
     }
 
     /// <summary>
-    /// Drives ripaudio has claimed or a cyanrip is reading, found without touching any drive
-    /// (see <see cref="BusyDrives"/>). Gives up after a few seconds and returns what it has:
-    /// the claims alone when Windows is slow to list processes.
+    /// Drives another rip is using, found without touching any drive (see <see cref="BusyDrives"/>):
+    /// ripaudio's claims, each cyanrip's "-d X:", and each MakeMKV rip's drive from its log.
+    /// Gives up on the process list after a few seconds and returns what it has: the claims
+    /// alone when Windows is slow to list processes.
     /// </summary>
-    private static async Task<IReadOnlyCollection<string>> GetBusyDrivesAsync()
+    private async Task<BusyState> GetBusyDrivesAsync()
     {
         var claimed = await Task.Run(() => BusyDrives.ClaimedDrives(BusyDrives.DefaultClaimDirectory, BusyDrives.ProcessStartTime));
-        var cyanrip = Task.Run(() =>
+        var logDirectory = _config.LogDirectory;
+        var fromProcesses = Task.Run(() =>
         {
             try
             {
                 using var searcher = new System.Management.ManagementObjectSearcher(
-                    "SELECT CommandLine FROM Win32_Process WHERE Name = 'cyanrip.exe'");
+                    "SELECT Name, CommandLine FROM Win32_Process WHERE Name = 'cyanrip.exe' OR Name LIKE 'makemkvcon%'");
                 using var results = searcher.Get();
-                return BusyDrives.CyanripDrives(results.Cast<System.Management.ManagementObject>().Select(o => o["CommandLine"] as string).ToList());
+                var processes = results.Cast<System.Management.ManagementObject>()
+                    .Select(o => (Name: (o["Name"] as string) ?? "", CommandLine: o["CommandLine"] as string))
+                    .ToList();
+                var cyanrip = BusyDrives.CyanripDrives(processes
+                    .Where(p => p.Name.Equals("cyanrip.exe", StringComparison.OrdinalIgnoreCase)).Select(p => p.CommandLine));
+                var makeMkv = BusyDrives.MakeMkvBusyDrives(processes
+                    .Where(p => p.Name.StartsWith("makemkvcon", StringComparison.OrdinalIgnoreCase)).Select(p => p.CommandLine),
+                    logDirectory, TimeSpan.FromDays(3), DateTime.Now);
+                return new BusyState(cyanrip.Concat(makeMkv.Drives).ToList(), makeMkv.UnknownRips);
             }
             catch (Exception ex) when (ex is System.Management.ManagementException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
             {
-                return (IReadOnlyList<string>)Array.Empty<string>();
+                return new BusyState(Array.Empty<string>(), 0);
             }
         });
-        var finished = await Task.WhenAny(cyanrip, Task.Delay(TimeSpan.FromSeconds(4)));
-        var fromCyanrip = finished == cyanrip ? cyanrip.Result : Array.Empty<string>();
-        return claimed.Concat(fromCyanrip).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var finished = await Task.WhenAny(fromProcesses, Task.Delay(TimeSpan.FromSeconds(4)));
+        var found = finished == fromProcesses ? fromProcesses.Result : new BusyState(Array.Empty<string>(), 0);
+        return new BusyState(claimed.Concat(found.Drives).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), found.UnknownMakeMkvRips);
     }
+
+    private sealed record BusyState(IReadOnlyList<string> Drives, int UnknownMakeMkvRips);
 
     /// <summary>
     /// Puts the selected disc's cleaned label in the title box, and its season/disc numbers
@@ -323,7 +344,15 @@ public class MainForm : Form
         {
             _statusLabel.Text = $"{item.Letter} is busy - another rip is using it. Pick another drive.";
             if (userAsked)
-                MessageBox.Show(this, $"{item.Letter} is busy - another rip (ripaudio or cyanrip) is using it, so RipDisc does not read it. Pick another drive, or wait until that rip finishes.",
+                MessageBox.Show(this, $"{item.Letter} is busy - another rip (MakeMKV, ripaudio or cyanrip) is using it, so RipDisc does not read it. Pick another drive, or wait until that rip finishes.",
+                    "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (item?.Unsure == true)
+        {
+            _statusLabel.Text = $"{item.Letter} not read - a MakeMKV rip is running and its drive is not known.";
+            if (userAsked)
+                MessageBox.Show(this, $"A MakeMKV rip is running and RipDisc cannot tell which drive it is using, so {item.Letter} is not read in case it is that one. Type the title yourself, or wait until that rip finishes.",
                     "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -355,7 +384,7 @@ public class MainForm : Form
         if (info.SeasonHint > 0)
         {
             _series.Checked = true;
-            _season.Value = Math.Min(info.SeasonHint, (int)_season.Maximum);
+            SelectSeason(Math.Min(info.SeasonHint, 99));
         }
         if (info.DiscHint > 0)
             _disc.Value = Math.Min(info.DiscHint, (int)_disc.Maximum);
@@ -396,9 +425,30 @@ public class MainForm : Form
     {
         if (_drive.SelectedItem is DriveItem { Busy: true } busy)
         {
-            MessageBox.Show(this, $"{busy.Letter} is busy - another rip (ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
+            MessageBox.Show(this, $"{busy.Letter} is busy - another rip (MakeMKV, ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
                 "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
+        }
+        // Check again: a rip may have started in another window since the list was read
+        if (_drive.SelectedItem is DriveItem selectedDrive)
+        {
+            _start.Enabled = false;
+            BusyState now;
+            try { now = await GetBusyDrivesAsync(); }
+            finally { _start.Enabled = true; }
+            if (IsDisposed)
+                return;
+            if (now.Drives.Contains(selectedDrive.Letter, StringComparer.OrdinalIgnoreCase))
+            {
+                MessageBox.Show(this, $"{selectedDrive.Letter} is busy - another rip (MakeMKV, ripaudio or cyanrip) started using it. Pick another drive, or wait until that rip finishes.",
+                    "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await RefreshOpticalDrivesAsync();
+                return;
+            }
+            if (now.UnknownMakeMkvRips > 0 &&
+                MessageBox.Show(this, $"A MakeMKV rip is running and RipDisc cannot tell which drive it is using. If it is {selectedDrive.Letter}, starting here would disturb it.\n\nRip from {selectedDrive.Letter} anyway?",
+                    "RipDisc", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
         }
         // MakeMKV cannot rip a music CD: hand it to ripaudio instead of starting a rip that fails
         if (_drive.SelectedItem is DriveItem { Kind: DiscKind.AudioCd } audio)
@@ -426,7 +476,8 @@ public class MainForm : Form
         {
             Title = title,
             Series = _series.Checked,
-            Season = _series.Checked ? (int)_season.Value : 0,
+            Season = _series.Checked ? (_season.SelectedItem as SeasonChoice)?.Number ?? 0 : 0,
+            SpecialsSeason = _series.Checked && (_season.SelectedItem as SeasonChoice)?.Number == 0,
             Disc = (int)_disc.Value,
             Drive = (_drive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
             OutputDrive = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
@@ -671,7 +722,16 @@ public class MainForm : Form
         }
     }
 
-    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false)
+    private void SelectSeason(int number) =>
+        _season.SelectedItem = _season.Items.Cast<SeasonChoice>().First(c => c.Number == number);
+
+    /// <summary>A Season list entry: its number, or null for no season folder.</summary>
+    private sealed record SeasonChoice(int? Number, string Display)
+    {
+        public override string ToString() => Display;
+    }
+
+    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false, bool Unsure = false)
     {
         public override string ToString() => Display;
     }

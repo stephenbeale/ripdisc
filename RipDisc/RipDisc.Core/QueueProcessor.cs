@@ -60,6 +60,7 @@ public class QueueProcessor
                 Title = entry.Title,
                 Series = entry.Series,
                 Season = entry.Season,
+                SpecialsSeason = entry.SpecialsSeason,
                 Disc = entry.Disc,
                 OutputDrive = entry.OutputDrive,
                 Bluray = entry.Bluray
