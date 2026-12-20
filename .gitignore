@@ -1,6 +1,7 @@
 # Build artifacts
 bin/
 obj/
+RipDisc/publish/
 .vs/
 
 # Local settings

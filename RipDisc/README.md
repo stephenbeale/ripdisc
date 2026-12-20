@@ -42,6 +42,28 @@ RipDisc.Cli\bin\Release\net8.0-windows\RipDisc.exe
 
 `nuget.config` in this folder restores from nuget.org only.
 
+## Publishing for other people (no .NET needed)
+
+`publish.bat` builds both apps as self-contained, compressed single files that run on any
+64-bit Windows 10/11 PC without installing .NET:
+
+```bash
+.\publish.bat
+```
+
+The files land in `RipDisc\publish\` (git-ignored), ready to attach to a GitHub release:
+
+| File | What it is | Size (approx.) |
+|------|------------|----------------|
+| `RipDisc.exe` | Console app | 35 MB |
+| `RipDiscGui.exe` | Windows app | 72 MB |
+| `ripdisc-config.sample.json` | Sample config to rename to `ripdisc-config.json` | small |
+
+Whoever runs them still needs MakeMKV and HandBrakeCLI installed. Without a
+`ripdisc-config.json` beside the exe (or in a parent folder), both tools are looked for in
+their usual install folders and on `PATH`. The files are not code-signed, so Windows
+SmartScreen shows "Windows protected your PC" on first run: **More info** > **Run anyway**.
+
 ## Usage
 
 ```bash

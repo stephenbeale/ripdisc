@@ -748,7 +748,7 @@ cd RipDisc
 .\build.bat
 ```
 
-Create self-contained executable:
+Create self-contained executables (`RipDisc.exe` and the Windows app `RipDiscGui.exe`, no .NET install needed) in `RipDisc\publish\`:
 ```bash
 cd RipDisc
 .\publish.bat
@@ -760,7 +760,7 @@ When a rip fails, the error output tells you exactly which step failed and what 
 
 ### "Your rip didn't finish - continue now?"
 
-If a rip never finished (Ctrl+C, the window was closed, the PC restarted, or it stopped with an error), the next `.ip-disc.ps1` says so before asking anything else, with or without a disc in the drive:
+If a rip never finished (Ctrl+C, the window was closed, the PC restarted, or it stopped with an error), the next `.\rip-disc.ps1` says so before asking anything else, with or without a disc in the drive:
 
 ```
 Your rip of "TV Series: The Detectives - Season 2, Disc 1" didn't finish
@@ -769,7 +769,7 @@ Your rip of "TV Series: The Detectives - Season 2, Disc 1" didn't finish
   [C] Continue now (Enter)   [D] Discard (files are left alone)   [S] Skip for now
 ```
 
-[C] runs `continue-rip.ps1` from the right step with that rip's own settings. If it stopped while MakeMKV was still ripping, [C] rips the disc again (put it back in first). Each running rip keeps a small note in `%LOCALAPPDATA%\RipToolsip-tickets`; a finished run deletes it, and rips still running in another window are never offered. Set `RIPDISC_SKIP_RESUME_CHECK=1` to turn the check off.
+[C] runs `continue-rip.ps1` from the right step with that rip's own settings. If it stopped while MakeMKV was still ripping, [C] rips the disc again (put it back in first). Each running rip keeps a small note in `%LOCALAPPDATA%\RipTools\rip-tickets`; a finished run deletes it, and rips still running in another window are never offered. Set `RIPDISC_SKIP_RESUME_CHECK=1` to turn the check off.
 
 ### Recovery Scripts (generated automatically)
 
