@@ -59,12 +59,13 @@ foreach ($scriptName in @('rip-disc.ps1', 'continue-rip.ps1')) {
     Assert-True ($parts['body'] -ceq $expectedBody) "body decodes to the agreed text with the repo URL"
     Assert-True ($uri.Length -lt 2000) "link is under 2000 characters (mail client limit)"
 
-    foreach ($mode in @('plain', 'links')) {
+    foreach ($mode in @('plain', 'links', 'terminal without WT_SESSION')) {
         $savedWt = $env:WT_SESSION; $savedTp = $env:TERM_PROGRAM
         # Write-Host -NoNewline pieces arrive as separate records; rebuild the screen lines.
         $lines = @()
         $current = ''
         foreach ($rec in (& {
+            $script:InWindowsTerminal = $mode -like 'terminal*'
             if ($mode -eq 'links') { $env:WT_SESSION = 'test' } else { $env:WT_SESSION = $null; $env:TERM_PROGRAM = $null }
             try { Show-CoffeeBadge 6>&1 } finally { $env:WT_SESSION = $savedWt; $env:TERM_PROGRAM = $savedTp }
         })) {
@@ -78,11 +79,12 @@ foreach ($scriptName in @('rip-disc.ps1', 'continue-rip.ps1')) {
         $coffeeIdx = [array]::IndexOf(@($visible | ForEach-Object { $_ -like '*A coffee keeps the tools coming*' }), $true)
         Assert-True ($shareIdx -gt 0 -and $shareIdx -lt $coffeeIdx) "[$mode] share section comes just before the last coffee"
         $joined = $lines -join "`n"
-        if ($mode -eq 'links') {
-            Assert-True ($joined.Contains("$esc]8;;$uri$esc\")) "[links] the mailto: link is a clickable terminal hyperlink"
+        if ($mode -ne 'plain') {
+            Assert-True ($joined.Contains("$esc]8;;$uri$esc\")) "[$mode] the mailto: link is a clickable terminal hyperlink"
         } else {
             Assert-True (-not $joined.Contains("$esc]")) "[plain] no escape codes in a console without hyperlinks"
             Assert-True ($joined.Contains('>> https://github.com/stephenbeale/ripdisc')) "[plain] the repo URL is shown to pass on"
+            Assert-True (-not $joined.Contains('pre-written')) "[plain] does not promise an email there is no link for"
         }
     }
 }
