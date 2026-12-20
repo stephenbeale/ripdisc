@@ -19,6 +19,25 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
+### 2026-12-16 / 2026-12-20 - Share-with-a-friend email (#230), publish the Windows app (#234), app marked experimental (#235) (main = 54503c5)
+
+Cloud session (Linux container, no Windows, no drives). All three MERGED via sign-off comment + squash (REST API: `gh pr create`/`gh pr merge` are blocked there, GraphQL is refused). The remote branches `feature/end-screen-share-with-friend`, `feature/publish-windows-app` and `docs/winforms-experimental` could NOT be deleted from that session: delete them from GitHub.
+
+**#230 (e36e005):** `Show-CoffeeBadge` (rip-disc.ps1 and continue-rip.ps1) has a "Share ripdisc with a friend" section (envelope icon) just before the last coffee box. New `Get-ShareEmailUri` builds `mailto:?subject=...&body=...` (no recipient; subject "Free DVD/Blu-ray/CD ripping tool for media server that I've been using"; body points at https://github.com/stephenbeale/ripdisc and its video tutorial, ends "All the best,"). Where `Format-TerminalLink` supports OSC 8 (Windows Terminal, VS Code) the row is ">> Email a friend about ripdisc" + "Ctrl+click to open it in your email app"; elsewhere (conhost) the repo URL is shown instead (the mailto is far wider than the box). The link row pads on visible text only. New tests/Test-ShareEmailLink.ps1 26/26 in pwsh 7.4.6 (Linux): decodes subject/body, every row 72 wide with and without links, section before the last coffee. **Not seen on Windows: Ctrl+click opening the mail app unconfirmed.** ripaudio's end screens were NOT changed.
+
+**#234 (977b137):** user asked whether a friend can get the Windows app: no. The only GitHub release is v1.0.0 (2026-03-11, console RipDisc.exe only); RipDiscGui.exe was never published. `RipDisc\publish.bat` now publishes both RipDisc.exe and RipDiscGui.exe self-contained, single file, `EnableCompressionInSingleFile` (~35 MB and ~72 MB; 68 / 162 MB uncompressed), copies them with `ripdisc-config.sample.json` into `RipDisc\publish\` (git-ignored), and stops at the first failed step. RipDisc/README.md "Publishing for other people" (MakeMKV/HandBrakeCLI still needed; unsigned, so SmartScreen "More info > Run anyway"). Also fixed two literal CRs in README.md (`.\rip-disc.ps1`, `RipTools\rip-tickets` in the resume section). Built in the `mcr.microsoft.com/dotnet/sdk:8.0` container with `-p:EnableWindowsTargeting=true` (Ubuntu's own dotnet package lacks the WindowsDesktop SDK): 0 warnings, 0 errors, valid PE32+ x64 exes. **publish.bat not run on Windows; neither published exe started; C# tests not run there (Windows-only).**
+
+**#235 (54503c5):** README.md and RipDisc/README.md say RipDiscGui.exe is **very much experimental** (no real rip yet, fewer features than the scripts, may change or break; use rip-disc.ps1 for everyday ripping): intro list, a quote-block note in both READMEs, the WinForms project row and the publish table row.
+
+### 2026-12-20 - NEXT SESSION items
+
+1. Delete remote branches `feature/end-screen-share-with-friend`, `feature/publish-windows-app`, `docs/winforms-experimental`.
+2. On a real run: Ctrl+click "Email a friend about ripdisc" in Windows Terminal opens a pre-filled email; conhost shows the repo URL with no escape garbage (#230 boxes).
+3. Real rip from RipDiscGui.exe (still owed from #228/#232), then run `RipDisc\publish.bat` and start `RipDisc\publish\RipDiscGui.exe` (#234 boxes).
+4. Tag v1.1.0 and create the GitHub release with RipDisc.exe, RipDiscGui.exe and ripdisc-config.sample.json attached (user uploads; the cloud session cannot). Then add a "Download the Windows app" README link (keep the experimental note) and consider pointing the share email at it.
+5. Optional: the same share section in ripaudio's end screens.
+6. Carry forward the 2026-12-16 and older NEXT SESSION lists unchanged; untracked `ripdisc-config.json.bak-20261029` still undecided (do not commit, delete or move).
+
 ### 2026-12-16 - Open PR backlog merged (#212-#227), end-screen wording (#231), app music-CD/busy-drive/progress (#232) (main = 9d9ceb7)
 
 **NONE of today's merges has been run on a real disc.** Full PowerShell suite on main afterwards: 33 files, 1651 tests, 0 failures (Windows PowerShell only; the known pwsh-only Test-SeriesEpisodeRename failure was not re-run in pwsh).
