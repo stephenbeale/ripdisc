@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-21 - Windows App: Slow Drives No Longer Stuck
+
+### Fixed
+- A disc that took more than 3 seconds to answer (still spinning up) left its drive as "(busy, not answering)" until a disc was inserted or ejected. It now shows "(still reading the disc...)", and the disc name, type and title fill in when the drive answers. The drive is not read a second time. A typed title is still never replaced.
+
+**Testing status:** build 0 warnings; C# tests 142/142. Checked in the real window with a simulated slow answer. **Not seen with a real slow disc.**
+
 ## 2026-12-21 - Windows App: Open the Folder When Finished
 
 ### Added
