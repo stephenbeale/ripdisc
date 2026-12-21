@@ -36,6 +36,13 @@ public class RipSessionControl : UserControl
     private readonly Button _openLogs = new() { Text = "Open logs", AutoSize = true, MinimumSize = new Size(110, 32) };
     private readonly Button _fromDisc = new() { Text = "From disc", AutoSize = true };
     private readonly ToolTip _tips = new();
+    // Where the files will go, redrawn as the form changes (OutputPreview)
+    private readonly Label _preview = new()
+    {
+        AutoSize = true, Font = new Font("Consolas", 9.5f), ForeColor = Color.FromArgb(40, 40, 40), Margin = new Padding(3, 4, 3, 2)
+    };
+    private readonly System.Windows.Forms.Timer _previewTimer = new() { Interval = 300 };
+    private int _previewRequest;
 
     private readonly RichTextBox _log = new()
     {
@@ -137,6 +144,18 @@ public class RipSessionControl : UserControl
         _processQueue.Click += async (_, _) => await ProcessQueueAsync();
         _cancel.Click += (_, _) => CancelRun();
         _openWhenDone.Checked = saved.OpenFolderWhenDone;
+        // Typing waits 0.3 s, so the output drive (maybe asleep) is not asked on every key
+        _previewTimer.Tick += async (_, _) => { _previewTimer.Stop(); await UpdatePreviewAsync(); };
+        foreach (var box in new Control[] { _title, _year })
+            box.TextChanged += (_, _) => { _previewTimer.Stop(); _previewTimer.Start(); };
+        _series.CheckedChanged += (_, _) => _previewTimer.Start();
+        _season.SelectedIndexChanged += (_, _) => _previewTimer.Start();
+        _disc.ValueChanged += (_, _) => _previewTimer.Start();
+        _outputDrive.SelectedIndexChanged += (_, _) => _previewTimer.Start();
+        _queue.CheckedChanged += (_, _) => _previewTimer.Start();
+        _bluray.CheckedChanged += (_, _) => _previewTimer.Start();
+        Disposed += (_, _) => _previewTimer.Dispose();
+        _previewTimer.Start();
         _openWhenDone.CheckedChanged += (_, _) =>
             AppSettings.Update(AppSettings.DefaultPath, s => s.OpenFolderWhenDone = _openWhenDone.Checked);
         _saveDefaults.Click += (_, _) => SaveDefaults();
@@ -162,9 +181,9 @@ public class RipSessionControl : UserControl
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        void AddRow(string label, Control control)
+        void AddRow(string label, Control control, bool top = false)
         {
-            fields.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 7, 10, 3) });
+            fields.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = top ? AnchorStyles.Left | AnchorStyles.Top : AnchorStyles.Left, Margin = new Padding(3, 7, 10, 3) });
             fields.Controls.Add(control);
         }
 
@@ -176,6 +195,7 @@ public class RipSessionControl : UserControl
         AddRow("Output drive:", _outputDrive);
         AddRow("", Flow(_queue, _bluray));
         AddRow("", _openWhenDone);
+        AddRow("Saved as:", _preview, top: true);
 
         var buttons = Flow(_start, _cancel, _processQueue, _openLogs, _saveDefaults);
         buttons.Dock = DockStyle.Top;
@@ -649,6 +669,29 @@ public class RipSessionControl : UserControl
         _claims.ReleaseDrive(this);
         try { BeginInvoke(() => DriveFreed?.Invoke(this, EventArgs.Empty)); }
         catch (InvalidOperationException) { } // the tab is closing
+    }
+
+    // Off the UI thread: finding an existing folder reads the output drive. Only the newest answer is shown
+    private async Task UpdatePreviewAsync()
+    {
+        var request = ++_previewRequest;
+        var year = _year.Text.Trim();
+        var options = new RipOptions
+        {
+            Title = _title.Text.Trim(),
+            Year = _series.Checked || !MovieFolder.IsYear(year) ? "" : year,
+            Series = _series.Checked,
+            Season = _series.Checked ? (_season.SelectedItem as SeasonChoice)?.Number ?? 0 : 0,
+            SpecialsSeason = _series.Checked && (_season.SelectedItem as SeasonChoice)?.Number == 0,
+            Disc = (int)_disc.Value,
+            OutputDrive = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
+            Queue = _queue.Checked,
+            Bluray = _bluray.Checked
+        };
+        var lines = await Task.Run(() => OutputPreview.Build(options, _config));
+        if (IsDisposed || request != _previewRequest)
+            return;
+        _preview.Text = string.Join(Environment.NewLine, lines);
     }
 
     private void SaveDefaults()

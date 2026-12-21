@@ -9,6 +9,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Added
 - RipDiscGui.exe has a Year box and a "Look up..." button: it searches IMDb (the same keyless feed as `rip-disc.ps1`) and lists titles with year, kind and cast. A film of the same name is picked for you; otherwise you pick, search again, or type the title and year. Picking a TV series ticks "TV series".
 - With `movieFolderNaming: "title-year"` in the config, Start rip opens the lookup when a film has no year. An empty year is allowed. Not asked when the title already holds a year, when Disc 2+ finds Disc 1's folder, or when `askFolderYear` is false.
+- A "Saved as:" preview under the options shows the folder and file names the rip will make (film, extras, Disc 2, series, the temp folder), as a tree, and whether the folder is new or already there. It updates as you type (new `OutputPreview`). MakeMKV's own title names are only known after ripping, so `title_t01` stands in for them.
 - Defaults: "Save as defaults" stores the disc drive, output drive and queue choice for new tabs. Starting a rip to a drive that is not the default offers to make it so, once per drive. Kept in `ripdiscgui-settings.json`; `rip-disc.ps1` and `ripdisc-config.json` are unaffected.
 - Films with a year go to `DVDs\Title (Year)`, and the encode queue carries the year.
 - Disc labels have no apostrophes, and IMDb does not match "New Years Eve" to "New Year's Eve" (2011), so the search is repeated with one put in when no film of the same name is found.
@@ -28,7 +29,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Not included
 - TheDiscDB and TMDb suggestions, near-miss folder names and the duplicate check are still PowerShell only.
 
-**Testing status:** build 0 warnings; C# tests 176/176 (34 new). The lookup was run against IMDb in the real window (New Years Eve gave "New Year's Eve" 2011, Little Big Man gave 1970), and a new window showed D: and G: busy during two real app rips. The close, defaults and background-tab changes were checked in the real window. Moving to the next free drive is unit-tested only (both real drives were busy). **No rip has been started with a year yet.**
+**Testing status:** build 0 warnings; C# tests 181/181 (39 new). The lookup was run against IMDb in the real window (New Years Eve gave "New Year's Eve" 2011, Little Big Man gave 1970), and a new window showed D: and G: busy during two real app rips. The close, defaults and background-tab changes were checked in the real window. Moving to the next free drive is unit-tested only (both real drives were busy). **No rip has been started with a year yet.**
 
 ## 2026-12-21 - Windows App: Slow Drives No Longer Stuck
 
