@@ -3890,6 +3890,42 @@ function Hide-RipProgressBar {
     }
 }
 
+# Stall watch for the MakeMKV loop. MakeMKV can go completely quiet: a USB drive that stops
+# answering holds up its own rip, and also every other rip still starting, because MakeMKV
+# checks all drives first (2026-12-21: Winstanley's Blu-ray drive G: stopped answering and
+# Oedipus Rex in D: waited behind it, both silent for hours, until the drives were replugged).
+# Progress lines can keep coming while it is stuck, so only bytes written or a moved percentage
+# count as activity. Returns 'ok', 'stalled' (the moment to warn) or 'warned' (still stalled).
+function Get-RipStallState {
+    param([datetime]$LastActivity, [datetime]$Now, [int]$StallSeconds, [bool]$Warned)
+    if (($Now - $LastActivity).TotalSeconds -lt $StallSeconds) { return 'ok' }
+    if ($Warned) { return 'warned' }
+    return 'stalled'
+}
+
+# What to tell the user when MakeMKV has done nothing for a while.
+function Get-RipStallMessage {
+    param([bool]$RipStarted, [string]$Drive, [int]$Minutes)
+    $lines = @("MakeMKV has done nothing for $Minutes minutes: nothing written, no progress.")
+    if ($RipStarted) {
+        $lines += "The drive $Drive has probably stopped answering."
+    } else {
+        $lines += "It has not started copying yet. MakeMKV checks every drive first, so a drive that has"
+        $lines += "stopped answering holds it up - this one ($Drive) or another one, even one ripping elsewhere."
+    }
+    $lines += "Unplug the drive's USB lead and plug it back in; the rip carries on if the drive comes back."
+    $lines += "Press S to stop this rip."
+    return $lines
+}
+
+# Bytes of MKV written so far in the rip folder (0 when there are none).
+function Get-RipFolderBytes {
+    param([string]$Folder)
+    $sum = (Get-ChildItem -LiteralPath $Folder -Filter '*.mkv' -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    if ($sum) { return [long]$sum }
+    return [long]0
+}
+
 # Parses makemkvcon's --progress=-same output line
 #   "Current progress - 42%  , Total progress - 17% "
 # into its two percentages, or $null for any other line.
@@ -4268,6 +4304,15 @@ $preRipErrorCount = 0
 $preRipErrorThreshold = 50
 $preRipErrorDrive = ""
 $wasKilledForAuth = $false
+# Stall watch (Get-RipStallState): RIPDISC_STALL_SECONDS is for tests
+$stallSeconds = 300
+if ("$env:RIPDISC_STALL_SECONDS" -match '^\d+$' -and [int]$env:RIPDISC_STALL_SECONDS -gt 0) { $stallSeconds = [int]$env:RIPDISC_STALL_SECONDS }
+$wasKilledForStall = $false
+$stallWarned = $false
+$stallIcon = $null
+$lastActivity = Get-Date
+$lastFolderBytes = Get-RipFolderBytes -Folder $makemkvOutputDir
+$stallDrive = if ($DriveIndex -ge 0 -and -not ($script:LaunchParams -and $script:LaunchParams.ContainsKey('Drive'))) { $discSource } else { $driveLetter }
 # --progress=-same makes MakeMKV report progress on stdout. Those lines drive a Write-Progress bar
 # plus a console milestone every 10% instead of being printed raw (they arrive many times a second).
 $progressStartTime = $null
@@ -4289,9 +4334,57 @@ $proc.Start() | Out-Null
 
 $makemkvFullOutput = New-Object System.Collections.ArrayList
 
-# Read stdout line by line, checking for stuck retry loops
-while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
+# Read stdout line by line, checking for stuck retry loops. Read without blocking, so the stall
+# watch still runs when MakeMKV prints nothing at all.
+$readTask = $proc.StandardOutput.ReadLineAsync()
+while ($true) {
+    if (-not $readTask.Wait(2000)) {
+        $bytes = Get-RipFolderBytes -Folder $makemkvOutputDir
+        if ($bytes -ne $lastFolderBytes) { $lastFolderBytes = $bytes; $lastActivity = Get-Date }
+        $stallState = Get-RipStallState -LastActivity $lastActivity -Now (Get-Date) -StallSeconds $stallSeconds -Warned $stallWarned
+        if ($stallState -eq 'ok' -and $stallWarned) {
+            $stallWarned = $false
+            if ($stallIcon) { try { $stallIcon.Dispose() } catch {}; $stallIcon = $null }
+            $host.UI.RawUI.WindowTitle = $windowTitle
+            Hide-RipProgressBar
+            Write-Host "`nMakeMKV is working again." -ForegroundColor Green
+            Write-Log "MakeMKV working again after a stall"
+        } elseif ($stallState -eq 'stalled') {
+            $stallWarned = $true
+            $stallMinutes = [int][math]::Round($stallSeconds / 60)
+            Hide-RipProgressBar
+            Write-Host ""
+            foreach ($stallLine in (Get-RipStallMessage -RipStarted $ripStarted -Drive $stallDrive -Minutes $stallMinutes)) {
+                Hide-RipProgressBar
+                Write-Host $stallLine -ForegroundColor Yellow
+            }
+            Write-Log "MakeMKV stalled - nothing written and no progress for $stallMinutes min (rip started: $ripStarted)"
+            $host.UI.RawUI.WindowTitle = "$windowTitle - STALLED"
+            $stallIcon = Send-DriveDisconnectAlert -Title "rip-disc: MakeMKV stalled" -Message "$(Get-TitleSummary) - nothing for $stallMinutes minutes. Check the drives, or press S in the rip window to stop."
+        }
+        if ($stallWarned) {
+            $stopKey = $false
+            try { while ([Console]::KeyAvailable) { if ([Console]::ReadKey($true).Key -eq 'S') { $stopKey = $true } } } catch {}
+            if ($stopKey) {
+                $wasKilledForStall = $true
+                Hide-RipProgressBar
+                Write-Host "Stopping MakeMKV..." -ForegroundColor Yellow
+                Write-Log "User stopped MakeMKV after a stall"
+                try { $proc.Kill() } catch {}
+                break
+            }
+        }
+        continue
+    }
+    $line = $readTask.Result
+    if ($null -eq $line) { break }
+    $readTask = $proc.StandardOutput.ReadLineAsync()
     [void]$makemkvFullOutput.Add($line)
+    # A line that is not a repeated progress figure is activity
+    $stallProgress = ConvertFrom-MakeMkvProgressLine -Line $line
+    if (-not $stallProgress -or "$($stallProgress.Current)/$($stallProgress.Total)" -ne $lastProgressKey) {
+        if ($line -notmatch "at offset '\d+'") { $lastActivity = Get-Date }
+    }
 
     # Detect the point where MakeMKV stops enumerating drives and starts the actual rip
     # (Not "Current progress/operation": with --progress=-same those also appear while MakeMKV is
@@ -4416,6 +4509,8 @@ while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
 }
 
 try { $proc.WaitForExit() } catch {}
+if ($stallIcon) { try { $stallIcon.Dispose() } catch {}; $stallIcon = $null }
+if ($stallWarned) { $host.UI.RawUI.WindowTitle = $windowTitle }
 Write-Progress -Id 1 -Activity "MakeMKV" -Completed
 $script:RipBarShown = $false
 if ($progressStartTime) {
@@ -4430,7 +4525,7 @@ if ($progressStartTime) {
 $salvagedFiles = @(Get-ChildItem -Path $makemkvOutputDir -Filter "*.mkv" -ErrorAction SilentlyContinue)
 if ($wasKilledForStuck -and $salvagedFiles.Count -gt 0) {
     $makemkvExitCode = 0
-} elseif ($wasKilledForStuck -or $wasKilledForAuth) {
+} elseif ($wasKilledForStuck -or $wasKilledForAuth -or $wasKilledForStall) {
     $makemkvExitCode = 1
 } else {
     $makemkvExitCode = $proc.ExitCode
@@ -4438,7 +4533,7 @@ if ($wasKilledForStuck -and $salvagedFiles.Count -gt 0) {
 
 $makemkvOutputText = $makemkvFullOutput -join "`n"
 
-if (-not (Test-MakeMkvDriveDisconnected -OutputText $makemkvOutputText)) { break }
+if ($wasKilledForStall -or -not (Test-MakeMkvDriveDisconnected -OutputText $makemkvOutputText)) { break }
 Write-Log "MakeMKV attempt $ripAttempt/$maxRipAttempts - drive disconnected mid-rip"
 if ($ripAttempt -ge $maxRipAttempts) {
     Write-Host "`nThe drive disconnected again - giving up after $maxRipAttempts attempts." -ForegroundColor Red
@@ -4505,7 +4600,11 @@ if ($makemkvExitCode -ne 0) {
     # own unmistakable Windows error text and, unlike the checks below, means the disc WAS read
     # fine; something interrupted writing partway through, so "drive/disc not found" would be
     # actively misleading here.
-    if (Test-MakeMkvDriveDisconnected -OutputText $makemkvOutputText) {
+    if ($wasKilledForStall) {
+        $errorMessage = "MakeMKV stopped responding (nothing written for $([int][math]::Round($stallSeconds / 60)) minutes) and was stopped. A USB drive had probably stopped answering - this one or another, since MakeMKV checks every drive. Replug the drives, then run again"
+        Write-Host "`nERROR: $errorMessage" -ForegroundColor Red
+    }
+    elseif (Test-MakeMkvDriveDisconnected -OutputText $makemkvOutputText) {
         $errorMessage = "The drive disconnected (or the disc was ejected) partway through the rip - check the drive's USB/power connection and that the disc is still seated, then try again"
         Write-Host "`nERROR: $errorMessage" -ForegroundColor Red
     }

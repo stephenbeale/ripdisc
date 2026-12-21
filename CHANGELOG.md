@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-21 - Warn When MakeMKV Stalls
+
+### Added
+- `rip-disc.ps1` warns when MakeMKV has done nothing for 5 minutes (no bytes written and no change in its percentage; repeated progress lines and read errors do not count). It beeps, shows a tray notification, puts STALLED in the window title and says what to do: replug the drive's USB lead (the rip carries on if the drive comes back) or press S to stop. Before copying starts it explains that MakeMKV checks every drive first, so a drive that stopped answering in another rip can hold this one up. When the data moves again it says "MakeMKV is working again". S stops the rip with an error saying a drive probably stopped answering.
+- MakeMKV's output is now read without blocking (`ReadLineAsync` plus a 2-second wait), so the watch runs even when MakeMKV prints nothing. Before, the script sat waiting for the next line for ever.
+- New helpers `Get-RipStallState`, `Get-RipStallMessage`, `Get-RipFolderBytes`; `RIPDISC_STALL_SECONDS` changes the 5 minutes (for tests).
+
+Trigger: 2026-12-21, Winstanley's Blu-ray drive G: stopped answering at about 18:00 and Oedipus Rex in D: waited behind it; both windows sat silent for over three hours until the drives were replugged.
+
+**Testing status:** new tests/Test-RipStallWatch.ps1 16/16 in Windows PowerShell and pwsh, including the non-blocking read against a child process that goes quiet. Test-MakeMkvProgress 33/33 in both (its loop locator updated). Full suite: 33 files pass; Test-OutputDriveAndGenre not run (real rips in progress). **Not seen on a real stalled drive.**
+
 ## 2026-12-20 - Publish the Windows App for Other People
 
 ### Changed
