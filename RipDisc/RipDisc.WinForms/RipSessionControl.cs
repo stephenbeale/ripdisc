@@ -238,7 +238,7 @@ public class RipSessionControl : UserControl
             var match = combo.Items.Cast<DriveItem>().FirstOrDefault(d => d.Letter.Equals(letter, StringComparison.OrdinalIgnoreCase));
             if (match == null)
             {
-                match = new DriveItem(letter, $"{letter} (default, not found)", null);
+                match = new DriveItem(letter, $"{letter} (not connected)", null, Missing: true);
                 combo.Items.Insert(0, match);
             }
             combo.SelectedItem = match;
@@ -513,6 +513,13 @@ public class RipSessionControl : UserControl
 
     private async Task StartRipAsync()
     {
+        if (_drive.SelectedItem is DriveItem { Missing: true } missing)
+        {
+            MessageBox.Show(this, $"Windows cannot see {missing.Letter}. Check the drive's USB and power leads, or pick another drive.",
+                "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            await RefreshOpticalDrivesAsync();
+            return;
+        }
         if (_drive.SelectedItem is DriveItem { Busy: true } busy)
         {
             MessageBox.Show(this, $"{busy.Letter} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
@@ -1004,10 +1011,11 @@ public class RipSessionControl : UserControl
         public override string ToString() => Display;
     }
 
-    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false, bool Unsure = false, Task<DriveItem?>? LateRead = null)
+    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false, bool Unsure = false, Task<DriveItem?>? LateRead = null, bool Missing = false)
     {
         public DriveUse Use => this switch
         {
+            { Missing: true } => DriveUse.Missing,
             { Busy: true } => DriveUse.Busy,
             { Unsure: true } => DriveUse.NotRead,
             { Kind: DiscKind.AudioCd } => DriveUse.MusicCd,

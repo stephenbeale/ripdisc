@@ -12,6 +12,8 @@ public class FreeDriveTests
     [InlineData(0, 2, VideoDisc, Busy, Busy)]        // wraps round
     [InlineData(0, 0, NoDisc, VideoDisc)]            // not busy: left alone
     [InlineData(0, 0, Busy, Busy)]                   // nothing free: left alone
+    [InlineData(1, 0, Missing, VideoDisc)]           // the default is unplugged: a connected one
+    [InlineData(0, 0, Missing, Busy)]                // nothing free: left alone, so the list says why
     [InlineData(0, 0, Busy)]
     [InlineData(-1, -1)]
     public void Pick(int expected, int selected, params DriveUse[] drives) =>
