@@ -13,6 +13,22 @@ public class AppSettings
 
     public bool OpenFolderWhenDone { get; set; } = true;
 
+    /// <summary>"D:", or null to use ripdisc-config.json's defaultInputDrive.</summary>
+    public string? DiscDrive { get; set; }
+
+    /// <summary>"F:", or null to use ripdisc-config.json's defaultOutputDrive.</summary>
+    public string? OutputDrive { get; set; }
+
+    public bool QueueEncode { get; set; }
+
+    /// <summary>Output drives the user said no to making the default, so they are not asked again.</summary>
+    public List<string> DeclinedOutputDrives { get; set; } = new();
+
+    /// <summary>Offer to make a drive the default: it is not already, and was not turned down before.</summary>
+    public bool ShouldOfferOutputDrive(string drive, string? currentDefault) =>
+        !string.Equals(drive, currentDefault, StringComparison.OrdinalIgnoreCase) &&
+        !(DeclinedOutputDrives ?? new()).Contains(drive, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>A missing or unreadable file means the defaults.</summary>
     public static AppSettings Load(string path)
     {
@@ -24,6 +40,15 @@ public class AppSettings
         {
             return new AppSettings();
         }
+    }
+
+    /// <summary>Changes some settings and keeps the rest as they are on disk.</summary>
+    public static bool Update(string path, Action<AppSettings> change)
+    {
+        var settings = Load(path);
+        settings.DeclinedOutputDrives ??= new();
+        change(settings);
+        return settings.Save(path);
     }
 
     /// <summary>Returns false when the file could not be written; the choice then lasts for this run only.</summary>

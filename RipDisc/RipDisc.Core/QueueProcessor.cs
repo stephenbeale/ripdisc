@@ -65,6 +65,7 @@ public class QueueProcessor
             var options = new RipOptions
             {
                 Title = entry.Title,
+                Year = entry.Year ?? string.Empty,
                 Series = entry.Series,
                 Season = entry.Season,
                 SpecialsSeason = entry.SpecialsSeason,

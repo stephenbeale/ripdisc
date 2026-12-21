@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-21 - Windows App: Title and Year Lookup
+
+### Added
+- RipDiscGui.exe has a Year box and a "Look up..." button: it searches IMDb (the same keyless feed as `rip-disc.ps1`) and lists titles with year, kind and cast. A film of the same name is picked for you; otherwise you pick, search again, or type the title and year. Picking a TV series ticks "TV series".
+- With `movieFolderNaming: "title-year"` in the config, Start rip opens the lookup when a film has no year. An empty year is allowed. Not asked when the title already holds a year, when Disc 2+ finds Disc 1's folder, or when `askFolderYear` is false.
+- A "Saved as:" preview under the options shows the folder and file names the rip will make (film, extras, Disc 2, series, the temp folder), as a tree, and whether the folder is new or already there. It updates as you type (new `OutputPreview`). MakeMKV's own title names are only known after ripping, so `title_t01` stands in for them.
+- Defaults: "Save as defaults" stores the disc drive, output drive and queue choice for new tabs. Starting a rip to a drive that is not the default offers to make it so, once per drive. Kept in `ripdiscgui-settings.json`; `rip-disc.ps1` and `ripdisc-config.json` are unaffected.
+- Films with a year go to `DVDs\Title (Year)`, and the encode queue carries the year.
+- Disc labels have no apostrophes, and IMDb does not match "New Years Eve" to "New Year's Eve" (2011), so the search is repeated with one put in when no film of the same name is found.
+
+### Fixed
+- Blu-rays had every subtitle burned into the picture in the app and `RipDisc.exe`, even with the Blu-ray box ticked: MP4 cannot hold Blu-ray subtitles, so HandBrake burns them in despite `--subtitle-burned=none`. They now use `rip-disc.ps1`'s setting (`--subtitle scan --subtitle-burned`: only a short foreign-dialogue track is burned in). The Blu-ray box is set from the disc, and a title too big for a DVD switches Blu-ray mode on. Films already encoded need ripping again.
+- MakeMKV rips started by the app or `RipDisc.exe` (`mkv dev:D: ...`) were not seen as busy by other app windows, which then read the disc and offered the drive. If Windows cannot list the commands in time and a MakeMKV is running, no drive is read.
+- A drive Windows cannot see says "(not connected)" instead of "(default, not found)", the disc drive list moves to a connected drive, and Start rip says to check the leads instead of starting a rip that fails.
+- A tab frees its disc drive once the disc is ripped and ejected, so another tab can rip from it while the first still encodes. It used to hold the drive until the encode ended. The title stays reserved until then.
+- A tab in the background keeps its percentage in its title.
+
+### Changed
+- Closing a tab always asks first, also when nothing is running. Closing the window asks when it holds more than one tab.
+- The disc drive list no longer sits on a busy drive: it moves to the next free one, preferring a drive holding a DVD or Blu-ray (new `FreeDrive`). It stays put when every drive is busy, and in a tab that is ripping.
+- App and `RipDisc.exe`: with no year given, a film goes into the one existing `Title` or `Title (Year)` folder if there is one, as in `rip-disc.ps1`.
+
+### Not included
+- TheDiscDB and TMDb suggestions, near-miss folder names and the duplicate check are still PowerShell only.
+
+**Testing status:** build 0 warnings; C# tests 181/181 (39 new). The lookup was run against IMDb in the real window (New Years Eve gave "New Year's Eve" 2011, Little Big Man gave 1970), and a new window showed D: and G: busy during two real app rips. The close, defaults and background-tab changes were checked in the real window. Moving to the next free drive is unit-tested only (both real drives were busy). **No rip has been started with a year yet.**
+
 ## 2026-12-21 - Windows App: Slow Drives No Longer Stuck
 
 ### Fixed

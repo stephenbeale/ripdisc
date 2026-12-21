@@ -15,6 +15,8 @@ public class RipSessionControl : UserControl
     private readonly RipConfig _config;
 
     private readonly TextBox _title = new() { Width = 320 };
+    private readonly TextBox _year = new() { Width = 50, MaxLength = 4 };
+    private readonly Button _lookUp = new() { Text = "Look up...", AutoSize = true };
     private readonly CheckBox _series = new() { Text = "TV series", AutoSize = true };
     // Season 1 by default; 0 is Jellyfin's extras/specials season; None is a series with no season folders
     private readonly ComboBox _season = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, Enabled = false };
@@ -22,7 +24,7 @@ public class RipSessionControl : UserControl
     private readonly ComboBox _drive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly ComboBox _outputDrive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly CheckBox _queue = new() { Text = "Queue the encode (rip now, encode later)", AutoSize = true };
-    private readonly CheckBox _bluray = new() { Text = "Blu-ray (retry encodes without subtitles)", AutoSize = true };
+    private readonly CheckBox _bluray = new() { Text = "Blu-ray (subtitles are not burned in)", AutoSize = true };
 
     // Read when the rip ends, so it stays enabled and can be changed while one runs
     private readonly CheckBox _openWhenDone = new() { Text = "Open the folder when finished", AutoSize = true };
@@ -30,9 +32,17 @@ public class RipSessionControl : UserControl
     private readonly Button _start = new() { Text = "Start rip", AutoSize = true, MinimumSize = new Size(110, 32) };
     private readonly Button _processQueue = new() { Text = "Process queue", AutoSize = true, MinimumSize = new Size(110, 32) };
     private readonly Button _cancel = new() { Text = "Cancel", AutoSize = true, MinimumSize = new Size(110, 32), Enabled = false };
+    private readonly Button _saveDefaults = new() { Text = "Save as defaults", AutoSize = true, MinimumSize = new Size(110, 32) };
     private readonly Button _openLogs = new() { Text = "Open logs", AutoSize = true, MinimumSize = new Size(110, 32) };
     private readonly Button _fromDisc = new() { Text = "From disc", AutoSize = true };
     private readonly ToolTip _tips = new();
+    // Where the files will go, redrawn as the form changes (OutputPreview)
+    private readonly Label _preview = new()
+    {
+        AutoSize = true, Font = new Font("Consolas", 9.5f), ForeColor = Color.FromArgb(40, 40, 40), Margin = new Padding(3, 4, 3, 2)
+    };
+    private readonly System.Windows.Forms.Timer _previewTimer = new() { Interval = 300 };
+    private int _previewRequest;
 
     private readonly RichTextBox _log = new()
     {
@@ -52,6 +62,8 @@ public class RipSessionControl : UserControl
         AutoSize = true, Font = new Font("Segoe UI", 10.5f), Text = "", Margin = new Padding(0, 4, 0, 2)
     };
     private TableLayoutPanel _progressPanel = null!;
+    // Not _progressPanel.Visible: that reads false while another tab is in front
+    private bool _hasProgress;
 
     // Progress state for the current run: when each tool started, and which encode is running
     private ProgressTool? _progressTool;
@@ -72,6 +84,8 @@ public class RipSessionControl : UserControl
     public event EventHandler? CaptionChanged;
     /// <summary>Raised when a rip or queue run starts or ends.</summary>
     public event EventHandler? RunningChanged;
+    /// <summary>Raised when this tab's disc is done with, though its encode still runs.</summary>
+    public event EventHandler? DriveFreed;
     /// <summary>Raised before a question is shown, so the window can bring this tab to the front.</summary>
     public event EventHandler? AttentionNeeded;
 
@@ -82,6 +96,8 @@ public class RipSessionControl : UserControl
 
     // Title text the app filled in from a disc label; a title the user typed is never replaced
     private string? _autoTitle;
+    // Year taken from a lookup: dropped when the title is edited afterwards, a typed year is kept
+    private string? _lookedUpYear;
     private bool _refreshingDrives;
     private bool _refreshAgain;
     private bool _suppressDriveChanged;
@@ -92,6 +108,13 @@ public class RipSessionControl : UserControl
     {
         _claims = claims;
         _config = RipConfig.Load();
+        // The app's own saved defaults win over the config the scripts share
+        var saved = AppSettings.Load(AppSettings.DefaultPath);
+        if (SafeNormalize(saved.DiscDrive) is { } discDrive)
+            _config.DefaultInputDrive = discDrive;
+        if (SafeNormalize(saved.OutputDrive) is { } outputDrive)
+            _config.DefaultOutputDrive = outputDrive;
+        _queue.Checked = saved.QueueEncode;
         Dock = DockStyle.Fill;
 
         BuildLayout();
@@ -102,18 +125,41 @@ public class RipSessionControl : UserControl
         for (var n = 1; n <= 99; n++)
             _season.Items.Add(new SeasonChoice(n, n.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         SelectSeason(1);
-        _series.CheckedChanged += (_, _) => _season.Enabled = _series.Checked;
+        _series.CheckedChanged += (_, _) => { _season.Enabled = _series.Checked; _year.Enabled = !_series.Checked; };
         _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) FillFromDisc(userAsked: false); };
         _fromDisc.Click += (_, _) => FillFromDisc(userAsked: true);
         _tips.SetToolTip(_fromDisc, "Fill the title (and season/disc for a series) from the disc's label");
+        _lookUp.Click += (_, _) => LookUpTitle();
+        _tips.SetToolTip(_lookUp, "Find the title and year on IMDb");
+        _tips.SetToolTip(_year, "A film's year, for a \"Title (Year)\" folder. Empty: no year");
+        _title.TextChanged += (_, _) =>
+        {
+            if (_lookedUpYear != null && _year.Text == _lookedUpYear)
+                _year.Text = "";
+            _lookedUpYear = null;
+        };
         _title.TextChanged += (_, _) => { if (!IsRunning) CaptionChanged?.Invoke(this, EventArgs.Empty); };
         Load += async (_, _) => await RefreshOpticalDrivesAsync();
         _start.Click += async (_, _) => await StartRipAsync();
         _processQueue.Click += async (_, _) => await ProcessQueueAsync();
         _cancel.Click += (_, _) => CancelRun();
-        _openWhenDone.Checked = AppSettings.Load(AppSettings.DefaultPath).OpenFolderWhenDone;
+        _openWhenDone.Checked = saved.OpenFolderWhenDone;
+        // Typing waits 0.3 s, so the output drive (maybe asleep) is not asked on every key
+        _previewTimer.Tick += async (_, _) => { _previewTimer.Stop(); await UpdatePreviewAsync(); };
+        foreach (var box in new Control[] { _title, _year })
+            box.TextChanged += (_, _) => { _previewTimer.Stop(); _previewTimer.Start(); };
+        _series.CheckedChanged += (_, _) => _previewTimer.Start();
+        _season.SelectedIndexChanged += (_, _) => _previewTimer.Start();
+        _disc.ValueChanged += (_, _) => _previewTimer.Start();
+        _outputDrive.SelectedIndexChanged += (_, _) => _previewTimer.Start();
+        _queue.CheckedChanged += (_, _) => _previewTimer.Start();
+        _bluray.CheckedChanged += (_, _) => _previewTimer.Start();
+        Disposed += (_, _) => _previewTimer.Dispose();
+        _previewTimer.Start();
         _openWhenDone.CheckedChanged += (_, _) =>
-            new AppSettings { OpenFolderWhenDone = _openWhenDone.Checked }.Save(AppSettings.DefaultPath);
+            AppSettings.Update(AppSettings.DefaultPath, s => s.OpenFolderWhenDone = _openWhenDone.Checked);
+        _saveDefaults.Click += (_, _) => SaveDefaults();
+        _tips.SetToolTip(_saveDefaults, "Start new tabs with this disc drive, output drive and queue choice");
         _tips.SetToolTip(_openWhenDone, "Off: asks whether to open the folder once the rip has finished");
         _openLogs.Click += (_, _) => OpenFolder(_config.LogDirectory);
 
@@ -135,22 +181,23 @@ public class RipSessionControl : UserControl
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        void AddRow(string label, Control control)
+        void AddRow(string label, Control control, bool top = false)
         {
-            fields.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 7, 10, 3) });
+            fields.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = top ? AnchorStyles.Left | AnchorStyles.Top : AnchorStyles.Left, Margin = new Padding(3, 7, 10, 3) });
             fields.Controls.Add(control);
         }
 
         var seriesRow = Flow(_series, new Label { Text = "Season:", AutoSize = true, Margin = new Padding(16, 6, 3, 0) }, _season);
-        AddRow("Title:", Flow(_title, _fromDisc));
+        AddRow("Title:", Flow(_title, new Label { Text = "Year:", AutoSize = true, Margin = new Padding(8, 7, 3, 0) }, _year, _lookUp, _fromDisc));
         AddRow("Type:", seriesRow);
         AddRow("Disc:", _disc);
         AddRow("Disc drive:", _drive);
         AddRow("Output drive:", _outputDrive);
         AddRow("", Flow(_queue, _bluray));
         AddRow("", _openWhenDone);
+        AddRow("Saved as:", _preview, top: true);
 
-        var buttons = Flow(_start, _cancel, _processQueue, _openLogs);
+        var buttons = Flow(_start, _cancel, _processQueue, _openLogs, _saveDefaults);
         buttons.Dock = DockStyle.Top;
         buttons.Padding = new Padding(10, 0, 10, 8);
 
@@ -213,7 +260,7 @@ public class RipSessionControl : UserControl
             var match = combo.Items.Cast<DriveItem>().FirstOrDefault(d => d.Letter.Equals(letter, StringComparison.OrdinalIgnoreCase));
             if (match == null)
             {
-                match = new DriveItem(letter, $"{letter} (default, not found)", null);
+                match = new DriveItem(letter, $"{letter} (not connected)", null, Missing: true);
                 combo.Items.Insert(0, match);
             }
             combo.SelectedItem = match;
@@ -258,6 +305,9 @@ public class RipSessionControl : UserControl
                     foreach (var item in items.Where(i => i != null))
                         _drive.Items.Add(item!);
                     SelectOrAdd(_drive, selected);
+                    // A running tab keeps showing the drive it is ripping
+                    if (!IsRunning)
+                        _drive.SelectedIndex = Core.FreeDrive.Pick(_drive.Items.Cast<DriveItem>().Select(d => d.Use).ToList(), _drive.SelectedIndex);
                 }
                 finally
                 {
@@ -369,14 +419,22 @@ public class RipSessionControl : UserControl
             }
             catch (Exception ex) when (ex is System.Management.ManagementException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
             {
-                return new BusyState(Array.Empty<string>(), 0);
+                return new BusyState(Array.Empty<string>(), RunningMakeMkvCount());
             }
         });
         var finished = await Task.WhenAny(fromProcesses, Task.Delay(TimeSpan.FromSeconds(4)));
-        var found = finished == fromProcesses ? fromProcesses.Result : new BusyState(Array.Empty<string>(), 0);
+        // Windows too slow to say which drives: a running MakeMKV still means no drive is safe to read
+        var found = finished == fromProcesses ? fromProcesses.Result : new BusyState(Array.Empty<string>(), RunningMakeMkvCount());
         // Drives other tabs of this window are ripping count as busy too
         var otherTabs = _claims.DrivesInUse(except: this);
         return new BusyState(claimed.Concat(found.Drives).Concat(otherTabs).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), found.UnknownMakeMkvRips);
+    }
+
+    private static int RunningMakeMkvCount()
+    {
+        var running = System.Diagnostics.Process.GetProcesses();
+        try { return running.Count(p => p.ProcessName.StartsWith("makemkvcon", StringComparison.OrdinalIgnoreCase)); }
+        finally { foreach (var p in running) p.Dispose(); }
     }
 
     private sealed record BusyState(IReadOnlyList<string> Drives, int UnknownMakeMkvRips);
@@ -423,6 +481,9 @@ public class RipSessionControl : UserControl
                 OfferRipAudio(item);
             return;
         }
+        // The disc itself says which it is; a wrong tick burns every subtitle into the picture
+        if (item?.Kind is DiscKind.Bluray or DiscKind.Dvd)
+            _bluray.Checked = item.Kind == DiscKind.Bluray;
         var info = DiscLabel.Clean(item?.Label);
         if (info == null)
         {
@@ -439,6 +500,8 @@ public class RipSessionControl : UserControl
         if (!userAsked && current.Length > 0 && current != _autoTitle)
             return;
 
+        if (_title.Text != info.Title)
+            _year.Text = ""; // another disc: its year is not this one's
         _title.Text = info.Title;
         _autoTitle = info.Title;
         if (info.SeasonHint > 0)
@@ -475,6 +538,13 @@ public class RipSessionControl : UserControl
 
     private async Task StartRipAsync()
     {
+        if (_drive.SelectedItem is DriveItem { Missing: true } missing)
+        {
+            MessageBox.Show(this, $"Windows cannot see {missing.Letter}. Check the drive's USB and power leads, or pick another drive.",
+                "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            await RefreshOpticalDrivesAsync();
+            return;
+        }
         if (_drive.SelectedItem is DriveItem { Busy: true } busy)
         {
             MessageBox.Show(this, $"{busy.Letter} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
@@ -516,6 +586,26 @@ public class RipSessionControl : UserControl
             _title.Focus();
             return;
         }
+        var year = _year.Text.Trim();
+        if (!_series.Checked && year.Length > 0 && !MovieFolder.IsYear(year))
+        {
+            MessageBox.Show(this, "The year needs four digits, like 2011, or leave it empty.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _year.Focus();
+            return;
+        }
+        if (!_series.Checked && year.Length == 0 && _config.AskForYear && MovieFolder.YearInTitle(title).Length == 0 && !HasFolderFromEarlierDisc(title))
+        {
+            if (!LookUpTitle())
+                return;
+            if (_series.Checked)
+            {
+                // The pick was a TV series: the season and disc need checking before a rip
+                _statusLabel.Text = "TV series ticked - check the season and disc, then press Start rip";
+                return;
+            }
+            title = _title.Text.Trim();
+            year = _year.Text.Trim();
+        }
         if (!FolderName.IsSafe(title))
         {
             // Offer the cleaned title rather than refusing: "AC/DC: Live" -> "AC DC Live"
@@ -536,12 +626,14 @@ public class RipSessionControl : UserControl
                 return;
             }
             _title.Text = cleaned;
+            _year.Text = year; // same title, so its year still holds
             title = cleaned;
         }
 
         var options = new RipOptions
         {
             Title = title,
+            Year = _series.Checked ? "" : year,
             Series = _series.Checked,
             Season = _series.Checked ? (_season.SelectedItem as SeasonChoice)?.Number ?? 0 : 0,
             SpecialsSeason = _series.Checked && (_season.SelectedItem as SeasonChoice)?.Number == 0,
@@ -553,6 +645,8 @@ public class RipSessionControl : UserControl
             OpenFolderWhenDone = false // done here instead, see ShowFinishedFolders
         };
 
+        OfferOutputDefault(options.OutputDrive);
+
         // Claimed before the run starts, so a second tab cannot take the same drive or title
         var clash = _claims.TryClaimRip(this, options.Drive, title, TabName);
         if (clash != null)
@@ -563,11 +657,97 @@ public class RipSessionControl : UserControl
         _queueRun = false;
         await RunAsync($"Ripping {title}", (ui, token) =>
         {
-            var pipeline = new RipPipeline(options, _config, ui);
+            var pipeline = new RipPipeline(options, _config, ui) { DiscFinished = FreeDrive };
             var result = pipeline.Run(token);
             return (result, pipeline.FolderToOpen is { } folder ? new[] { folder } : Array.Empty<string>());
         });
     }
+
+    // From the pipeline's thread. The other tabs may use the drive while this one encodes
+    private void FreeDrive()
+    {
+        _claims.ReleaseDrive(this);
+        try { BeginInvoke(() => DriveFreed?.Invoke(this, EventArgs.Empty)); }
+        catch (InvalidOperationException) { } // the tab is closing
+    }
+
+    // Off the UI thread: finding an existing folder reads the output drive. Only the newest answer is shown
+    private async Task UpdatePreviewAsync()
+    {
+        var request = ++_previewRequest;
+        var year = _year.Text.Trim();
+        var options = new RipOptions
+        {
+            Title = _title.Text.Trim(),
+            Year = _series.Checked || !MovieFolder.IsYear(year) ? "" : year,
+            Series = _series.Checked,
+            Season = _series.Checked ? (_season.SelectedItem as SeasonChoice)?.Number ?? 0 : 0,
+            SpecialsSeason = _series.Checked && (_season.SelectedItem as SeasonChoice)?.Number == 0,
+            Disc = (int)_disc.Value,
+            OutputDrive = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
+            Queue = _queue.Checked,
+            Bluray = _bluray.Checked
+        };
+        var lines = await Task.Run(() => OutputPreview.Build(options, _config));
+        if (IsDisposed || request != _previewRequest)
+            return;
+        _preview.Text = string.Join(Environment.NewLine, lines);
+    }
+
+    private void SaveDefaults()
+    {
+        var disc = (_drive.SelectedItem as DriveItem)?.Letter;
+        var output = (_outputDrive.SelectedItem as DriveItem)?.Letter;
+        var text = $"New tabs will start with:{Environment.NewLine}{Environment.NewLine}Disc drive: {disc ?? "(none)"}{Environment.NewLine}Output drive: {output ?? "(none)"}{Environment.NewLine}Queue the encode: {(_queue.Checked ? "on" : "off")}{Environment.NewLine}{Environment.NewLine}Save these? rip-disc.ps1 keeps its own defaults.";
+        if (MessageBox.Show(this, text, "RipDisc - defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        StoreDefaults(s =>
+        {
+            s.DiscDrive = disc ?? s.DiscDrive;
+            s.OutputDrive = output ?? s.OutputDrive;
+            s.QueueEncode = _queue.Checked;
+        });
+        _config.DefaultInputDrive = disc ?? _config.DefaultInputDrive;
+        _config.DefaultOutputDrive = output ?? _config.DefaultOutputDrive;
+    }
+
+    /// <summary>A rip to a drive that is not the default: offers to make it so, once per drive.</summary>
+    private void OfferOutputDefault(string drive)
+    {
+        if (drive.Length == 0 || !AppSettings.Load(AppSettings.DefaultPath).ShouldOfferOutputDrive(drive, SafeNormalize(_config.DefaultOutputDrive)))
+            return;
+        var yes = MessageBox.Show(this, $"Make {drive} your default output drive? New tabs then start with it.{Environment.NewLine}{Environment.NewLine}No: it is not asked again for {drive}. \"Save as defaults\" changes it any time.",
+            "RipDisc - defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+        StoreDefaults(s => { if (yes) s.OutputDrive = drive; else s.DeclinedOutputDrives.Add(drive); });
+        if (yes)
+            _config.DefaultOutputDrive = drive;
+    }
+
+    private void StoreDefaults(Action<AppSettings> change)
+    {
+        var saved = AppSettings.Update(AppSettings.DefaultPath, change);
+        _statusLabel.Text = saved ? "Defaults saved" : "Defaults could not be saved";
+        if (!saved)
+            AppendLog($"Could not write {AppSettings.DefaultPath}", MessageKind.Warning);
+    }
+
+    /// <summary>Asks IMDb for the title and year and fills both boxes. False when cancelled.</summary>
+    private bool LookUpTitle()
+    {
+        using var dialog = new TitleLookupDialog(_title.Text.Trim(), _year.Text.Trim(), new TitleLookup());
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return false;
+        _title.Text = dialog.PickedTitle;
+        _year.Text = _lookedUpYear = dialog.PickedYear;
+        // Only ever ticked here: a film picked while "TV series" is ticked may be a series IMDb lacks
+        if (dialog.PickedSeries)
+            _series.Checked = true;
+        return true;
+    }
+
+    /// <summary>Disc 2 of a film goes in Disc 1's folder, whose name settles the year.</summary>
+    private bool HasFolderFromEarlierDisc(string title) =>
+        _disc.Value > 1 && _outputDrive.SelectedItem is DriveItem output && MovieFolder.FindExisting($@"{output.Letter}\DVDs", title) != null;
 
     private async Task ProcessQueueAsync()
     {
@@ -628,7 +808,7 @@ public class RipSessionControl : UserControl
             return;
 
         SetRunning(false);
-        _progressPanel.Visible = false;
+        _progressPanel.Visible = _hasProgress = false;
         _statusLabel.Text = result switch
         {
             RipResult.Success => "Finished",
@@ -690,7 +870,8 @@ public class RipSessionControl : UserControl
         _start.Enabled = !running;
         _processQueue.Enabled = !running;
         _cancel.Enabled = running;
-        foreach (Control c in new Control[] { _title, _fromDisc, _series, _disc, _drive, _outputDrive, _queue, _bluray })
+        _year.Enabled = !running && !_series.Checked;
+        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _queue, _bluray })
             c.Enabled = !running;
         _season.Enabled = !running && _series.Checked;
     }
@@ -709,7 +890,7 @@ public class RipSessionControl : UserControl
             if (title.Length > 24)
                 title = title[..23].TrimEnd() + "\u2026";
             if (IsRunning)
-                return (_progressPanel.Visible ? $"{_progressBar.Value / 10}% " : "\u25B6 ") + title;
+                return (_hasProgress ? $"{_progressBar.Value / 10}% " : "\u25B6 ") + title;
             return _lastResult switch
             {
                 RipResult.Success => "\u2713 " + title,
@@ -732,7 +913,7 @@ public class RipSessionControl : UserControl
         _encodeFiles = 1;
         _progressBar.Value = 0;
         _progressText.Text = "";
-        _progressPanel.Visible = false;
+        _progressPanel.Visible = _hasProgress = false;
     }
 
     /// <summary>
@@ -766,10 +947,10 @@ public class RipSessionControl : UserControl
         }
 
         var value = (int)Math.Round(Math.Max(0, Math.Min(100, overall)) * 10);
-        var captionChanges = value / 10 != _progressBar.Value / 10 || !_progressPanel.Visible;
+        var captionChanges = value / 10 != _progressBar.Value / 10 || !_hasProgress;
         _progressBar.Value = value;
         _progressText.Text = text;
-        _progressPanel.Visible = true;
+        _progressPanel.Visible = _hasProgress = true;
         if (captionChanges)
             CaptionChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -886,8 +1067,19 @@ public class RipSessionControl : UserControl
         public override string ToString() => Display;
     }
 
-    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false, bool Unsure = false, Task<DriveItem?>? LateRead = null)
+    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false, bool Unsure = false, Task<DriveItem?>? LateRead = null, bool Missing = false)
     {
+        public DriveUse Use => this switch
+        {
+            { Missing: true } => DriveUse.Missing,
+            { Busy: true } => DriveUse.Busy,
+            { Unsure: true } => DriveUse.NotRead,
+            { Kind: DiscKind.AudioCd } => DriveUse.MusicCd,
+            { Kind: DiscKind.Dvd or DiscKind.Bluray } => DriveUse.VideoDisc,
+            { LateRead: not null } or { Label: not null } => DriveUse.UnknownDisc,
+            _ => DriveUse.NoDisc
+        };
+
         public override string ToString() => Display;
     }
 }

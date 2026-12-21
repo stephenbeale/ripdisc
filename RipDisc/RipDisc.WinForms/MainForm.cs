@@ -64,6 +64,7 @@ public class MainForm : Form
 
         session.CaptionChanged += (_, _) => { page.Text = PaddedCaption(session.Caption); page.ToolTipText = session.Status; UpdateWindow(); };
         session.RunningChanged += (_, _) => { OtherTabsRefreshDrives(session); UpdateWindow(); CloseIfFinished(); };
+        session.DriveFreed += (_, _) => OtherTabsRefreshDrives(session);
         session.AttentionNeeded += (_, _) => { if (_tabs.SelectedTab != page) _tabs.SelectedTab = page; Activate(); };
 
         page.Text = PaddedCaption(session.Caption);
@@ -107,7 +108,10 @@ public class MainForm : Form
             session.StopRun();
             return;
         }
-        RemoveTab(page);
+        // Every close asks: the X sits next to the title and is easy to hit by mistake
+        if (MessageBox.Show(this, $"Close the tab \"{session.Caption}\"? Its log goes from the window; finished files are not touched.",
+                "RipDisc", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            RemoveTab(page);
     }
 
     private void RemoveTab(TabPage page)
@@ -258,6 +262,14 @@ public class MainForm : Form
                 foreach (var s in running)
                     s.StopRun();
             }
+            return;
+        }
+        var open = Sessions.Count();
+        if (open > 1 && !_closeWhenFinished && e.CloseReason == CloseReason.UserClosing &&
+            MessageBox.Show(this, $"Close RipDisc and its {open} tabs? No rip is running.", "RipDisc",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            e.Cancel = true;
             return;
         }
         base.OnFormClosing(e);

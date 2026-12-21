@@ -19,6 +19,9 @@ public class RipPipeline
     // 4-hour safety-net timeout: generous enough to never interrupt any realistic rip (even
     // a large Blu-ray box set), but bounded enough to eventually recover from a genuinely
     // stuck MakeMKV process instead of hanging forever with no recourse.
+    // A dual-layer DVD holds 8.5 GB, so a bigger title came from a Blu-ray
+    internal long LargestDvdTitle { get; init; } = 8_500_000_000;
+
     private static readonly TimeSpan MakeMkvTimeout = TimeSpan.FromHours(4);
 
     private readonly RipOptions _options;
@@ -79,6 +82,9 @@ public class RipPipeline
 
     public string MakeMkvOutputDir => _makemkvOutputDir;
     public string FinalOutputDir => _finalOutputDir;
+
+    /// <summary>Called on the pipeline's thread once the disc is ripped and ejected: the drive is free again.</summary>
+    public Action? DiscFinished { get; init; }
 
     /// <summary>
     /// The folder worth looking at once the run has ended: the finished files, or after a
@@ -197,6 +203,7 @@ public class RipPipeline
         var count = queue.Append(new QueueEntry
         {
             Title = _options.Title,
+            Year = _options.Year,
             Series = _options.Series,
             Season = _options.Season,
             SpecialsSeason = _options.SpecialsSeason,
@@ -448,6 +455,7 @@ public class RipPipeline
         _environment.EjectDrive(_driveLetter);
         _ui.Write("Disc ejected successfully", MessageKind.Success);
         _logger.Log($"Disc ejected from drive {_driveLetter}");
+        DiscFinished?.Invoke();
         return true;
     }
 
@@ -548,6 +556,13 @@ public class RipPipeline
         var mkvFiles = Directory.GetFiles(_makemkvOutputDir, "*.mkv");
         int fileCount = 0;
 
+        if (!_options.Bluray && mkvFiles.Any(f => new FileInfo(f).Length > LargestDvdTitle))
+        {
+            _options.Bluray = true;
+            _ui.Write("\nA title is too big for a DVD: using Blu-ray subtitle handling", MessageKind.Warning);
+            _logger.Log("Title larger than a DVD holds - Blu-ray mode switched on");
+        }
+
         foreach (var mkvFile in mkvFiles)
         {
             fileCount++;
@@ -563,11 +578,15 @@ public class RipPipeline
 
             _ui.Write("\nExecuting HandBrake...", MessageKind.Warning);
 
-            // Always try with subtitles first (not burned in)
+            // MP4 cannot hold a Blu-ray's picture subtitles (PGS): HandBrake burns them in even with
+            // --subtitle-burned=none (#67). So, as in rip-disc.ps1, a Blu-ray only gets a scan for the
+            // short foreign-dialogue track, which is meant to be burned in. DVD subtitles fit in MP4.
             var baseArgs = $"-i \"{mkvFile}\" -o \"{outputFile}\" " +
                           "--preset \"Fast 1080p30\" " +
                           "--all-audio ";
-            var argsWithSubs = baseArgs + "--all-subtitles --subtitle-burned=none --verbose=1";
+            var argsWithSubs = baseArgs + (_options.Bluray
+                ? "--subtitle scan --subtitle-burned --verbose=1"
+                : "--all-subtitles --subtitle-burned=none --verbose=1");
 
             var (exitCode, _) = _runner.Run(_config.HandBrakePath, argsWithSubs, Step2Label,
                 _ui.WriteProcessOutput, cancellationToken: _cancellationToken);
@@ -582,7 +601,7 @@ public class RipPipeline
                 if (File.Exists(outputFile))
                     File.Delete(outputFile);
 
-                var argsNoSubs = baseArgs + "--verbose=1";
+                var argsNoSubs = baseArgs + "--subtitle none --verbose=1";
                 (exitCode, _) = _runner.Run(_config.HandBrakePath, argsNoSubs, Step2Label,
                     _ui.WriteProcessOutput, cancellationToken: _cancellationToken);
             }
