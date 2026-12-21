@@ -264,12 +264,45 @@ public class RipSessionControl : UserControl
                     _suppressDriveChanged = false;
                 }
                 FillFromDisc(userAsked: false);
+                foreach (var slow in items.Where(i => i?.LateRead != null))
+                    _ = UseLateReadAsync(slow!);
             }
             while (_refreshAgain && !IsDisposed);
         }
         finally
         {
             _refreshingDrives = false;
+        }
+    }
+
+    /// <summary>
+    /// A disc still spinning up can take longer than <see cref="DriveReadTimeout"/>. The read
+    /// carries on, so show its answer when it comes instead of leaving the drive as not
+    /// answering. The drive is not read again. Ignored if the list was refreshed meanwhile.
+    /// </summary>
+    private async Task UseLateReadAsync(DriveItem waiting)
+    {
+        var answer = await waiting.LateRead!;
+        if (IsDisposed || answer == null)
+            return;
+        for (var i = 0; i < _drive.Items.Count; i++)
+        {
+            if (!ReferenceEquals(_drive.Items[i], waiting))
+                continue;
+            var selected = _drive.SelectedIndex;
+            _suppressDriveChanged = true;
+            try
+            {
+                _drive.Items[i] = answer;
+                _drive.SelectedIndex = selected;
+            }
+            finally
+            {
+                _suppressDriveChanged = false;
+            }
+            if (i == selected)
+                FillFromDisc(userAsked: false);
+            return;
         }
     }
 
@@ -284,7 +317,7 @@ public class RipSessionControl : UserControl
         if (busy.UnknownMakeMkvRips > 0)
             return new DriveItem(letter, $"{letter} (not read - a MakeMKV rip is running, drive not known)", null, DiscKind.Unknown, Unsure: true);
 
-        var read = Task.Run(() =>
+        Task<DriveItem?> read = Task.Run<DriveItem?>(() =>
         {
             try
             {
@@ -304,7 +337,7 @@ public class RipSessionControl : UserControl
             catch (UnauthorizedAccessException) { return new DriveItem(letter, letter, null); }
         });
         var finished = await Task.WhenAny(read, Task.Delay(DriveReadTimeout));
-        return finished == read ? read.Result : new DriveItem(letter, $"{letter} (busy, not answering)", null);
+        return finished == read ? read.Result : new DriveItem(letter, $"{letter} (still reading the disc...)", null, LateRead: read);
     }
 
     /// <summary>
@@ -372,6 +405,14 @@ public class RipSessionControl : UserControl
             _statusLabel.Text = $"{item.Letter} not read - a MakeMKV rip is running and its drive is not known.";
             if (userAsked)
                 MessageBox.Show(this, $"A MakeMKV rip is running and RipDisc cannot tell which drive it is using, so {item.Letter} is not read in case it is that one. Type the title yourself, or wait until that rip finishes.",
+                    "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (item?.LateRead != null)
+        {
+            _statusLabel.Text = $"{item.Letter} is still reading its disc - the title fills in when it answers.";
+            if (userAsked)
+                MessageBox.Show(this, $"{item.Letter} is still reading its disc. The title fills in by itself when the drive answers. If it never does, eject the disc and put it back in, or type the title.",
                     "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -845,7 +886,7 @@ public class RipSessionControl : UserControl
         public override string ToString() => Display;
     }
 
-    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false, bool Unsure = false)
+    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false, bool Unsure = false, Task<DriveItem?>? LateRead = null)
     {
         public override string ToString() => Display;
     }
