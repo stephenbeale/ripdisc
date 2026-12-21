@@ -79,6 +79,12 @@ public class RipPipeline
 
     public string MakeMkvOutputDir => _makemkvOutputDir;
     public string FinalOutputDir => _finalOutputDir;
+
+    /// <summary>
+    /// The folder worth looking at once the run has ended: the finished files, or after a
+    /// failure the leftovers. Null when there is none (a queued rip, nothing made yet).
+    /// </summary>
+    public string? FolderToOpen { get; private set; }
     public string LogFilePath => _logger.LogFilePath;
 
     public RipResult Run(CancellationToken cancellationToken = default)
@@ -883,10 +889,19 @@ public class RipPipeline
     private void Step4_OpenDirectory()
     {
         _stepTracker.SetCurrentStep(4);
-        _logger.Log("STEP 4/4: Opening directory...");
-        _ui.Write("\n[STEP 4/4] Opening film directory...", MessageKind.Success);
-        _ui.Write($"Opening: {_finalOutputDir}", MessageKind.Warning);
-        _environment.OpenDirectory(_finalOutputDir);
+        FolderToOpen = _finalOutputDir;
+        if (_options.OpenFolderWhenDone)
+        {
+            _logger.Log("STEP 4/4: Opening directory...");
+            _ui.Write("\n[STEP 4/4] Opening film directory...", MessageKind.Success);
+            _ui.Write($"Opening: {_finalOutputDir}", MessageKind.Warning);
+            _environment.OpenDirectory(_finalOutputDir);
+        }
+        else
+        {
+            _logger.Log("STEP 4/4: Files ready (folder not opened by the pipeline)");
+            _ui.Write("\n[STEP 4/4] Files ready", MessageKind.Success);
+        }
         _stepTracker.CompleteCurrentStep();
     }
 
@@ -1005,10 +1020,12 @@ public class RipPipeline
         if (directoryToOpen != null)
         {
             _ui.Write("");
-            _ui.Write("--- OPENING DIRECTORY ---", MessageKind.Header);
-            _ui.Write($"Opening: {directoryToOpen}", MessageKind.Warning);
+            FolderToOpen = directoryToOpen;
+            _ui.Write(_options.OpenFolderWhenDone ? "--- OPENING DIRECTORY ---" : "--- LEFTOVER FILES ---", MessageKind.Header);
+            _ui.Write($"{(_options.OpenFolderWhenDone ? "Opening" : "Folder")}: {directoryToOpen}", MessageKind.Warning);
             _ui.Write("(This is where leftover/partial files may be located)", MessageKind.Detail);
-            _environment.OpenDirectory(directoryToOpen);
+            if (_options.OpenFolderWhenDone)
+                _environment.OpenDirectory(directoryToOpen);
         }
 
         _ui.Write($"\nLog file: {_logger.LogFilePath}", MessageKind.Warning);

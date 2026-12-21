@@ -6,6 +6,13 @@ public class QueueProcessor
     private readonly RipConfig _config;
     private readonly IRipUI _ui;
     private readonly Func<RipOptions, QueueEntry, RipPipeline> _createPipeline;
+    private readonly List<string> _foldersToOpen = new();
+
+    /// <summary>Passed on to every job; see <see cref="RipOptions.OpenFolderWhenDone"/>.</summary>
+    public bool OpenFolderWhenDone { get; init; } = true;
+
+    /// <summary>Each job's <see cref="RipPipeline.FolderToOpen"/>, without repeats.</summary>
+    public IReadOnlyList<string> FoldersToOpen => _foldersToOpen;
 
     public QueueProcessor(RipConfig config, IRipUI ui)
         : this(config, ui, (options, _) => new RipPipeline(options, config, ui))
@@ -63,7 +70,8 @@ public class QueueProcessor
                 SpecialsSeason = entry.SpecialsSeason,
                 Disc = entry.Disc,
                 OutputDrive = entry.OutputDrive,
-                Bluray = entry.Bluray
+                Bluray = entry.Bluray,
+                OpenFolderWhenDone = OpenFolderWhenDone
             };
 
             var pipeline = _createPipeline(options, entry);
@@ -73,6 +81,8 @@ public class QueueProcessor
                 pipeline.SetMakeMkvOutputDir(entry.MakeMkvOutputDir);
 
             var result = pipeline.RunFromQueue(cancellationToken);
+            if (pipeline.FolderToOpen is { } folder && !_foldersToOpen.Contains(folder, StringComparer.OrdinalIgnoreCase))
+                _foldersToOpen.Add(folder);
 
             if (result != RipResult.Success)
             {

@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-21 - Windows App: Open the Folder When Finished
+
+### Added
+- RipDiscGui.exe has an "Open the folder when finished" tick box, on by default. Off: when a rip succeeds, a "finished" dialog names the folder and asks "Open the folder now?". The box can be changed while a rip runs (it is read at the end) and is remembered between runs in `%LOCALAPPDATA%\RipTools\ripdiscgui-settings.json` (new `AppSettings`; `ripdisc-config.json` is not touched).
+- Process queue opens (or asks about) all its folders once, at the end, instead of one after each job. "Queue the encode" rips have no finished files yet, so they neither open nor ask.
+
+### Changed
+- In the app, a cancelled rip no longer opens the leftovers folder; the log names it. A failed rip opens it only when the box is on. `RipDisc.exe` still opens the folder as before.
+
+### Fixed
+- The folder path is now quoted for Explorer (a comma in a title could open the wrong folder), and the app's log says so if Explorer cannot be started; the error used to be swallowed.
+
+**Testing status:** build 0 warnings; C# tests 142/142 (6 new). The box and the dialog were checked in the real window with a made-up finish. **Not seen at the end of a real rip; Explorer opening from the app was not run.**
+
 ## 2026-12-20 - Windows App: Tabs, One Rip per Tab
 
 ### Added
