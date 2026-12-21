@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-21 - Library Style: Jellyfin or Plex Naming
+
+### Added
+- New setting `libraryStyle` (`jellyfin`, the default and the original naming, or `plex`), asked in `setup.ps1` step 7. Plex style names the film after its folder (`Film (1970).mp4`), a Blu-ray version `Film (1970) - BluRay.mp4`, a film on two discs ` - pt1` / ` - pt2`, and puts extras in `Other\` (Plex does not recognise `extras\` or `-Feature`; Jellyfin reads `Other\` too). Series naming is unchanged. Setup warns when Plex is picked without `Title (Year)` folders.
+- `rip-disc.ps1` and `continue-rip.ps1` (Step 3, the folder clash check, `-Extras`, Part 2's rename of Disc 1) use the style through new Load-Config.ps1 helpers `Get-FeatureSuffix`, `Get-FeatureExcludePattern`, `Resolve-FeaturePattern`; `Get-FeatureNamePattern` and `Rename-FeatureToPartOne` take the style.
+
+### Fixed
+- A special-features disc (Disc 3) in a folder holding a film's `-Part 1` / `-Part 2` files moved those parts into extras: Disc 2+ now keeps every main file, parts included, where it is.
+
+**Testing status:** new tests/Test-LibraryStyle.ps1 35/35 (Windows PowerShell and pwsh); Test-MovieFolderNaming 179/179, Test-DocumentaryPartNaming 44/44, Test-FilmPart 31/31 after updating them for the new helpers. Full suite: see the PR. **Not run on a real disc in either style.** Files already ripped are not renamed.
+
 ## 2026-12-20 - Publish the Windows App for Other People
 
 ### Changed

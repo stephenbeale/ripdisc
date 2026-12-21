@@ -14,6 +14,8 @@
       $script:Config_DriveLabels     - Hashtable of drive index -> label
       $script:Config_TmdbApiKey      - TMDb API key (may be empty)
       $script:Config_MovieFolderNaming - 'title' or 'title-year' (movie / genre-film folders)
+      $script:Config_LibraryStyle    - 'jellyfin' (Title-Feature.mp4, extras\) or 'plex' (Title.mp4, Other\)
+      $script:ExtrasFolderName       - 'extras' or 'Other', from the library style
       $script:Config_AskFolderYear   - $false when the user chose "never ask" at the year prompt
       $script:Config_LibraryFolders  - Media server library folder names on the output drive (may be empty)
 #>
@@ -125,6 +127,15 @@ $script:Config_MovieFolderNaming = if ($cfg -and "$($cfg.movieFolderNaming)" -in
 # [N] at the year prompt saves askFolderYear = false; setup.ps1 step 7 turns it back on.
 # Years found without asking (the title picked from the list, an existing folder) still count.
 $script:Config_AskFolderYear = -not ($cfg -and $cfg.PSObject.Properties['askFolderYear'] -and $cfg.askFolderYear -eq $false)
+
+# Library style (setup.ps1 step 7) - how a film's files are named for the media server:
+#   jellyfin (default, the original naming): "Film (1970)-Feature.mp4", extras in "extras\",
+#             Blu-ray "-Feature-BluRay", parts "-Part 1"
+#   plex:     "Film (1970).mp4", extras in "Other\" (Jellyfin reads Other too),
+#             Blu-ray "Film (1970) - BluRay.mp4", parts "Film (1970) - pt1.mp4"
+# Plex does not know an "extras" folder or a "-Feature" suffix. Series naming is the same in both.
+$script:Config_LibraryStyle = if ($cfg -and "$($cfg.libraryStyle)" -in @('jellyfin', 'plex')) { "$($cfg.libraryStyle)".ToLower() } else { 'jellyfin' }
+$script:ExtrasFolderName = if ($script:Config_LibraryStyle -eq 'plex') { 'Other' } else { 'extras' }
 
 # Saves one setting into ripdisc-config.json, keeping every other key. Creates the file if
 # it is missing. Returns $true when written; a failure is reported, never fatal.
@@ -618,8 +629,16 @@ function Resolve-LegacySafeTitle {
 # "-Feature-BluRay" for -Bluray, else "-Feature". Version-specific on purpose: a genre
 # folder can hold the DVD "-Feature" and the Blu-ray "-Feature-BluRay" side by side
 # (Jellyfin shows them as two versions), so one must not count as the other's clash.
+#
+# Plex style names the main file after its folder ("Film (1970).mp4"), so its patterns hold
+# the placeholder {FOLDER}; Get-ExistingFeatureFile and Resolve-FeaturePattern fill it in.
 function Get-FeatureNamePattern {
-    param([switch]$Bluray, [int]$Part = 0)
+    param([switch]$Bluray, [int]$Part = 0, [string]$Style = $script:Config_LibraryStyle)
+    if ($Style -eq 'plex') {
+        if ($Part -gt 0) { return "^{FOLDER} - pt$Part\.[^.]+$" }
+        if ($Bluray) { return '^{FOLDER} - BluRay\.[^.]+$' }
+        return '^{FOLDER}\.[^.]+$'
+    }
     if ($Part -gt 0) { return "-Part $Part\.[^.]+$" }
     if ($Bluray) { return '-Feature-BluRay\.[^.]+$' }
     return '-Feature\.[^.]+$'
@@ -629,6 +648,34 @@ function Get-FeatureNamePattern {
 # these as this disc's largest file and never moves one into extras.
 $script:AnyFeaturePattern = '-Feature(-BluRay)?\.[^.]+$'
 
+# What Step 3 adds to the folder name for this run's main file: "-Feature", "-Feature-BluRay",
+# "-Part 2" (jellyfin) or "", " - BluRay", " - pt2" (plex).
+function Get-FeatureSuffix {
+    param([switch]$Bluray, [int]$Part = 0, [string]$Style = $script:Config_LibraryStyle)
+    if ($Style -eq 'plex') {
+        if ($Part -gt 0) { return " - pt$Part" }
+        if ($Bluray) { return ' - BluRay' }
+        return ''
+    }
+    if ($Part -gt 0) { return "-Part $Part" }
+    if ($Bluray) { return '-Feature-BluRay' }
+    return '-Feature'
+}
+
+# Every main file a folder can hold (either version, any part): never picked as this disc's
+# largest file and never moved into the extras folder.
+function Get-FeatureExcludePattern {
+    param([string]$Style = $script:Config_LibraryStyle)
+    if ($Style -eq 'plex') { return '^{FOLDER}( - BluRay| - pt\d+)?\.[^.]+$' }
+    return '-Part \d+\.[^.]+$|' + $script:AnyFeaturePattern
+}
+
+# Fills a pattern's {FOLDER} placeholder (plex style) with the folder's name, as a literal.
+function Resolve-FeaturePattern {
+    param([string]$Pattern, [string]$FolderName)
+    return $Pattern.Replace('{FOLDER}', [regex]::Escape("$FolderName"))
+}
+
 # The main-feature file already in $FolderPath (e.g. "Scarface-Feature.mp4"), or $null.
 # A Disc 1 rip must never be put in a folder that already holds a film: Step 3 would see
 # "Feature already exists" and sweep the new film into extras (Scarface 1932 into the
@@ -636,6 +683,7 @@ $script:AnyFeaturePattern = '-Feature(-BluRay)?\.[^.]+$'
 function Get-ExistingFeatureFile {
     param([string]$FolderPath, [Parameter(Mandatory)][string]$Pattern)
     if (-not $FolderPath -or -not (Test-Path -LiteralPath $FolderPath -PathType Container)) { return $null }
+    $Pattern = $Pattern.Replace('{FOLDER}', [regex]::Escape((Split-Path -Leaf $FolderPath)))
     $hit = Get-ChildItem -LiteralPath $FolderPath -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match $Pattern -and $_.Extension -match '^\.(mp4|mkv|m4v|avi|mov|wmv)$' } |
         Select-Object -First 1
@@ -668,8 +716,13 @@ function Read-FilmPartChoice {
     Write-Host "`nDisc $Disc holds a $len title - as long as a film. Is it Part $Disc of the film itself?" -ForegroundColor Cyan
     Write-Host "  (Long films such as Dances with Wolves or Gettysburg are split across two discs.)" -ForegroundColor Gray
     while ($true) {
-        Write-Host "  [P]     Yes - Part $Disc of the film: saved as `"$name-Part $Disc`" beside Disc 1, and Disc 1's" -ForegroundColor White
-        Write-Host "          `"-Feature`" file becomes `"-Part 1`" so Jellyfin plays the parts as one film" -ForegroundColor White
+        if ($script:Config_LibraryStyle -eq 'plex') {
+            Write-Host "  [P]     Yes - Part $Disc of the film: saved as `"$name - pt$Disc`" beside Disc 1, and Disc 1's" -ForegroundColor White
+            Write-Host "          film file becomes `"$name - pt1`" so Plex/Jellyfin play the parts as one film" -ForegroundColor White
+        } else {
+            Write-Host "  [P]     Yes - Part $Disc of the film: saved as `"$name-Part $Disc`" beside Disc 1, and Disc 1's" -ForegroundColor White
+            Write-Host "          `"-Feature`" file becomes `"-Part 1`" so Jellyfin plays the parts as one film" -ForegroundColor White
+        }
         Write-Host "  [Enter] No - a special-features disc (extras)" -ForegroundColor White
         Write-Host "  [A]     Abort (nothing ripped)" -ForegroundColor Gray
         $answer = & $ReadInput "Choice"
@@ -689,12 +742,14 @@ function Read-FilmPartChoice {
 # one film. Does nothing when a Part 1 already exists or there is no Feature. Returns
 # "old -> new" when it renamed, else $null. Rename errors are thrown to the caller.
 function Rename-FeatureToPartOne {
-    param([string]$FolderPath, [switch]$Bluray)
+    param([string]$FolderPath, [switch]$Bluray, [string]$Style = $script:Config_LibraryStyle)
     if (-not $FolderPath -or -not (Test-Path -LiteralPath $FolderPath -PathType Container)) { return $null }
-    if (Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Part 1)) { return $null }
-    $feature = Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Bluray:$Bluray)
+    if (Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Part 1 -Style $Style)) { return $null }
+    $feature = Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Bluray:$Bluray -Style $Style)
     if (-not $feature) { return $null }
-    $newName = $feature -replace '-Feature(-BluRay)?(\.[^.]+)$', '-Part 1$2'
+    # plex: "Film (1970).mp4" or "Film (1970) - BluRay.mp4" -> "Film (1970) - pt1.mp4"
+    $newName = if ($Style -eq 'plex') { (Split-Path -Leaf $FolderPath) + ' - pt1' + [System.IO.Path]::GetExtension($feature) }
+               else { $feature -replace '-Feature(-BluRay)?(\.[^.]+)$', '-Part 1$2' }
     if ($newName -eq $feature -or (Test-Path -LiteralPath (Join-Path $FolderPath $newName))) { return $null }
     Rename-Item -LiteralPath (Join-Path $FolderPath $feature) -NewName $newName -ErrorAction Stop
     return "$feature -> $newName"

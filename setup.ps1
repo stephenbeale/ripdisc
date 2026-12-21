@@ -392,17 +392,19 @@ if ($existingKey) {
 }
 
 # ========== CONFIGURE MOVIE FOLDER NAMING ==========
-Write-Host "`n[7/7] Movie folder naming" -ForegroundColor White
+Write-Host "`n[7/7] Movie folder and file naming" -ForegroundColor White
 Write-Host "  How should movie and genre-film folders be named? (Series folders are not changed.)" -ForegroundColor Gray
 Write-Host "  The year comes from the title you pick when ripping without -title, from -Year," -ForegroundColor Gray
 Write-Host "  or from a quick lookup prompt; you can always skip it for one disc." -ForegroundColor Gray
 $existingNaming = 'title'
 $existingAskYear = $true
+$existingStyle = 'jellyfin'
 if (Test-Path $configPath) {
     try {
         $oldCfg = Get-Content $configPath -Raw | ConvertFrom-Json
         if ("$($oldCfg.movieFolderNaming)" -eq 'title-year') { $existingNaming = 'title-year' }
         if ($oldCfg.PSObject.Properties['askFolderYear'] -and $oldCfg.askFolderYear -eq $false) { $existingAskYear = $false }
+        if ("$($oldCfg.libraryStyle)" -eq 'plex') { $existingStyle = 'plex' }
     } catch {}
 }
 $namingDefault = if ($existingNaming -eq 'title-year') { '2' } else { '1' }
@@ -428,6 +430,23 @@ if ($movieFolderNaming -eq 'title-year') {
         if ($askInput.Trim() -ieq 'N') { $askFolderYear = $false; break }
         Write-Host "  Enter Y or N." -ForegroundColor Red
     }
+}
+
+# Library style: how a film's own files are named (series are the same in both)
+Write-Host "`n  Which media server is the library for?" -ForegroundColor Gray
+Write-Host "    1. Jellyfin   Slow Dance (2014)-Feature.mp4, extras in extras\" -ForegroundColor White
+Write-Host "    2. Plex       Slow Dance (2014).mp4, extras in Other\ (Jellyfin reads this too)" -ForegroundColor White
+$styleDefault = if ($existingStyle -eq 'plex') { '2' } else { '1' }
+$libraryStyle = $existingStyle
+while ($true) {
+    $styleInput = Read-Host "  Choice [1-2, Enter = $styleDefault]"
+    if ([string]::IsNullOrWhiteSpace($styleInput)) { break }
+    if ($styleInput.Trim() -eq '1') { $libraryStyle = 'jellyfin'; break }
+    if ($styleInput.Trim() -eq '2') { $libraryStyle = 'plex'; break }
+    Write-Host "  Enter 1 or 2." -ForegroundColor Red
+}
+if ($libraryStyle -eq 'plex' -and $movieFolderNaming -ne 'title-year') {
+    Write-Host "  Plex matches films far better with the year in the folder name (choice 2 above)." -ForegroundColor Yellow
 }
 
 # ========== BUILD DRIVE LABELS ==========
@@ -460,6 +479,7 @@ $config = @{
     tmdbApiKey = if ($tmdbKey) { $tmdbKey } else { "" }
     movieFolderNaming = $movieFolderNaming
     askFolderYear = [bool]$askFolderYear
+    libraryStyle = $libraryStyle
     libraryFolders = @($libraryFolders)
 }
 
@@ -482,6 +502,7 @@ Write-Host "  Temp root:     $tempRoot" -ForegroundColor Green
 Write-Host "  Input drive:   $inputDrive" -ForegroundColor Green
 Write-Host "  Output drive:  $outputDrive" -ForegroundColor Green
 Write-Host "  Libraries:     $(if ($libraryFolders.Count -gt 0) { $libraryFolders -join ', ' } else { 'Not set (each rip lists the drive''s folders)' })" -ForegroundColor $(if ($libraryFolders.Count -gt 0) { "Green" } else { "Yellow" })
+Write-Host "  Library style: $(if ($libraryStyle -eq 'plex') { 'Plex (Title (Year).mp4, extras in Other)' } else { 'Jellyfin (Title-Feature.mp4, extras in extras)' })" -ForegroundColor Green
 Write-Host "  Movie folders: $(if ($movieFolderNaming -eq 'title-year') { "Title (Year)$(if (-not $askFolderYear) { ' - year prompt off' })" } else { 'Title' })" -ForegroundColor Green
 Write-Host "  TMDb API key:  $(if ($tmdbKey) { 'Configured' } else { 'Not set (auto-discovery disabled)' })" -ForegroundColor $(if ($tmdbKey) { "Green" } else { "Yellow" })
 Write-Host ""
