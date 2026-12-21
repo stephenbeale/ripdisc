@@ -38,6 +38,26 @@ Cloud session (Linux container, no Windows, no drives). All three MERGED via sig
 5. Optional: the same share section in ripaudio's end screens.
 6. Carry forward the 2026-12-16 and older NEXT SESSION lists unchanged; untracked `ripdisc-config.json.bak-20261029` still undecided (do not commit, delete or move).
 
+### 2026-12-21 (evening) - App stack to #250, stall warning (#248), library style (#249); NOTHING merged, none run on a real disc
+
+**Open PRs, none merged, none run on a real disc:**
+- **App stack (RipDiscGui.exe), merge in this order:** #240 -> #242 (tabs) -> #244 (open-folder toggle; dialog "Open the folder now?" when off) -> #246 (late drive answer used; "(still reading the disc...)") -> #247 (title/year lookup via the IMDb suggestion feed + TitleLookupDialog; FreeDrive picks the next free drive; tab close always asks; "Save as defaults" + once-per-drive output-drive offer; background-tab % in the caption; "(not connected)" drives; drive released after eject via DiscFinished; Blu-ray subtitle args fixed (`--subtitle scan --subtitle-burned`; HandBrake otherwise burns PGS into the MP4; retry uses `--subtitle none`); auto Blu-ray when an MKV is over 8.5 GB; the "Saved as:" output preview tree (OutputPreview, 3061e03); C# tests 181/181) -> #250 (`feature/gui-library-style`, d3f4d10: Library dropdown Jellyfin/Plex saved as `libraryStyle` in ripdisc-config.json; fixes a Blu-ray beside an existing DVD film being treated as "Feature already exists", and a Plex prefix-renaming bug; C# tests 194/194). **Retarget each next PR to main BEFORE its base branch is deleted.**
+- **#248 `fix/rip-stall-warning` (f9b5dab, base main):** rip-disc.ps1 reads MakeMKV output non-blocking (ReadLineAsync + 2 s wait). After 5 min with no MKV bytes written and no change in percentage it beeps, shows a tray notification, puts STALLED in the title and explains (before copying MakeMKV scans every drive, so a hung drive elsewhere blocks it); [S] stops; "working again" if data resumes. `RIPDISC_STALL_SECONDS` for tests. Test-RipStallWatch 16/16 in both shells; suite 33 files pass.
+- **#249 `feature/library-style` (055841a, base main):** `libraryStyle` setting: `jellyfin` (default, naming unchanged) or `plex` (`Film (Year).mp4`, " - BluRay", " - pt1", extras in `Other\`). setup.ps1 step 7 asks it. Helpers `Get-FeatureSuffix`, `Get-FeatureExcludePattern`, `Resolve-FeaturePattern` ({FOLDER} placeholder). Also fixes a Disc 3 extras disc moving -Part files into extras. Test-LibraryStyle 35/35; suite 33 files pass. Existing files are not renamed.
+
+**Incidents today:** Winstanley (G: Blu-ray, `F:\Bluray\Winstanley (1975)`) and Oedipus Rex (D:, `F:\DVDs\Oedipus Rex (1967)`) via rip-disc.ps1: G: stopped answering ~18:00 and Oedipus Rex hung at MakeMKV's all-drive scan; after replugging at 21:45 both were writing data (outcome NOT confirmed). Little Big Man Blu-ray had burned-in subtitles: `C:\DVDs\Little Big Man\Little Big Man-Feature-BluRay.mp4` (ffprobe: no subtitle streams); re-rip after #247 and keep the old file until the new one is checked. New Year's Eve rip failed twice when D: disconnected (08:51, 09:10); never ripped.
+
+**Worktrees (remove after the merges):** `ripdisc-gui-open` (feature/gui-open-folder / fix/gui-late-drive-answer; an old RipDiscGui runs from its bin), `ripdisc-gui-lookup` (now on feature/gui-library-style; newest build in its RipDisc bin Release), `ripdisc-stall` (#248), `ripdisc-style` (#249).
+
+### 2026-12-21 (evening) - NEXT SESSION items
+
+1. Check Winstanley and Oedipus Rex finished properly.
+2. Real checks: open the newest app build (ripdisc-gui-lookup bin), re-rip Little Big Man Blu-ray (no burned subs) and New Year's Eve; see the Saved as preview, the Library dropdown saving libraryStyle, and a Blu-ray beside an existing DVD film.
+3. Real checks for #248 (stall warning after 5 min, "working again", S stops) and #249 (setup step 7, a plex-style rip, jellyfin unchanged); run Test-OutputDriveAndGenre when no rip runs.
+4. Merge the app stack #240 -> #242 -> #244 -> #246 -> #247 -> #250 (retarget each first), then #248, #249.
+5. Offered, not done: hide MakeMKV 10%/finish-time milestones during the disc scan; app stall warning; rip-disc.ps1 `Get-MakeMkvRips` to see app "dev:X:" rips; app extras named Extra01.. like rip-disc (#243); app Blu-rays into the Bluray folder; rename the existing library to Plex style with undo (only if moving to Plex).
+6. Carry forward the 2026-12-16 and older NEXT SESSION lists; untracked `ripdisc-config.json.bak-20261029` still undecided (do not commit, delete or move).
+
 ### 2026-12-21 (local session, continued) - Label brackets (#241), app tabs (#242), Blu-ray extras and subtitles (#243); nothing merged
 
 **Open PRs since #239 (all unmerged; #237, #238, #240 are described in the entry below):**
