@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-21 - Windows App: Title and Year Lookup
+
+### Added
+- RipDiscGui.exe has a Year box and a "Look up..." button: it searches IMDb (the same keyless feed as `rip-disc.ps1`) and lists titles with year, kind and cast. A film of the same name is picked for you; otherwise you pick, search again, or type the title and year. Picking a TV series ticks "TV series".
+- With `movieFolderNaming: "title-year"` in the config, Start rip opens the lookup when a film has no year. An empty year is allowed. Not asked when the title already holds a year, when Disc 2+ finds Disc 1's folder, or when `askFolderYear` is false.
+- Defaults: "Save as defaults" stores the disc drive, output drive and queue choice for new tabs. Starting a rip to a drive that is not the default offers to make it so, once per drive. Kept in `ripdiscgui-settings.json`; `rip-disc.ps1` and `ripdisc-config.json` are unaffected.
+- Films with a year go to `DVDs\Title (Year)`, and the encode queue carries the year.
+- Disc labels have no apostrophes, and IMDb does not match "New Years Eve" to "New Year's Eve" (2011), so the search is repeated with one put in when no film of the same name is found.
+
+### Fixed
+- MakeMKV rips started by the app or `RipDisc.exe` (`mkv dev:D: ...`) were not seen as busy by other app windows, which then read the disc and offered the drive. If Windows cannot list the commands in time and a MakeMKV is running, no drive is read.
+- A tab in the background keeps its percentage in its title.
+
+### Changed
+- Closing a tab always asks first, also when nothing is running. Closing the window asks when it holds more than one tab.
+- The disc drive list no longer sits on a busy drive: it moves to the next free one, preferring a drive holding a DVD or Blu-ray (new `FreeDrive`). It stays put when every drive is busy, and in a tab that is ripping.
+- App and `RipDisc.exe`: with no year given, a film goes into the one existing `Title` or `Title (Year)` folder if there is one, as in `rip-disc.ps1`.
+
+### Not included
+- TheDiscDB and TMDb suggestions, near-miss folder names and the duplicate check are still PowerShell only.
+
+**Testing status:** build 0 warnings; C# tests 169/169 (27 new). The lookup was run against IMDb in the real window (New Years Eve gave "New Year's Eve" 2011, Little Big Man gave 1970), and a new window showed D: and G: busy during two real app rips. The close, defaults and background-tab changes were checked in the real window. Moving to the next free drive is unit-tested only (both real drives were busy). **No rip has been started with a year yet.**
+
 ## 2026-12-21 - Windows App: Slow Drives No Longer Stuck
 
 ### Fixed

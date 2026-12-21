@@ -30,7 +30,11 @@ public class RipPaths
         }
         else
         {
-            finalOutputDir = $@"{outputDriveLetter}\DVDs\{options.Title}";
+            var parentDir = $@"{outputDriveLetter}\DVDs";
+            var folder = MovieFolder.IsYear(options.Year)
+                ? MovieFolder.Name(options.Title, options.Year)
+                : MovieFolder.FindExisting(parentDir, options.Title) ?? options.Title;
+            finalOutputDir = Path.Combine(parentDir, folder);
         }
 
         return new RipPaths

@@ -145,4 +145,18 @@ public sealed class BusyDrivesTests : IDisposable
         var unknown = BusyDrives.MakeMkvBusyDrives(new[] { MeruCommand }, Path.Combine(_dir, "missing"), TimeSpan.FromDays(3), DateTime.Now);
         Assert.Equal(1, unknown.UnknownRips);
     }
+
+    // Real command lines of two rips the app started (2026-12-21): another window read both drives
+    [Fact]
+    public void MakeMkvRipStartedByTheApp_NamesItsDrive()
+    {
+        var busy = BusyDrives.MakeMkvBusyDrives(new[]
+        {
+            "\"C:\\Program Files (x86)\\MakeMKV\\makemkvcon64.exe\" mkv dev:D: all \"C:\\Video\\New Years Eve\" --minlength=120 --progress=-same",
+            "\"C:\\Program Files (x86)\\MakeMKV\\makemkvcon64.exe\" mkv dev:G: all \"C:\\Video\\Little Big Man\" --minlength=120 --progress=-same"
+        }, @"C:\no such folder", TimeSpan.FromDays(3), DateTime.Now);
+
+        Assert.Equal(new[] { "D:", "G:" }, busy.Drives);
+        Assert.Equal(0, busy.UnknownRips);
+    }
 }

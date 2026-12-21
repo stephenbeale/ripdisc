@@ -34,6 +34,15 @@ public class RipConfig
     public Dictionary<string, string> DriveLabels { get; set; } = new();
     public string TmdbApiKey { get; set; } = string.Empty;
 
+    /// <summary>"title" or "title-year": whether film folders carry the year (setup.ps1).</summary>
+    public string MovieFolderNaming { get; set; } = "title";
+
+    /// <summary>False when the user chose never to be asked for a year.</summary>
+    public bool? AskFolderYear { get; set; }
+
+    [JsonIgnore]
+    public bool AskForYear => AskFolderYear != false && string.Equals(MovieFolderNaming, "title-year", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The config file that was loaded, or null if defaults were used.</summary>
     [JsonIgnore]
     public string? SourcePath { get; private set; }

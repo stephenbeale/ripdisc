@@ -197,6 +197,7 @@ public class RipPipeline
         var count = queue.Append(new QueueEntry
         {
             Title = _options.Title,
+            Year = _options.Year,
             Series = _options.Series,
             Season = _options.Season,
             SpecialsSeason = _options.SpecialsSeason,

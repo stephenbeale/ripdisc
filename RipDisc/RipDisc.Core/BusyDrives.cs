@@ -142,9 +142,11 @@ public static class BusyDrives
     /// </summary>
     public static MakeMkvBusy MakeMkvBusyDrives(IEnumerable<string?> commandLines, string logDirectory, TimeSpan maxLogAge, DateTime now)
     {
-        var rips = MakeMkvRips(commandLines);
+        var lines = commandLines.ToList();
+        var letters = new SortedSet<string>(MakeMkvLetterDrives(lines), StringComparer.OrdinalIgnoreCase);
+        var rips = MakeMkvRips(lines);
         if (rips.Count == 0)
-            return new MakeMkvBusy(Array.Empty<string>(), 0);
+            return new MakeMkvBusy(letters.ToList(), 0);
 
         IReadOnlyList<string> logs;
         try
@@ -160,7 +162,6 @@ public static class BusyDrives
         catch (IOException) { logs = Array.Empty<string>(); }
         catch (UnauthorizedAccessException) { logs = Array.Empty<string>(); }
 
-        var letters = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         var unknown = 0;
         foreach (var rip in rips)
         {
@@ -172,6 +173,15 @@ public static class BusyDrives
         }
         return new MakeMkvBusy(letters.ToList(), unknown);
     }
+
+    // RipDisc itself (this app and RipDisc.exe) names the drive in the command: mkv dev:D: all "folder"
+    private static readonly System.Text.RegularExpressions.Regex MakeMkvLetterCommand =
+        new(@"\bmkv\s+dev:([A-Za-z]):", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>Drives named outright in running MakeMKV rip commands ("mkv dev:D: all ...").</summary>
+    public static IReadOnlyList<string> MakeMkvLetterDrives(IEnumerable<string?> commandLines) =>
+        commandLines.Where(l => l != null).Select(l => MakeMkvLetterCommand.Match(l!)).Where(m => m.Success)
+            .Select(m => m.Groups[1].Value.ToUpperInvariant() + ":").Distinct().ToList();
 
     /// <summary>A running process's start time, or null.</summary>
     public static DateTimeOffset? ProcessStartTime(int pid)

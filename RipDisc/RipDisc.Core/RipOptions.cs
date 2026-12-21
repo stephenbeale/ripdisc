@@ -3,6 +3,10 @@ namespace RipDisc.Core;
 public class RipOptions
 {
     public string Title { get; set; } = string.Empty;
+
+    /// <summary>A film's year, for a "Title (Year)" folder. Empty means none given; not used for a series.</summary>
+    public string Year { get; set; } = string.Empty;
+
     public bool Series { get; set; }
     public int Season { get; set; }
 

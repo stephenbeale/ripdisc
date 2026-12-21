@@ -1,0 +1,131 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace RipDisc.Core;
+
+/// <summary>One suggested title. <see cref="Year"/> is empty when IMDb has none.</summary>
+public sealed record TitleCandidate(string Title, string Year, string Kind, bool IsSeries, bool IsFeatureFilm, string Cast, string ImdbId)
+{
+    public override string ToString() =>
+        Title + (Year.Length > 0 ? $" ({Year})" : "") + (IsFeatureFilm || Kind.Length == 0 ? "" : $" [{Kind}]")
+        + (Cast.Length > 0 ? $" - {Cast}" : "");
+}
+
+/// <summary>
+/// Title and year suggestions from IMDb's search-box feed, the source rip-disc.ps1 uses
+/// (Get-ImdbTitleCandidates). No key needed, but unofficial: any failure means no suggestions.
+/// </summary>
+public class TitleLookup
+{
+    private const int MaxResults = 12;
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private readonly Func<string, CancellationToken, Task<string>> _fetch;
+
+    public TitleLookup() : this((url, token) => Http.GetStringAsync(url, token)) { }
+
+    internal TitleLookup(Func<string, CancellationToken, Task<string>> fetch) => _fetch = fetch;
+
+    /// <summary>
+    /// Suggestions, same-name feature films first. Disc labels have no apostrophes and IMDb
+    /// does not match "new years eve" to "New Year's Eve", so without a same-name film the
+    /// search is repeated with one put in. Throws HttpRequestException when IMDb cannot be reached.
+    /// </summary>
+    public async Task<IReadOnlyList<TitleCandidate>> SearchAsync(string title, CancellationToken token = default)
+    {
+        var query = Regex.Replace(title.ToLowerInvariant(), @"\s+", " ").Trim();
+        if (query.Length == 0)
+            return Array.Empty<TitleCandidate>();
+
+        var found = new List<TitleCandidate>(await FetchAsync(query, token));
+        if (!found.Any(c => IsSameFilm(c, title)))
+        {
+            foreach (var variant in ApostropheVariants(query))
+                found.AddRange(await FetchAsync(variant, token));
+        }
+        // Leftover label codes ("michael collins b 16x9lb pal 1") match nothing: try the leading words
+        if (found.Count == 0 && LeadingWords(query) is { } shorter)
+            found.AddRange(await FetchAsync(shorter, token));
+
+        return found.DistinctBy(c => c.ImdbId).OrderByDescending(c => IsSameFilm(c, title)).Take(MaxResults).ToList();
+    }
+
+    /// <summary>A feature film with a year and the same name, ignoring case, punctuation and a leading "the".</summary>
+    public static bool IsSameFilm(TitleCandidate candidate, string title) =>
+        candidate.IsFeatureFilm && candidate.Year.Length > 0 && Key(candidate.Title) == Key(title);
+
+    private static string Key(string title)
+    {
+        var words = Regex.Replace(title.ToLowerInvariant().Replace("&", " and "), @"['\u2019]", "");
+        words = Regex.Replace(words, @"[^\p{L}\p{Nd}]+", " ").Trim();
+        return Regex.Replace(words, @"^the\s+", "").Replace(" ", "");
+    }
+
+    private async Task<IReadOnlyList<TitleCandidate>> FetchAsync(string query, CancellationToken token)
+    {
+        var first = char.IsAsciiLetterOrDigit(query[0]) ? query[0] : 'x';
+        var json = await _fetch($"https://v2.sg.media-imdb.com/suggestion/{first}/{Uri.EscapeDataString(query)}.json", token);
+        return Parse(json);
+    }
+
+    internal static IEnumerable<string> ApostropheVariants(string query)
+    {
+        var words = query.Split(' ');
+        for (int i = 0, made = 0; i < words.Length - 1 && made < 2; i++)
+        {
+            if (!Regex.IsMatch(words[i], @"^\p{L}{2,}[^\W\d_s]s$"))
+                continue;
+            made++;
+            yield return string.Join(' ', words.Select((w, n) => n == i ? w[..^1] + "'s" : w));
+        }
+    }
+
+    internal static string? LeadingWords(string query)
+    {
+        var words = query.Split(' ');
+        if (words.Length < 3)
+            return null;
+        var stop = Array.FindIndex(words, 2, w => Regex.IsMatch(w, @"^[a-z]$|\d"));
+        return string.Join(' ', words.Take(stop > 0 ? stop : words.Length - 1));
+    }
+
+    internal static IReadOnlyList<TitleCandidate> Parse(string json)
+    {
+        var result = new List<TitleCandidate>();
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("d", out var hits) || hits.ValueKind != JsonValueKind.Array)
+                return result;
+            foreach (var hit in hits.EnumerateArray().Where(h => h.ValueKind == JsonValueKind.Object))
+            {
+                string Text(string name) => hit.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+                var id = Text("id");
+                var name = Text("l");
+                var type = Text("qid");
+                if (!Regex.IsMatch(id, @"^tt\d+$") || name.Length == 0 ||
+                    type is "musicVideo" or "videoGame" or "podcastSeries" or "podcastEpisode" or "tvEpisode")
+                    continue;
+                var year = hit.TryGetProperty("y", out var y) && y.TryGetInt32Safe(out var number) ? number.ToString() : "";
+                var kind = type switch
+                {
+                    "movie" => "Movie", "short" => "Short", "tvSeries" => "TV series", "tvMiniSeries" => "TV mini-series",
+                    "tvMovie" => "TV movie", "tvSpecial" => "TV special", "tvShort" => "TV short", "video" => "Direct-to-video",
+                    _ => Text("q")
+                };
+                result.Add(new TitleCandidate(name, year, kind, type is "tvSeries" or "tvMiniSeries", type == "movie", Text("s"), id));
+            }
+        }
+        catch (JsonException) { }
+        return result;
+    }
+}
+
+internal static class JsonNumbers
+{
+    public static bool TryGetInt32Safe(this JsonElement element, out int value)
+    {
+        value = 0;
+        return element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out value);
+    }
+}
