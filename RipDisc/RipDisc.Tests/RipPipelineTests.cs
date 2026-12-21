@@ -28,7 +28,7 @@ public sealed class RipPipelineTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
-    private RipPipeline CreatePipeline(RipOptions options, string? finalDir = null, Action? discFinished = null)
+    private RipPipeline CreatePipeline(RipOptions options, string? finalDir = null, Action? discFinished = null, long largestDvdTitle = 8_500_000_000)
     {
         var paths = new RipPaths
         {
@@ -37,7 +37,7 @@ public sealed class RipPipelineTests : IDisposable
             MakeMkvOutputDir = _temp.Combine("Video", options.Title),
             FinalOutputDir = finalDir ?? _temp.Combine("Out", options.Title)
         };
-        return new RipPipeline(options, _config, _ui, paths, _runner, _environment) { DiscFinished = discFinished };
+        return new RipPipeline(options, _config, _ui, paths, _runner, _environment) { DiscFinished = discFinished, LargestDvdTitle = largestDvdTitle };
     }
 
     [Fact]
@@ -114,6 +114,23 @@ public sealed class RipPipelineTests : IDisposable
 
         Assert.Equal(new[] { (1, 1) }, seen); // ejected, and only MakeMKV has run
         Assert.Equal(2, _runner.Calls.Count);
+    }
+
+    // Little Big Man, 2026-12-21: the Blu-ray box was ticked and every subtitle was burned in
+    [Theory]
+    [InlineData(true, 5, true)]
+    [InlineData(false, 101, true)] // box not ticked, too big for a DVD
+    [InlineData(false, 5, false)]
+    public void BlurayNeverSelectsAllSubtitles(bool ticked, long size, bool blurayMode)
+    {
+        _runner.MkvFiles["title_t01.mkv"] = size;
+        var pipeline = CreatePipeline(new RipOptions { Title = "Little Big Man", Bluray = ticked }, largestDvdTitle: 100);
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+
+        var encode = _runner.Calls[1].Arguments;
+        Assert.Equal(blurayMode, encode.Contains("--subtitle scan --subtitle-burned "));
+        Assert.Equal(!blurayMode, encode.Contains("--all-subtitles --subtitle-burned=none"));
     }
 
     [Fact]
@@ -217,14 +234,14 @@ public sealed class RipPipelineTests : IDisposable
     public void Bluray_SubtitleFailure_RetriesWithoutSubtitles()
     {
         _runner.MkvFiles["title_t00.mkv"] = 4;
-        _runner.HandBrakeExitCode = args => args.Contains("--all-subtitles") ? 3 : 0;
+        _runner.HandBrakeExitCode = args => args.Contains("--subtitle scan") ? 3 : 0;
         var pipeline = CreatePipeline(new RipOptions { Title = "Inception", Bluray = true });
 
         Assert.Equal(RipResult.Success, pipeline.Run());
 
         var handBrakeCalls = _runner.Calls.Where(c => c.FileName == "HandBrakeCLI.exe").ToList();
         Assert.Equal(2, handBrakeCalls.Count);
-        Assert.DoesNotContain("--all-subtitles", handBrakeCalls[1].Arguments);
+        Assert.Contains("--subtitle none", handBrakeCalls[1].Arguments);
     }
 
     [Fact]

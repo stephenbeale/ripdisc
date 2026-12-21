@@ -24,7 +24,7 @@ public class RipSessionControl : UserControl
     private readonly ComboBox _drive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly ComboBox _outputDrive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly CheckBox _queue = new() { Text = "Queue the encode (rip now, encode later)", AutoSize = true };
-    private readonly CheckBox _bluray = new() { Text = "Blu-ray (retry encodes without subtitles)", AutoSize = true };
+    private readonly CheckBox _bluray = new() { Text = "Blu-ray (subtitles are not burned in)", AutoSize = true };
 
     // Read when the rip ends, so it stays enabled and can be changed while one runs
     private readonly CheckBox _openWhenDone = new() { Text = "Open the folder when finished", AutoSize = true };
@@ -461,6 +461,9 @@ public class RipSessionControl : UserControl
                 OfferRipAudio(item);
             return;
         }
+        // The disc itself says which it is; a wrong tick burns every subtitle into the picture
+        if (item?.Kind is DiscKind.Bluray or DiscKind.Dvd)
+            _bluray.Checked = item.Kind == DiscKind.Bluray;
         var info = DiscLabel.Clean(item?.Label);
         if (info == null)
         {
