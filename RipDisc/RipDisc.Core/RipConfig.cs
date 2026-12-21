@@ -37,6 +37,38 @@ public class RipConfig
     /// <summary>"title" or "title-year": whether film folders carry the year (setup.ps1).</summary>
     public string MovieFolderNaming { get; set; } = "title";
 
+    /// <summary>"jellyfin" (default) or "plex": how a film's files are named (<see cref="LibraryNaming"/>).</summary>
+    public string LibraryStyle { get; set; } = LibraryNaming.Jellyfin;
+
+    [JsonIgnore]
+    public bool PlexStyle => string.Equals(LibraryStyle, LibraryNaming.Plex, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Saves libraryStyle into the config file that was loaded, keeping every other key (the
+    /// PowerShell scripts read the same file). False when no file was loaded or it cannot be written.
+    /// </summary>
+    public bool SaveLibraryStyle(string style)
+    {
+        LibraryStyle = style;
+        if (SourcePath == null)
+            return false;
+        try
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(SourcePath),
+                documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true })
+                as System.Text.Json.Nodes.JsonObject;
+            if (node == null)
+                return false;
+            node["libraryStyle"] = style;
+            File.WriteAllText(SourcePath, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>False when the user chose never to be asked for a year.</summary>
     public bool? AskFolderYear { get; set; }
 

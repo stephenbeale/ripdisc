@@ -27,6 +27,8 @@ public class RipSessionControl : UserControl
     private readonly CheckBox _bluray = new() { Text = "Blu-ray (subtitles are not burned in)", AutoSize = true };
 
     // Read when the rip ends, so it stays enabled and can be changed while one runs
+    // Film file naming for the media server; saved to ripdisc-config.json (the scripts read it too)
+    private readonly ComboBox _libraryStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
     private readonly CheckBox _openWhenDone = new() { Text = "Open the folder when finished", AutoSize = true };
 
     private readonly Button _start = new() { Text = "Start rip", AutoSize = true, MinimumSize = new Size(110, 32) };
@@ -144,6 +146,10 @@ public class RipSessionControl : UserControl
         _processQueue.Click += async (_, _) => await ProcessQueueAsync();
         _cancel.Click += (_, _) => CancelRun();
         _openWhenDone.Checked = saved.OpenFolderWhenDone;
+        _libraryStyle.Items.AddRange(new object[] { JellyfinChoice, PlexChoice });
+        _libraryStyle.SelectedItem = _config.PlexStyle ? PlexChoice : JellyfinChoice;
+        _tips.SetToolTip(_libraryStyle, "How a film's files are named. Plex does not recognise \"extras\" or \"-Feature\"; Jellyfin reads Plex's \"Other\" folder too. Series are named the same either way.");
+        _libraryStyle.SelectionChangeCommitted += (_, _) => ChangeLibraryStyle();
         // Typing waits 0.3 s, so the output drive (maybe asleep) is not asked on every key
         _previewTimer.Tick += async (_, _) => { _previewTimer.Stop(); await UpdatePreviewAsync(); };
         foreach (var box in new Control[] { _title, _year })
@@ -194,6 +200,7 @@ public class RipSessionControl : UserControl
         AddRow("Disc drive:", _drive);
         AddRow("Output drive:", _outputDrive);
         AddRow("", Flow(_queue, _bluray));
+        AddRow("Library:", _libraryStyle);
         AddRow("", _openWhenDone);
         AddRow("Saved as:", _preview, top: true);
 
@@ -692,6 +699,21 @@ public class RipSessionControl : UserControl
         if (IsDisposed || request != _previewRequest)
             return;
         _preview.Text = string.Join(Environment.NewLine, lines);
+    }
+
+    private const string JellyfinChoice = "Jellyfin (Film-Feature.mp4, extras folder)";
+    private const string PlexChoice = "Plex (Film.mp4, Other folder)";
+
+    private void ChangeLibraryStyle()
+    {
+        var style = Equals(_libraryStyle.SelectedItem, PlexChoice) ? LibraryNaming.Plex : LibraryNaming.Jellyfin;
+        if (style == (_config.PlexStyle ? LibraryNaming.Plex : LibraryNaming.Jellyfin))
+            return;
+        var saved = _config.SaveLibraryStyle(style);
+        _statusLabel.Text = saved
+            ? $"Library style {(style == LibraryNaming.Plex ? "Plex" : "Jellyfin")} saved to {RipConfig.FileName} (rip-disc.ps1 uses it too). Files already ripped keep their names."
+            : $"Library style {(style == LibraryNaming.Plex ? "Plex" : "Jellyfin")} used in this tab only - {RipConfig.FileName} could not be saved.";
+        _previewTimer.Start();
     }
 
     private void SaveDefaults()

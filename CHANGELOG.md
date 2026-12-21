@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-21 - RipDiscGui: Library Style (Jellyfin or Plex)
+
+### Added
+- A "Library:" choice in the app: Jellyfin (`Film (1970)-Feature.mp4`, `extras\`, the original naming) or Plex (`Film (1970).mp4`, Blu-ray `Film (1970) - BluRay.mp4`, extras in `Other\`). It is saved as `libraryStyle` in ripdisc-config.json, keeping every other key, so `rip-disc.ps1` uses the same choice (PR #249). The "Saved as:" preview follows it. New `LibraryNaming` in RipDisc.Core; `RipPaths.ExtrasFolderName`.
+
+### Fixed
+- A Blu-ray rip into a folder that already held the DVD's main file (or the other way round) was treated as "Feature already exists": the new film was not named and went into extras. Only this rip's own version now counts, and an existing main file is never prefixed, picked as the largest file or moved. In Plex style the prefix step would also have renamed `Film (1999).mp4`.
+
+**Testing status:** C# tests 194/194 (13 new: Plex and Jellyfin full runs incl. Blu-ray beside DVD, main-file matching, saving the style). Window drawn with Plex chosen. **Not run on a real disc;** saving into a real ripdisc-config.json not tried from the window (the test writes a temp copy).
+
 ## 2026-12-21 - Windows App: Title and Year Lookup
 
 ### Added

@@ -7,7 +7,8 @@ public class RipPaths
     public required string OutputDriveLetter { get; init; }
     public required string MakeMkvOutputDir { get; init; }
     public required string FinalOutputDir { get; init; }
-    public string ExtrasDir => Path.Combine(FinalOutputDir, "extras");
+    public string ExtrasFolderName { get; init; } = "extras";
+    public string ExtrasDir => Path.Combine(FinalOutputDir, ExtrasFolderName);
 
     public static RipPaths Create(RipOptions options, RipConfig config)
     {
@@ -42,7 +43,8 @@ public class RipPaths
             DriveLetter = driveLetter,
             OutputDriveLetter = outputDriveLetter,
             MakeMkvOutputDir = makemkvOutputDir,
-            FinalOutputDir = finalOutputDir
+            FinalOutputDir = finalOutputDir,
+            ExtrasFolderName = LibraryNaming.ExtrasFolder(config.PlexStyle)
         };
     }
 }

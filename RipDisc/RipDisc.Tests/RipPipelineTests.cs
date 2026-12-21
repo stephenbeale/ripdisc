@@ -35,7 +35,8 @@ public sealed class RipPipelineTests : IDisposable
             DriveLetter = "D:",
             OutputDriveLetter = "X:",
             MakeMkvOutputDir = _temp.Combine("Video", options.Title),
-            FinalOutputDir = finalDir ?? _temp.Combine("Out", options.Title)
+            FinalOutputDir = finalDir ?? _temp.Combine("Out", options.Title),
+            ExtrasFolderName = LibraryNaming.ExtrasFolder(_config.PlexStyle)
         };
         return new RipPipeline(options, _config, _ui, paths, _runner, _environment) { DiscFinished = discFinished, LargestDvdTitle = largestDvdTitle };
     }
@@ -54,6 +55,53 @@ public sealed class RipPipelineTests : IDisposable
         Assert.Equal(5, new FileInfo(Path.Combine(final, "The Matrix-Feature-BluRay.mp4")).Length);
         Assert.False(File.Exists(Path.Combine(final, "The Matrix-Feature.mp4")));
         Assert.True(File.Exists(Path.Combine(final, "extras", "The Matrix-title_t00.mp4")));
+    }
+
+    [Fact]
+    public void PlexStyle_FullRun_NamesFilmAfterFolder_ExtrasInOther()
+    {
+        _config.LibraryStyle = "plex";
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var final = _temp.Combine("Out", "The Matrix (1999)");
+        var result = CreatePipeline(new RipOptions { Title = "The Matrix", Year = "1999" }, final).Run();
+
+        Assert.Equal(RipResult.Success, result);
+        Assert.Equal(5, new FileInfo(Path.Combine(final, "The Matrix (1999).mp4")).Length);
+        Assert.True(File.Exists(Path.Combine(final, "Other", "The Matrix (1999)-title_t00.mp4")));
+        Assert.False(Directory.Exists(Path.Combine(final, "extras")));
+    }
+
+    [Fact]
+    public void PlexStyle_Bluray_BesideDvd_KeepsBoth()
+    {
+        _config.LibraryStyle = "plex";
+        var final = _temp.Combine("Out", "The Matrix (1999)");
+        Directory.CreateDirectory(final);
+        File.WriteAllText(Path.Combine(final, "The Matrix (1999).mp4"), "dvd");
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var result = CreatePipeline(new RipOptions { Title = "The Matrix", Year = "1999", Bluray = true }, final).Run();
+
+        Assert.Equal(RipResult.Success, result);
+        Assert.Equal(5, new FileInfo(Path.Combine(final, "The Matrix (1999) - BluRay.mp4")).Length);
+        Assert.Equal("dvd", File.ReadAllText(Path.Combine(final, "The Matrix (1999).mp4")));
+        Assert.False(File.Exists(Path.Combine(final, "Other", "The Matrix (1999).mp4")));
+    }
+
+    [Fact]
+    public void JellyfinStyle_Bluray_BesideDvd_KeepsBoth()
+    {
+        var final = _temp.Combine("Out", "The Matrix");
+        Directory.CreateDirectory(final);
+        File.WriteAllText(Path.Combine(final, "The Matrix-Feature.mp4"), "dvd");
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var result = CreatePipeline(new RipOptions { Title = "The Matrix", Bluray = true }, final).Run();
+
+        Assert.Equal(RipResult.Success, result);
+        Assert.Equal(5, new FileInfo(Path.Combine(final, "The Matrix-Feature-BluRay.mp4")).Length);
+        Assert.Equal("dvd", File.ReadAllText(Path.Combine(final, "The Matrix-Feature.mp4")));
     }
 
     [Fact]
