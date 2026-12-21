@@ -737,8 +737,9 @@ public class RipPipeline
     private void PrefixMovieFiles()
     {
         var dirName = new DirectoryInfo(_finalOutputDir).Name;
+        // A film already here (Plex style: "Film (1999).mp4") keeps its name
         var filesToPrefix = Directory.GetFiles(_finalOutputDir)
-            .Where(f => !Path.GetFileName(f).StartsWith($"{dirName}-"))
+            .Where(f => !Path.GetFileName(f).StartsWith($"{dirName}-") && !IsFeatureFile(f))
             .ToArray();
 
         if (_isMainFeatureDisc)
@@ -789,16 +790,18 @@ public class RipPipeline
     }
 
     // -Bluray rips get "-Feature-BluRay" so Jellyfin can tell the Blu-ray version apart.
-    private string FeatureSuffix => _options.Bluray ? "-Feature-BluRay" : "-Feature";
+    private string FeatureSuffix => LibraryNaming.FeatureSuffix(_config.PlexStyle, _options.Bluray);
 
-    private static bool IsFeatureFile(string path) =>
-        System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path), @"-Feature(-BluRay)?\.[^.]+$");
+    private bool IsFeatureFile(string path) =>
+        LibraryNaming.IsMainFile(Path.GetFileName(path), new DirectoryInfo(_finalOutputDir).Name, _config.PlexStyle);
 
     private void RenameFeatureFile()
     {
         _ui.Write("\nChecking for Feature file...", MessageKind.Warning);
+        // Only THIS version counts as done: a Blu-ray rip goes beside the DVD's main file
+        var dirName = new DirectoryInfo(_finalOutputDir).Name;
         var featureFile = Directory.GetFiles(_finalOutputDir)
-            .FirstOrDefault(IsFeatureFile);
+            .FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).Equals(dirName + FeatureSuffix, StringComparison.OrdinalIgnoreCase));
 
         if (featureFile != null)
         {
@@ -807,6 +810,7 @@ public class RipPipeline
         }
 
         var largestFile = Directory.GetFiles(_finalOutputDir)
+            .Where(f => !IsFeatureFile(f))
             .Select(f => new FileInfo(f))
             .OrderByDescending(f => f.Length)
             .FirstOrDefault();
@@ -814,7 +818,6 @@ public class RipPipeline
         if (largestFile == null)
             return;
 
-        var dirName = new DirectoryInfo(_finalOutputDir).Name;
         var newName = $"{dirName}{FeatureSuffix}{largestFile.Extension}";
         var newPath = Path.Combine(_finalOutputDir, newName);
 
@@ -832,7 +835,8 @@ public class RipPipeline
         _ui.Write("\nChecking for non-feature videos...", MessageKind.Warning);
         var nonFeatureVideos = Directory.GetFiles(_finalOutputDir)
             .Where(f => VideoExtensions.Contains(Path.GetExtension(f).ToLower()) &&
-                       !Path.GetFileName(f).Contains("Feature"))
+                       !IsFeatureFile(f) &&
+                       (_config.PlexStyle || !Path.GetFileName(f).Contains("Feature")))
             .ToArray();
 
         if (nonFeatureVideos.Length == 0)

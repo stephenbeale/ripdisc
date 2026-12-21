@@ -28,6 +28,7 @@ public static class OutputPreview
 
         var folder = paths.FinalOutputDir;
         var name = Path.GetFileName(folder);
+        var extras = LibraryNaming.ExtrasFolder(config.PlexStyle) + "\\";
         var lines = new List<string>();
         void Row(string text, string note) => lines.Add(note.Length == 0 ? text : $"{text,-52} {note}");
 
@@ -39,13 +40,13 @@ public static class OutputPreview
         }
         else if (options.Disc == 1)
         {
-            Row(Branch + $"{name}{(options.Bluray ? "-Feature-BluRay" : "-Feature")}.mp4", "the film: the biggest title");
-            Row(Last + "extras\\", "");
+            Row(Branch + $"{name}{LibraryNaming.FeatureSuffix(config.PlexStyle, options.Bluray)}.mp4", "the film: the biggest title");
+            Row(Last + extras, "");
             Row(Space + Last + $"{name}-title_t01.mp4 ...", "every other title");
         }
         else
         {
-            Row(Last + "extras\\", $"disc {options.Disc}: everything goes here");
+            Row(Last + extras, $"disc {options.Disc}: everything goes here");
             Row(Space + Last + $"{name}-Special Features-title_t00.mp4 ...", "");
         }
 
