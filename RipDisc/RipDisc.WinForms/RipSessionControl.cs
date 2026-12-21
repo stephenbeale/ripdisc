@@ -77,6 +77,8 @@ public class RipSessionControl : UserControl
     public event EventHandler? CaptionChanged;
     /// <summary>Raised when a rip or queue run starts or ends.</summary>
     public event EventHandler? RunningChanged;
+    /// <summary>Raised when this tab's disc is done with, though its encode still runs.</summary>
+    public event EventHandler? DriveFreed;
     /// <summary>Raised before a question is shown, so the window can bring this tab to the front.</summary>
     public event EventHandler? AttentionNeeded;
 
@@ -285,7 +287,7 @@ public class RipSessionControl : UserControl
                     SelectOrAdd(_drive, selected);
                     // A running tab keeps showing the drive it is ripping
                     if (!IsRunning)
-                        _drive.SelectedIndex = FreeDrive.Pick(_drive.Items.Cast<DriveItem>().Select(d => d.Use).ToList(), _drive.SelectedIndex);
+                        _drive.SelectedIndex = Core.FreeDrive.Pick(_drive.Items.Cast<DriveItem>().Select(d => d.Use).ToList(), _drive.SelectedIndex);
                 }
                 finally
                 {
@@ -632,10 +634,18 @@ public class RipSessionControl : UserControl
         _queueRun = false;
         await RunAsync($"Ripping {title}", (ui, token) =>
         {
-            var pipeline = new RipPipeline(options, _config, ui);
+            var pipeline = new RipPipeline(options, _config, ui) { DiscFinished = FreeDrive };
             var result = pipeline.Run(token);
             return (result, pipeline.FolderToOpen is { } folder ? new[] { folder } : Array.Empty<string>());
         });
+    }
+
+    // From the pipeline's thread. The other tabs may use the drive while this one encodes
+    private void FreeDrive()
+    {
+        _claims.ReleaseDrive(this);
+        try { BeginInvoke(() => DriveFreed?.Invoke(this, EventArgs.Empty)); }
+        catch (InvalidOperationException) { } // the tab is closing
     }
 
     private void SaveDefaults()

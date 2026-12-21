@@ -64,6 +64,7 @@ public class MainForm : Form
 
         session.CaptionChanged += (_, _) => { page.Text = PaddedCaption(session.Caption); page.ToolTipText = session.Status; UpdateWindow(); };
         session.RunningChanged += (_, _) => { OtherTabsRefreshDrives(session); UpdateWindow(); CloseIfFinished(); };
+        session.DriveFreed += (_, _) => OtherTabsRefreshDrives(session);
         session.AttentionNeeded += (_, _) => { if (_tabs.SelectedTab != page) _tabs.SelectedTab = page; Activate(); };
 
         page.Text = PaddedCaption(session.Caption);

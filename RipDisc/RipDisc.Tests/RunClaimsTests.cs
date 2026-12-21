@@ -47,6 +47,16 @@ public class RunClaimsTests
     }
 
     [Fact]
+    public void ReleaseDrive_FreesTheDriveButKeepsTheTitle()
+    {
+        Assert.Null(_claims.TryClaimRip(_tab1, "D:", "Heat", "tab 1"));
+        _claims.ReleaseDrive(_tab1);
+        Assert.Empty(_claims.DrivesInUse(_tab2));
+        Assert.NotNull(_claims.TryClaimRip(_tab2, "D:", "Heat", "tab 2"));
+        Assert.Null(_claims.TryClaimRip(_tab2, "D:", "Ronin", "tab 2"));
+    }
+
+    [Fact]
     public void Queue_OnlyOneTabAtATime_AndDoesNotBlockRips()
     {
         Assert.Null(_claims.TryClaimQueue(_tab1, "tab 1"));

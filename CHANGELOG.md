@@ -16,6 +16,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - MakeMKV rips started by the app or `RipDisc.exe` (`mkv dev:D: ...`) were not seen as busy by other app windows, which then read the disc and offered the drive. If Windows cannot list the commands in time and a MakeMKV is running, no drive is read.
 - A drive Windows cannot see says "(not connected)" instead of "(default, not found)", the disc drive list moves to a connected drive, and Start rip says to check the leads instead of starting a rip that fails.
+- A tab frees its disc drive once the disc is ripped and ejected, so another tab can rip from it while the first still encodes. It used to hold the drive until the encode ended. The title stays reserved until then.
 - A tab in the background keeps its percentage in its title.
 
 ### Changed
@@ -26,7 +27,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Not included
 - TheDiscDB and TMDb suggestions, near-miss folder names and the duplicate check are still PowerShell only.
 
-**Testing status:** build 0 warnings; C# tests 171/171 (29 new). The lookup was run against IMDb in the real window (New Years Eve gave "New Year's Eve" 2011, Little Big Man gave 1970), and a new window showed D: and G: busy during two real app rips. The close, defaults and background-tab changes were checked in the real window. Moving to the next free drive is unit-tested only (both real drives were busy). **No rip has been started with a year yet.**
+**Testing status:** build 0 warnings; C# tests 173/173 (31 new). The lookup was run against IMDb in the real window (New Years Eve gave "New Year's Eve" 2011, Little Big Man gave 1970), and a new window showed D: and G: busy during two real app rips. The close, defaults and background-tab changes were checked in the real window. Moving to the next free drive is unit-tested only (both real drives were busy). **No rip has been started with a year yet.**
 
 ## 2026-12-21 - Windows App: Slow Drives No Longer Stuck
 

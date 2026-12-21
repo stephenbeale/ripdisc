@@ -80,6 +80,9 @@ public class RipPipeline
     public string MakeMkvOutputDir => _makemkvOutputDir;
     public string FinalOutputDir => _finalOutputDir;
 
+    /// <summary>Called on the pipeline's thread once the disc is ripped and ejected: the drive is free again.</summary>
+    public Action? DiscFinished { get; init; }
+
     /// <summary>
     /// The folder worth looking at once the run has ended: the finished files, or after a
     /// failure the leftovers. Null when there is none (a queued rip, nothing made yet).
@@ -449,6 +452,7 @@ public class RipPipeline
         _environment.EjectDrive(_driveLetter);
         _ui.Write("Disc ejected successfully", MessageKind.Success);
         _logger.Log($"Disc ejected from drive {_driveLetter}");
+        DiscFinished?.Invoke();
         return true;
     }
 

@@ -28,7 +28,7 @@ public sealed class RipPipelineTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
-    private RipPipeline CreatePipeline(RipOptions options, string? finalDir = null)
+    private RipPipeline CreatePipeline(RipOptions options, string? finalDir = null, Action? discFinished = null)
     {
         var paths = new RipPaths
         {
@@ -37,7 +37,7 @@ public sealed class RipPipelineTests : IDisposable
             MakeMkvOutputDir = _temp.Combine("Video", options.Title),
             FinalOutputDir = finalDir ?? _temp.Combine("Out", options.Title)
         };
-        return new RipPipeline(options, _config, _ui, paths, _runner, _environment);
+        return new RipPipeline(options, _config, _ui, paths, _runner, _environment) { DiscFinished = discFinished };
     }
 
     [Fact]
@@ -101,6 +101,19 @@ public sealed class RipPipelineTests : IDisposable
 
         Assert.Empty(_environment.Opened);
         Assert.True(Directory.Exists(pipeline.FolderToOpen));
+    }
+
+    [Fact]
+    public void DiscFinished_ComesAfterTheEjectAndBeforeTheEncode()
+    {
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var seen = new List<(int Ejected, int Calls)>();
+        var pipeline = CreatePipeline(new RipOptions { Title = "The Matrix" }, discFinished: () => seen.Add((_environment.Ejected.Count, _runner.Calls.Count)));
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+
+        Assert.Equal(new[] { (1, 1) }, seen); // ejected, and only MakeMKV has run
+        Assert.Equal(2, _runner.Calls.Count);
     }
 
     [Fact]
