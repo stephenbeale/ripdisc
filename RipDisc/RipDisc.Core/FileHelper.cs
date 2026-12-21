@@ -86,7 +86,7 @@ public static class FileHelper
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = "explorer.exe",
-                Arguments = path,
+                Arguments = $"\"{path}\"", // quoted: Explorer splits an unquoted path at a comma
                 UseShellExecute = true
             });
         }

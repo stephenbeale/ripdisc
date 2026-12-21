@@ -24,6 +24,9 @@ public class RipSessionControl : UserControl
     private readonly CheckBox _queue = new() { Text = "Queue the encode (rip now, encode later)", AutoSize = true };
     private readonly CheckBox _bluray = new() { Text = "Blu-ray (retry encodes without subtitles)", AutoSize = true };
 
+    // Read when the rip ends, so it stays enabled and can be changed while one runs
+    private readonly CheckBox _openWhenDone = new() { Text = "Open the folder when finished", AutoSize = true };
+
     private readonly Button _start = new() { Text = "Start rip", AutoSize = true, MinimumSize = new Size(110, 32) };
     private readonly Button _processQueue = new() { Text = "Process queue", AutoSize = true, MinimumSize = new Size(110, 32) };
     private readonly Button _cancel = new() { Text = "Cancel", AutoSize = true, MinimumSize = new Size(110, 32), Enabled = false };
@@ -108,6 +111,10 @@ public class RipSessionControl : UserControl
         _start.Click += async (_, _) => await StartRipAsync();
         _processQueue.Click += async (_, _) => await ProcessQueueAsync();
         _cancel.Click += (_, _) => CancelRun();
+        _openWhenDone.Checked = AppSettings.Load(AppSettings.DefaultPath).OpenFolderWhenDone;
+        _openWhenDone.CheckedChanged += (_, _) =>
+            new AppSettings { OpenFolderWhenDone = _openWhenDone.Checked }.Save(AppSettings.DefaultPath);
+        _tips.SetToolTip(_openWhenDone, "Off: asks whether to open the folder once the rip has finished");
         _openLogs.Click += (_, _) => OpenFolder(_config.LogDirectory);
 
         AppendLog(_config.SourcePath != null
@@ -141,6 +148,7 @@ public class RipSessionControl : UserControl
         AddRow("Disc drive:", _drive);
         AddRow("Output drive:", _outputDrive);
         AddRow("", Flow(_queue, _bluray));
+        AddRow("", _openWhenDone);
 
         var buttons = Flow(_start, _cancel, _processQueue, _openLogs);
         buttons.Dock = DockStyle.Top;
@@ -500,7 +508,8 @@ public class RipSessionControl : UserControl
             Drive = (_drive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
             OutputDrive = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
             Queue = _queue.Checked,
-            Bluray = _bluray.Checked
+            Bluray = _bluray.Checked,
+            OpenFolderWhenDone = false // done here instead, see ShowFinishedFolders
         };
 
         // Claimed before the run starts, so a second tab cannot take the same drive or title
@@ -511,7 +520,12 @@ public class RipSessionControl : UserControl
             return;
         }
         _queueRun = false;
-        await RunAsync($"Ripping {title}", (ui, token) => new RipPipeline(options, _config, ui).Run(token));
+        await RunAsync($"Ripping {title}", (ui, token) =>
+        {
+            var pipeline = new RipPipeline(options, _config, ui);
+            var result = pipeline.Run(token);
+            return (result, pipeline.FolderToOpen is { } folder ? new[] { folder } : Array.Empty<string>());
+        });
     }
 
     private async Task ProcessQueueAsync()
@@ -525,10 +539,15 @@ public class RipSessionControl : UserControl
             return;
         }
         _queueRun = true;
-        await RunAsync("Processing encode queue", (ui, token) => new QueueProcessor(_config, ui).ProcessAll(token));
+        await RunAsync("Processing encode queue", (ui, token) =>
+        {
+            var processor = new QueueProcessor(_config, ui) { OpenFolderWhenDone = false };
+            var result = processor.ProcessAll(token);
+            return (result, processor.FoldersToOpen);
+        });
     }
 
-    private async Task RunAsync(string description, Func<IRipUI, CancellationToken, RipResult> work)
+    private async Task RunAsync(string description, Func<IRipUI, CancellationToken, (RipResult Result, IReadOnlyList<string> Folders)> work)
     {
         if (_cancellation != null)
             return;
@@ -545,9 +564,10 @@ public class RipSessionControl : UserControl
         var token = _cancellation.Token;
 
         RipResult result;
+        IReadOnlyList<string> folders = Array.Empty<string>();
         try
         {
-            result = await Task.Run(() => work(ui, token));
+            (result, folders) = await Task.Run(() => work(ui, token));
         }
         catch (Exception ex)
         {
@@ -577,6 +597,38 @@ public class RipSessionControl : UserControl
         if (result == RipResult.Failed)
             System.Media.SystemSounds.Exclamation.Play();
         CaptionChanged?.Invoke(this, EventArgs.Empty);
+
+        // After Cancel the tab or window may be closing: leave it alone, the log names the folder
+        if (!token.IsCancellationRequested && result != RipResult.Cancelled)
+            ShowFinishedFolders(result, folders);
+    }
+
+    /// <summary>
+    /// Opens the finished files' folder, or asks when the tick box is off. A failed rip opens
+    /// its leftovers only when the box is on; it never asks, as the log already says where they are.
+    /// </summary>
+    private void ShowFinishedFolders(RipResult result, IReadOnlyList<string> folders)
+    {
+        var existing = folders.Where(Directory.Exists).ToList();
+        if (existing.Count == 0)
+            return;
+
+        if (!_openWhenDone.Checked)
+        {
+            if (result != RipResult.Success)
+                return;
+            RequestAttention();
+            var what = _queueRun ? "The encode queue has finished." : $"\"{_title.Text.Trim()}\" has finished.";
+            var question = existing.Count == 1 ? "Open the folder now?" : $"Open the {existing.Count} folders now?";
+            var answer = MessageBox.Show(this,
+                string.Join(Environment.NewLine, new[] { what, "" }.Concat(existing).Concat(new[] { "", question })),
+                "RipDisc - finished", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+            if (answer != DialogResult.Yes)
+                return;
+        }
+
+        foreach (var folder in existing)
+            OpenFolder(folder);
     }
 
     /// <summary>Stops the running rip or queue run (its tab or the window is closing).</summary>
@@ -724,7 +776,14 @@ public class RipSessionControl : UserControl
             MessageBox.Show(this, $"{path} does not exist yet.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        try
+        {
+            using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            AppendLog($"Could not open {path}: {ex.Message}", MessageKind.Error);
+        }
     }
 
     /// <summary>

@@ -73,8 +73,45 @@ public sealed class RipPipelineTests : IDisposable
         Assert.False(Directory.Exists(_temp.Combine("Video", "The Matrix")), "temp MKV folder should be removed");
         Assert.Equal(new[] { "D:" }, _environment.Ejected);
         Assert.Equal(new[] { final }, _environment.Opened);
+        Assert.Equal(final, pipeline.FolderToOpen);
         Assert.Contains("The Matrix - DONE", _ui.Statuses);
         Assert.True(File.Exists(pipeline.LogFilePath));
+    }
+
+    [Fact]
+    public void OpenFolderOff_ReportsTheFolderWithoutOpeningIt()
+    {
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var pipeline = CreatePipeline(new RipOptions { Title = "The Matrix", OpenFolderWhenDone = false });
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+
+        Assert.Empty(_environment.Opened);
+        Assert.Equal(_temp.Combine("Out", "The Matrix"), pipeline.FolderToOpen);
+    }
+
+    [Fact]
+    public void OpenFolderOff_FailedEncode_ReportsTheLeftoversWithoutOpeningThem()
+    {
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        _runner.HandBrakeExitCode = _ => 1;
+        var pipeline = CreatePipeline(new RipOptions { Title = "The Matrix", OpenFolderWhenDone = false });
+
+        Assert.Equal(RipResult.Failed, pipeline.Run());
+
+        Assert.Empty(_environment.Opened);
+        Assert.True(Directory.Exists(pipeline.FolderToOpen));
+    }
+
+    [Fact]
+    public void QueuedRip_HasNoFolderToOpen()
+    {
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var pipeline = CreatePipeline(new RipOptions { Title = "The Matrix", Queue = true });
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+
+        Assert.Null(pipeline.FolderToOpen);
     }
 
     [Fact]

@@ -23,7 +23,7 @@ public sealed class QueueProcessorTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
-    private QueueProcessor CreateProcessor() => new(_config, _ui, (options, entry) =>
+    private QueueProcessor CreateProcessor(bool openFolder = true) => new(_config, _ui, (options, entry) =>
     {
         _encodedTitles.Add(options.Title);
         var paths = new RipPaths
@@ -34,7 +34,7 @@ public sealed class QueueProcessorTests : IDisposable
             FinalOutputDir = _temp.Combine("Out", options.Title)
         };
         return new RipPipeline(options, _config, _ui, paths, _runner, _environment);
-    });
+    }) { OpenFolderWhenDone = openFolder };
 
     private QueueEntry Enqueue(string title, int minutesAgo)
     {
@@ -79,6 +79,19 @@ public sealed class QueueProcessorTests : IDisposable
         Assert.Equal(RipResult.Failed, result);
         Assert.Equal(new[] { "Alpha" }, _encodedTitles);
         Assert.Equal(new[] { "Alpha", "Beta" }, new RipQueue(_config.QueueFilePath).Read().Select(e => e.Title));
+    }
+
+    [Fact]
+    public void OpenFolderOff_ListsEachJobsFolderWithoutOpeningIt()
+    {
+        Enqueue("Alpha", 2);
+        Enqueue("Beta", 1);
+        var processor = CreateProcessor(openFolder: false);
+
+        Assert.Equal(RipResult.Success, processor.ProcessAll());
+
+        Assert.Empty(_environment.Opened);
+        Assert.Equal(new[] { _temp.Combine("Out", "Alpha"), _temp.Combine("Out", "Beta") }, processor.FoldersToOpen);
     }
 
     [Fact]
