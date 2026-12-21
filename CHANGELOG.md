@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-21 - Numbered Extras, Blu-ray Subtitles Kept
+
+### Changed
+- Extras get numbered names in disc order (`Million Dollar Baby (2004)-Extra01.mp4`) instead of MakeMKV's (`Million Dollar Baby (2004)-title_t01.mp4`), in rip-disc.ps1 and continue-rip.ps1, for Disc 1 extras, Disc 2+ and `-Extras` discs. Numbering carries on after the extras already in the folder (`Get-NextExtraFileName`); nothing is overwritten.
+
+### Added
+- Blu-ray films keep their subtitles. MP4 cannot hold Blu-ray picture subtitles (PGS), so they were lost with the MKVs. Before the MKVs are deleted, `ffmpeg` copies the feature's English and forced tracks (all tracks when there is no English) into `<film>.eng.sup` / `<film>.eng.forced.sup` beside it, in one pass, never overwriting (`Save-BluraySubtitles`); they are renamed with the film (`-Feature-BluRay.eng.sup`). Without ffmpeg nothing is saved and the rip carries on.
+- A SUBTITLES section on the end screen of a Blu-ray film: what was saved, Jellyfin's subtitle search (Open Subtitles plugin), an OpenSubtitles link straight to the film by its IMDb id (or a title search), and Subtitle Edit for turning a .sup into a text .srt.
+
 ## 2026-12-20 - A Rip Never Touches Files It Did Not Make
 
 ### Fixed

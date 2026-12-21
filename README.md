@@ -517,9 +517,22 @@ RipDisc -processQueue                                             # After all ri
 E:\DVDs\MovieName\
 ├── MovieName-Feature.mp4
 └── extras\
-    ├── MovieName-trailer.mp4
-    └── MovieName-deleted-scenes.mp4
+    ├── MovieName-Extra01.mp4
+    └── MovieName-Extra02.mp4
 ```
+
+Extras are numbered in disc order. A Disc 2 or an `-Extras` disc carries on after the numbers already in `extras\`, so nothing is ever overwritten. Rename them to what they are (`Deleted Scenes.mp4`) whenever you like: Jellyfin shows the file name.
+
+**Blu-ray subtitles.** An MP4 cannot hold a Blu-ray's picture subtitles, so HandBrake keeps only the forced ones (burned in). Before the MKVs are deleted, the film's English and forced subtitle tracks are copied out with `ffmpeg` into files beside it, named so Jellyfin offers them as subtitle choices:
+
+```
+E:\Bluray\MovieName (2004)\
+├── MovieName (2004)-Feature-BluRay.mp4
+├── MovieName (2004)-Feature-BluRay.eng.sup
+└── MovieName (2004)-Feature-BluRay.eng.forced.sup
+```
+
+With no English track, every track is kept. Without `ffmpeg` (`choco install ffmpeg`) nothing is saved. The end screen lists what was saved and other places to get subtitles: Jellyfin's subtitle search (Open Subtitles plugin), an OpenSubtitles link for the film, and Subtitle Edit to turn a `.sup` into a text `.srt`.
 
 With `movieFolderNaming: title-year` (or `-Year`) the folder and file names carry the year: `E:\DVDs\MovieName (1999)\MovieName (1999)-Feature.mp4`.
 
