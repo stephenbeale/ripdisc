@@ -30,7 +30,8 @@ public class RipPaths
         }
         else
         {
-            finalOutputDir = $@"{outputDriveLetter}\DVDs\{options.Title}";
+            // Blu-rays go to their own library folder, as rip-disc.ps1 does
+            finalOutputDir = $@"{outputDriveLetter}\{(options.Bluray ? "Bluray" : "DVDs")}\{options.Title}";
         }
 
         return new RipPaths
