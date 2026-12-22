@@ -28,6 +28,8 @@ public class RipConfig
 
     public string MakeMkvPath { get; set; } = string.Empty;
     public string HandBrakePath { get; set; } = string.Empty;
+    /// <summary>rip-audio.ps1 for music CDs. Blank = a "ripaudio" folder beside ripdisc.</summary>
+    public string RipAudioPath { get; set; } = string.Empty;
     public string TempRoot { get; set; } = @"C:\Video";
     public string DefaultInputDrive { get; set; } = "D:";
     public string DefaultOutputDrive { get; set; } = "E:";
@@ -127,6 +129,7 @@ public class RipConfig
         config.DriveLabels ??= new Dictionary<string, string>();
         config.MakeMkvPath ??= string.Empty;
         config.HandBrakePath ??= string.Empty;
+        config.RipAudioPath ??= string.Empty;
         config.TmdbApiKey ??= string.Empty;
         return config;
     }

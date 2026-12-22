@@ -8,7 +8,7 @@ namespace RipDisc.WinForms;
 /// CancellationToken. Any number of these run side by side; <see cref="RunClaims"/> stops
 /// two of them using the same disc drive, title or encode queue.
 /// </summary>
-public class RipSessionControl : UserControl
+public class RipSessionControl : UserControl, ITabSession
 {
     private const int MaxLogChars = 2_000_000;
 
@@ -307,7 +307,7 @@ public class RipSessionControl : UserControl
                 var kind = DiscType.Detect(drive.RootDirectory.FullName, drive.VolumeLabel);
                 var what = kind switch
                 {
-                    DiscKind.AudioCd => " - music CD, rip it with ripaudio",
+                    DiscKind.AudioCd => " - music CD (Music tab)",
                     DiscKind.Bluray => " - Blu-ray",
                     DiscKind.Dvd => " - DVD",
                     _ => ""
@@ -391,7 +391,7 @@ public class RipSessionControl : UserControl
         }
         if (item?.Kind == DiscKind.AudioCd)
         {
-            _statusLabel.Text = $"{item.Letter} holds a music CD - RipDisc rips DVDs and Blu-rays; rip music CDs with ripaudio";
+            _statusLabel.Text = $"{item.Letter} holds a music CD - press From disc to rip it in a Music tab";
             if (userAsked)
                 OfferRipAudio(item);
             return;
@@ -881,50 +881,39 @@ public class RipSessionControl : UserControl
     /// its own PowerShell window, like the audio CD guard in rip-disc.ps1. Without a ripaudio
     /// checkout beside this one, shows the command instead.
     /// </summary>
+    /// <summary>Raised when the user wants a Music tab for a music CD this tab found.</summary>
+    internal event EventHandler<MusicTabRequest>? MusicTabRequested;
+
     private void OfferRipAudio(DriveItem item)
     {
-        var script = RipAudioLauncher.FindScript(AppContext.BaseDirectory);
-        // -OutputDrive only when the user picked a drive other than the config default
+        var musicDrives = _drive.Items.Cast<DriveItem>().Where(d => d.Kind == DiscKind.AudioCd && !d.Busy).Select(d => d.Letter).ToList();
         var output = (_outputDrive.SelectedItem as DriveItem)?.Letter;
-        if (output != null && string.Equals(output, SafeNormalize(_config.DefaultOutputDrive), StringComparison.OrdinalIgnoreCase))
-            output = null;
-        var command = RipAudioLauncher.BuildCommand(script, item.Letter, output);
+        var others = musicDrives.Where(d => d != item.Letter).ToList();
+        var also = others.Count > 0 ? $" There is also a music CD in {string.Join(", ", others)}." : "";
 
-        var others = _drive.Items.Cast<DriveItem>()
-            .Where(d => d.Kind == DiscKind.AudioCd && d.Letter != item.Letter).Select(d => d.Letter).ToList();
-        var also = others.Count > 0 ? $"{Environment.NewLine}{Environment.NewLine}Also a music CD in {string.Join(", ", others)}: pick it and do the same afterwards." : "";
-        var intro = $"{item.Letter} holds a music CD. RipDisc rips DVDs and Blu-rays (MakeMKV), not music CDs; ripaudio rips them to FLAC or MP3.";
-
-        AppendLog($"{item.Letter} holds a music CD. Rip it with ripaudio:", MessageKind.Warning);
-        AppendLog("  " + command, MessageKind.Info);
-
-        if (script == null)
+        var closeThis = new TaskDialogButton("Music tab, close this tab") { Tag = 1 };
+        var keepThis = new TaskDialogButton("Music tab, keep this tab") { Tag = 2 };
+        var page = new TaskDialogPage
         {
-            MessageBox.Show(this, $"{intro}{Environment.NewLine}{Environment.NewLine}ripaudio was not found beside this copy of ripdisc. In the ripaudio folder, run:{Environment.NewLine}{Environment.NewLine}{command}{also}",
-                "RipDisc - music CD", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Caption = "RipDisc - music CD",
+            Heading = $"{item.Letter} holds a music CD",
+            Text = "This tab rips DVDs and Blu-rays. Rip the CD in a Music tab instead? It has the music options " +
+                   "(format, cover art, album and artist) and rips with ripaudio, showing its progress there." + also,
+            Icon = TaskDialogIcon.Information,
+            Buttons = { closeThis, keepThis, TaskDialogButton.Cancel },
+            DefaultButton = CanBeClosedForMusic ? closeThis : keepThis
+        };
+        if (!CanBeClosedForMusic)
+            closeThis.Enabled = false;
+        var answer = TaskDialog.ShowDialog(this, page);
+        if (answer == TaskDialogButton.Cancel || answer.Tag is not int choice)
             return;
-        }
-
-        var answer = MessageBox.Show(this, $"{intro}{Environment.NewLine}{Environment.NewLine}Start ripaudio for {item.Letter} now? It opens in its own PowerShell window.{also}",
-            "RipDisc - music CD", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
-        if (answer != DialogResult.Yes)
-            return;
-
-        try
-        {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe", RipAudioLauncher.BuildArguments(script, item.Letter, output))
-            {
-                UseShellExecute = true,
-                WorkingDirectory = Path.GetDirectoryName(script)!
-            });
-            AppendLog($"Started ripaudio for {item.Letter} in a new window.", MessageKind.Success);
-            _statusLabel.Text = $"ripaudio started for {item.Letter}";
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            AppendLog($"Could not start ripaudio: {ex.Message}", MessageKind.Error);
-        }
+        AppendLog($"{item.Letter} holds a music CD - opening a Music tab for it.", MessageKind.Success);
+        MusicTabRequested?.Invoke(this, new MusicTabRequest(item.Letter, musicDrives, output, CloseRequestingTab: choice == 1));
     }
+
+    // This tab may close for the Music tab: nothing running, and no title typed (nothing to lose)
+    private bool CanBeClosedForMusic => !IsRunning && (_title.Text.Trim().Length == 0 || _title.Text.Trim() == _autoTitle);
 
     private void SelectSeason(int number) =>
         _season.SelectedItem = _season.Items.Cast<SeasonChoice>().First(c => c.Number == number);

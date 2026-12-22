@@ -343,3 +343,53 @@ public class SaveDefaultOutputDriveTests
         finally { Directory.Delete(dir, true); }
     }
 }
+
+public class RipAudioArgumentsTests
+{
+    [Fact]
+    public void Defaults_OnlyDriveAndUnattended()
+    {
+        var args = RipAudioLauncher.BuildUnattendedArguments(@"C:\r\rip-audio.ps1", new RipAudioOptions { Drive = "d:" });
+        Assert.Equal(@"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""C:\r\rip-audio.ps1"" -Drive D -Unattended", args);
+        Assert.DoesNotContain("EncodedCommand", args);
+    }
+
+    [Fact]
+    public void EveryOption_IsPassed()
+    {
+        var args = RipAudioLauncher.BuildUnattendedArguments(@"C:\r\rip-audio.ps1", new RipAudioOptions
+        {
+            Drive = "G:", OutputDrive = "F:", Album = "Brothers in Arms", Artist = "Dire \"Straits\"", Format = "flac,mp3",
+            Quality = 320, DiscNum = 2, ParanoiaLevel = 1, Retries = 20, RequireMusicBrainz = true, CheckEbayPrice = true, CoverArt = false
+        });
+        foreach (var part in new[] { "-Drive G", "-OutputDrive F", "-album \"Brothers in Arms\"", "-artist \"Dire 'Straits'\"", "-format \"flac,mp3\"",
+                     "-Quality 320", "-DiscNum 2", "-ParanoiaLevel 1", "-Retries 20", "-RequireMusicBrainz", "-CheckEbayPrice", "-NoCoverArt", "-Unattended" })
+            Assert.Contains(part, args);
+    }
+
+    [Fact]
+    public void Queue_NeedsNoDrive()
+    {
+        var args = RipAudioLauncher.BuildUnattendedArguments("x.ps1", new RipAudioOptions { Drive = "D:", Album = "A", Queue = true });
+        Assert.Contains("-Queue", args);
+        Assert.DoesNotContain("-Drive", args);
+    }
+
+    [Fact]
+    public void FindScript_PrefersTheConfiguredPath()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ripaudio-find-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var script = Path.Combine(dir, RipAudioLauncher.ScriptName);
+            File.WriteAllText(script, "param([switch]$Unattended)");
+            Assert.Equal(script, RipAudioLauncher.FindScript(dir, @"C:\nowhere", null));
+            Assert.Equal(script, RipAudioLauncher.FindScript(script, @"C:\nowhere", null));
+            Assert.True(RipAudioLauncher.SupportsUnattended(script));
+            File.WriteAllText(script, "param([string]$Drive)");
+            Assert.False(RipAudioLauncher.SupportsUnattended(script));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}
