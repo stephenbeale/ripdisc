@@ -31,6 +31,8 @@ public class RipConfig
     /// <summary>ffmpeg/ffprobe copy a Blu-ray's subtitle tracks out before its MKV is deleted. Blank = found on PATH.</summary>
     public string FfmpegPath { get; set; } = string.Empty;
     public string FfprobePath { get; set; } = string.Empty;
+    /// <summary>rip-audio.ps1 for music CDs. Blank = a "ripaudio" folder beside ripdisc.</summary>
+    public string RipAudioPath { get; set; } = string.Empty;
     public string TempRoot { get; set; } = @"C:\Video";
     public string DefaultInputDrive { get; set; } = "D:";
     public string DefaultOutputDrive { get; set; } = "E:";
@@ -132,6 +134,7 @@ public class RipConfig
         config.HandBrakePath ??= string.Empty;
         config.FfmpegPath ??= string.Empty;
         config.FfprobePath ??= string.Empty;
+        config.RipAudioPath ??= string.Empty;
         config.TmdbApiKey ??= string.Empty;
         return config;
     }

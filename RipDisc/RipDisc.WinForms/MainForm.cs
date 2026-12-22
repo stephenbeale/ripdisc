@@ -45,22 +45,43 @@ public class MainForm : Form
 
         _tabMenu.Items.Add("New tab", null, (_, _) => AddTab());
         _tabMenu.Items.Add("Close tab", null, (_, _) => { if (_menuPage != null) CloseTab(_menuPage); });
+        _tabMenu.Items.Add("New Music tab (audio CD)", null, (_, _) => AddMusicTab(new MusicTabRequest("", Array.Empty<string>(), null, false), null));
 
         AddTab();
     }
 
-    private IEnumerable<RipSessionControl> Sessions =>
-        _tabs.TabPages.Cast<TabPage>().Select(p => p.Tag).OfType<RipSessionControl>();
+    private IEnumerable<ITabSession> Sessions =>
+        _tabs.TabPages.Cast<TabPage>().Select(p => p.Tag).OfType<ITabSession>();
 
-    private RipSessionControl? Current => _tabs.SelectedTab?.Tag as RipSessionControl;
+    private ITabSession? Current => _tabs.SelectedTab?.Tag as ITabSession;
 
     /// <summary>Adds a tab with a fresh rip form and shows it. There is no limit on the number of tabs.</summary>
     private void AddTab()
     {
         var number = _nextTabNumber++;
         var session = new RipSessionControl(_claims) { TabName = $"tab {number}" };
+        var page = AddPage(session, session);
+        session.MusicTabRequested += (_, request) => BeginInvoke(() => AddMusicTab(request, page));
+    }
+
+    /// <summary>
+    /// A Music tab for a music CD, next to the tab that found it. When asked, the tab that found
+    /// it closes (it was only the starting point and has nothing running).
+    /// </summary>
+    private void AddMusicTab(MusicTabRequest request, TabPage? from)
+    {
+        var number = _nextTabNumber++;
+        var drive = request.Drive.Length > 0 ? request.Drive : null;
+        var session = new AudioSessionControl(_claims, request.MusicDrives, drive, request.OutputDrive) { TabName = $"Music tab {number}" };
+        AddPage(session, session);
+        if (request.CloseRequestingTab && from?.Tag is ITabSession { IsRunning: false })
+            RemoveTab(from);
+    }
+
+    private TabPage AddPage(ITabSession session, Control control)
+    {
         var page = new TabPage { Tag = session, UseVisualStyleBackColor = true };
-        page.Controls.Add(session);
+        page.Controls.Add(control);
 
         session.CaptionChanged += (_, _) => { page.Text = PaddedCaption(session.Caption); page.ToolTipText = session.Status; UpdateWindow(); };
         session.RunningChanged += (_, _) => { OtherTabsRefreshDrives(session); UpdateWindow(); CloseIfFinished(); };
@@ -70,6 +91,7 @@ public class MainForm : Form
         _tabs.TabPages.Insert(_tabs.TabPages.IndexOf(_plusPage), page);
         _tabs.SelectedTab = page;
         UpdateWindow();
+        return page;
     }
 
     // Room for the close box drawn at the right of every tab
@@ -87,7 +109,7 @@ public class MainForm : Form
     /// <summary>Closes a tab; a tab with a rip running asks first, then stops the rip and closes when it has.</summary>
     private void CloseTab(TabPage page)
     {
-        if (page.Tag is not RipSessionControl session)
+        if (page.Tag is not ITabSession session)
             return;
         // The only tab cannot be closed (it has no cross); closing the window is how to leave
         if (!CanCloseTabs)
@@ -172,7 +194,7 @@ public class MainForm : Form
             return;
         }
 
-        var session = page.Tag as RipSessionControl;
+        var session = page.Tag as ITabSession;
         var colour = session?.Caption[0] switch
         {
             '\u2713' => Color.ForestGreen,
@@ -195,7 +217,7 @@ public class MainForm : Form
     }
 
     // A rip starting or ending in one tab changes which drives the other tabs may read
-    private void OtherTabsRefreshDrives(RipSessionControl changed)
+    private void OtherTabsRefreshDrives(ITabSession changed)
     {
         foreach (var session in Sessions.Where(s => s != changed && !s.IsRunning))
             _ = session.RefreshOpticalDrivesAsync();
