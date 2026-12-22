@@ -69,6 +69,10 @@ public class RipPathsTests
     }
 
     [Fact]
+    public void Bluray_GoesToTheBlurayFolder() =>
+        Assert.Equal(@"F:\Bluray\The Matrix", RipPaths.Create(new RipOptions { Title = "The Matrix", Bluray = true }, Config).FinalOutputDir);
+
+    [Fact]
     public void Movie_Disc2_UsesDiscSubfolder()
     {
         var paths = RipPaths.Create(new RipOptions { Title = "The Matrix", Disc = 2 }, Config);

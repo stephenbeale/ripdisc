@@ -24,6 +24,28 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - PowerShell scripts: `rip-disc.ps1 -Series` without `-Season` still means no season folder.
 
 **Testing status:** build 0 warnings; C# tests 121/121 (8 new). Busy-drive detection checked live against real rips (Meru on D: and Million Dollar Baby on G: gave "D:, G:" in 70 ms; Everest on G: gave "G:") without touching a drive. **The app window was not seen showing a busy drive, and the Season drop-down has not been seen on screen.**
+## 2026-12-20 - A Rip Never Touches Files It Did Not Make
+
+### Fixed
+Windows app and `RipDisc.exe` (C#):
+- Every jpg, png, gif and bmp in the output folder was deleted, including a film's Jellyfin artwork. Nothing in the output folder is deleted any more.
+- HandBrake could overwrite an existing MP4 of the same name, and the Blu-ray subtitle retry deleted it first. Each encode now claims a free name (`-1`, `-2` ...) that no other rip can be given.
+- A movie's Disc 1 deleted its temp folder with everything in it, including Disc 2's MKVs (Disc 2 rips into a subfolder). Only the MKVs that were encoded are removed now, and the folder only if empty.
+- Files already in the output folder were renamed, picked as the Feature or moved to `extras`. Step 3 now handles only this run's files.
+- A movie whose folder already holds a video asks before ripping (default No), so two films with one title are not mixed up.
+- A failed or cancelled encode removes its own half-written file and keeps the MKVs; an empty output file counts as a failure.
+
+`rip-disc.ps1` and `continue-rip.ps1`:
+- Step 3 renamed and moved files that were there before the rip (`movie.nfo`, subtitles, other videos). It now handles only this run's files (`$script:OwnRipFiles`), including series naming (`-OnlyFiles`).
+- The image clean-up is gone. It spared artwork that was there before the rip, but not artwork Jellyfin saved during it.
+- `continue-rip.ps1` took any MP4 of the same name as a finished encode, then deleted the MKVs: a half-written one, or another rip's `title_t00.mp4`. It must now be complete (`Test-Mp4Complete`) and no older than the MKV (`Get-FinishedEncode`).
+- `-Force` overwrote the existing MP4; it is now kept and the new encode gets its own name.
+- The check that encodes worked before the MKVs are removed counted other films in the folder. It now needs every one of this run's encodes.
+- The temp folder is no longer removed recursively (`Remove-EncodedMkvs`).
+- `Get-UniqueFilePath` read `[` and `]` as wildcards, so a taken name such as `[REC]-t00.mp4` looked free.
+- A name clash while adding the title prefix gets a free name instead of failing after ten tries.
+
+**Testing status:** new tests/Test-NeverTouchExistingFiles.ps1 runs the real Step 2 clean-up and Step 3 of both scripts on folders already in use (45/45; the previous scripts fail it). C# tests 124/124 (11 new). Test-OutputDriveAndGenre not run (real rips in progress). **Not run on a real disc.**
 
 ## 2026-12-20 - Publish the Windows App for Other People
 
