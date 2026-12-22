@@ -90,6 +90,30 @@ public class RipPathsTests
     }
 
     [Fact]
+    public void Series_SpecialsSeason_GoesToSeason0()
+    {
+        var options = new RipOptions { Title = "Fargo", Series = true, Season = 0, SpecialsSeason = true };
+        Assert.True(options.HasSeasonFolder);
+        Assert.Equal(@"F:\Series\Fargo\Season 0", RipPaths.Create(options, Config).FinalOutputDir);
+    }
+
+    [Fact]
+    public void SpecialsSeason_IsIgnoredForFilmsAndOtherSeasons()
+    {
+        Assert.False(new RipOptions { Title = "X", SpecialsSeason = true }.HasSeasonFolder);
+        Assert.Equal(@"F:\DVDs\X", RipPaths.Create(new RipOptions { Title = "X", SpecialsSeason = true }, Config).FinalOutputDir);
+        Assert.Equal(@"F:\Series\Fargo\Season 2",
+            RipPaths.Create(new RipOptions { Title = "Fargo", Series = true, Season = 2, SpecialsSeason = true }, Config).FinalOutputDir);
+    }
+
+    [Fact]
+    public void QueueEntry_KeepsSpecialsSeason()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(new QueueEntry { Title = "Fargo", Series = true, SpecialsSeason = true });
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<QueueEntry>(json)!.SpecialsSeason);
+    }
+
+    [Fact]
     public void ExplicitDrives_OverrideConfigDefaults()
     {
         var paths = RipPaths.Create(new RipOptions { Title = "X", Drive = @"G:\", OutputDrive = "H" }, Config);
@@ -239,5 +263,133 @@ public class CommandLineParserTests
     public void Parse_MissingTitle_Throws()
     {
         Assert.Throws<ArgumentException>(() => CommandLineParser.Parse(new[] { "-series" }));
+    }
+}
+
+public class RipTimeHistoryTests
+{
+    private static string[] Log(string type, string ripStart, string ripEnd, string encStart, string encEnd) => new[]
+    {
+        $"[2026-12-21 21:44:54] Type: {type}",
+        $"[2026-12-21 {ripStart}] STEP 1/4: Starting MakeMKV rip...",
+        $"[2026-12-21 {ripEnd}] STEP 1/4: MakeMKV rip complete - 2 file(s)",
+        $"[2026-12-21 {encStart}] STEP 2/4: Starting HandBrake encoding...",
+        $"[2026-12-21 {encEnd}] STEP 2/4: HandBrake encoding complete - 2 file(s) encoded"
+    };
+
+    [Fact]
+    public void Parse_EncodeOverRipTime()
+    {
+        var r = RipTimeHistory.Parse(Log("Movie", "21:00:00", "21:30:00", "21:30:10", "21:45:10"));
+        Assert.Equal((0.5, false), r);
+    }
+
+    [Fact]
+    public void Parse_SpotsBluray_AndSkipsShortOrUnfinishedRips()
+    {
+        Assert.True(RipTimeHistory.Parse(Log("Blu-ray", "21:00:00", "21:30:00", "21:30:00", "23:30:00"))!.Value.Bluray);
+        Assert.Null(RipTimeHistory.Parse(Log("Movie", "21:00:00", "21:02:00", "21:02:00", "21:05:00")));
+        Assert.Null(RipTimeHistory.Parse(Log("Movie", "21:00:00", "21:30:00", "21:30:00", "21:45:00").Take(4)));
+    }
+
+    [Fact]
+    public void EncodeToRipRatio_MedianOfMatchingLogs_ElseDefault()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ripdisc-history-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            Assert.Equal(RipTimeHistory.DefaultBlurayRatio, RipTimeHistory.EncodeToRipRatio(dir, bluray: true));
+            File.WriteAllLines(Path.Combine(dir, "a.log"), Log("Movie", "21:00:00", "21:30:00", "21:30:00", "21:45:00")); // 0.5
+            File.WriteAllLines(Path.Combine(dir, "b.log"), Log("Movie", "21:00:00", "21:30:00", "21:30:00", "22:00:00")); // 1.0
+            File.WriteAllLines(Path.Combine(dir, "c.log"), Log("Movie", "21:00:00", "21:30:00", "21:30:00", "22:30:00")); // 2.0
+            File.WriteAllLines(Path.Combine(dir, "d.log"), Log("Blu-ray", "21:00:00", "21:30:00", "21:30:00", "23:30:00"));
+            Assert.Equal(1.0, RipTimeHistory.EncodeToRipRatio(dir, bluray: false));
+            Assert.Equal(RipTimeHistory.DefaultBlurayRatio, RipTimeHistory.EncodeToRipRatio(dir, bluray: true)); // only 1 Blu-ray log
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void ClockTime_SaysTomorrowPastMidnight()
+    {
+        var now = new DateTime(2026, 12, 22, 23, 30, 0);
+        Assert.Equal("23:50", RipTimeHistory.ClockTime(now, TimeSpan.FromMinutes(20)));
+        Assert.Equal("tomorrow 00:15", RipTimeHistory.ClockTime(now, TimeSpan.FromMinutes(45)));
+    }
+}
+
+public class SaveDefaultOutputDriveTests
+{
+    [Fact]
+    public void ChangesOnlyThatSetting_AndLoadsBack()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ripdisc-cfg-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, RipConfig.FileName);
+        try
+        {
+            File.WriteAllText(path, "{\n  \"tempRoot\": \"C:\\\\Video\",\n  \"DefaultOutputDrive\": \"E:\",\n  \"tmdbApiKey\": \"abc\",\n}");
+            var config = RipConfig.Load(path);
+            config.SaveDefaultOutputDrive("F:");
+
+            var reloaded = RipConfig.Load(path);
+            Assert.Equal("F:", reloaded.DefaultOutputDrive);
+            Assert.Equal(@"C:\Video", reloaded.TempRoot);
+            Assert.Equal("abc", reloaded.TmdbApiKey);
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(path), "(?i)defaultoutputdrive"));
+            Assert.False(File.Exists(path + ".saving"));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}
+
+public class RipAudioArgumentsTests
+{
+    [Fact]
+    public void Defaults_OnlyDriveAndUnattended()
+    {
+        var args = RipAudioLauncher.BuildUnattendedArguments(@"C:\r\rip-audio.ps1", new RipAudioOptions { Drive = "d:" });
+        Assert.Equal(@"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""C:\r\rip-audio.ps1"" -Drive D -Unattended", args);
+        Assert.DoesNotContain("EncodedCommand", args);
+    }
+
+    [Fact]
+    public void EveryOption_IsPassed()
+    {
+        var args = RipAudioLauncher.BuildUnattendedArguments(@"C:\r\rip-audio.ps1", new RipAudioOptions
+        {
+            Drive = "G:", OutputDrive = "F:", Album = "Brothers in Arms", Artist = "Dire \"Straits\"", Format = "flac,mp3",
+            Quality = 320, DiscNum = 2, ParanoiaLevel = 1, Retries = 20, RequireMusicBrainz = true, CheckEbayPrice = true, CoverArt = false
+        });
+        foreach (var part in new[] { "-Drive G", "-OutputDrive F", "-album \"Brothers in Arms\"", "-artist \"Dire 'Straits'\"", "-format \"flac,mp3\"",
+                     "-Quality 320", "-DiscNum 2", "-ParanoiaLevel 1", "-Retries 20", "-RequireMusicBrainz", "-CheckEbayPrice", "-NoCoverArt", "-Unattended" })
+            Assert.Contains(part, args);
+    }
+
+    [Fact]
+    public void Queue_NeedsNoDrive()
+    {
+        var args = RipAudioLauncher.BuildUnattendedArguments("x.ps1", new RipAudioOptions { Drive = "D:", Album = "A", Queue = true });
+        Assert.Contains("-Queue", args);
+        Assert.DoesNotContain("-Drive", args);
+    }
+
+    [Fact]
+    public void FindScript_PrefersTheConfiguredPath()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ripaudio-find-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var script = Path.Combine(dir, RipAudioLauncher.ScriptName);
+            File.WriteAllText(script, "param([switch]$Unattended)");
+            Assert.Equal(script, RipAudioLauncher.FindScript(dir, @"C:\nowhere", null));
+            Assert.Equal(script, RipAudioLauncher.FindScript(script, @"C:\nowhere", null));
+            Assert.True(RipAudioLauncher.SupportsUnattended(script));
+            File.WriteAllText(script, "param([string]$Drive)");
+            Assert.False(RipAudioLauncher.SupportsUnattended(script));
+        }
+        finally { Directory.Delete(dir, true); }
     }
 }

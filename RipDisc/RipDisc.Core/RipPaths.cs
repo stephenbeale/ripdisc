@@ -24,7 +24,7 @@ public class RipPaths
         if (options.Series)
         {
             var seriesBaseDir = $@"{outputDriveLetter}\Series\{options.Title}";
-            finalOutputDir = options.Season > 0
+            finalOutputDir = options.HasSeasonFolder
                 ? Path.Combine(seriesBaseDir, $"Season {options.Season}")
                 : seriesBaseDir;
         }
