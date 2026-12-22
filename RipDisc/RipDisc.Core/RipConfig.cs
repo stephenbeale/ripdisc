@@ -89,6 +89,29 @@ public class RipConfig
         return null;
     }
 
+    /// <summary>
+    /// Saves a new default output drive into the config file this config came from (or a new
+    /// one beside the app), changing only that setting. Other settings keep their values.
+    /// </summary>
+    public void SaveDefaultOutputDrive(string driveLetter)
+    {
+        var path = SourcePath ?? Path.Combine(AppContext.BaseDirectory, FileName);
+        var root = File.Exists(path)
+            ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path), null,
+                new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as System.Text.Json.Nodes.JsonObject
+            : null;
+        root ??= new System.Text.Json.Nodes.JsonObject();
+        foreach (var key in root.Select(p => p.Key).Where(k => k.Equals("defaultOutputDrive", StringComparison.OrdinalIgnoreCase)).ToList())
+            root.Remove(key);
+        root["defaultOutputDrive"] = driveLetter;
+        // Write to a temp file first, so a failed write never leaves a half-written config
+        var temp = path + ".saving";
+        File.WriteAllText(temp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(temp, path, overwrite: true);
+        DefaultOutputDrive = driveLetter;
+        SourcePath = path;
+    }
+
     internal static RipConfig Parse(string json)
     {
         var options = new JsonSerializerOptions

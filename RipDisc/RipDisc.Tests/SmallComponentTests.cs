@@ -322,3 +322,28 @@ public class RipTimeHistoryTests
         Assert.Equal("tomorrow 00:15", RipTimeHistory.ClockTime(now, TimeSpan.FromMinutes(45)));
     }
 }
+
+public class SaveDefaultOutputDriveTests
+{
+    [Fact]
+    public void ChangesOnlyThatSetting_AndLoadsBack()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ripdisc-cfg-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, RipConfig.FileName);
+        try
+        {
+            File.WriteAllText(path, "{\n  \"tempRoot\": \"C:\\\\Video\",\n  \"DefaultOutputDrive\": \"E:\",\n  \"tmdbApiKey\": \"abc\",\n}");
+            var config = RipConfig.Load(path);
+            config.SaveDefaultOutputDrive("F:");
+
+            var reloaded = RipConfig.Load(path);
+            Assert.Equal("F:", reloaded.DefaultOutputDrive);
+            Assert.Equal(@"C:\Video", reloaded.TempRoot);
+            Assert.Equal("abc", reloaded.TmdbApiKey);
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(path), "(?i)defaultoutputdrive"));
+            Assert.False(File.Exists(path + ".saving"));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}

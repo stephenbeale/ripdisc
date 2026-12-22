@@ -21,6 +21,7 @@ public class RipSessionControl : UserControl
     private readonly NumericUpDown _disc = new() { Minimum = 1, Maximum = 99, Value = 1, Width = 60 };
     private readonly ComboBox _drive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly ComboBox _outputDrive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly LinkLabel _makeDefaultOutput = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
     private readonly CheckBox _queue = new() { Text = "Queue the encode (rip now, encode later)", AutoSize = true };
     private readonly CheckBox _bluray = new() { Text = "Blu-ray (retry encodes without subtitles)", AutoSize = true };
 
@@ -143,7 +144,9 @@ public class RipSessionControl : UserControl
         AddRow("Type:", seriesRow);
         AddRow("Disc:", _disc);
         AddRow("Disc drive:", _drive);
-        AddRow("Output drive:", _outputDrive);
+        AddRow("Output drive:", Flow(_outputDrive, _makeDefaultOutput));
+        _outputDrive.SelectedIndexChanged += (_, _) => UpdateMakeDefaultOutput();
+        _makeDefaultOutput.LinkClicked += (_, _) => MakeOutputDriveDefault();
         AddRow("", Flow(_queue, _bluray));
 
         var buttons = Flow(_start, _cancel, _processQueue, _openLogs);
@@ -200,6 +203,7 @@ public class RipSessionControl : UserControl
         }
 
         SelectOrAdd(_outputDrive, defaultOutput);
+        UpdateMakeDefaultOutput();
     }
 
     private static void SelectOrAdd(ComboBox combo, string? letter)
@@ -649,6 +653,32 @@ public class RipSessionControl : UserControl
             if (t.IsCompletedSuccessfully && _ripIsBluray == bluray)
                 _encodeRatio = t.Result;
         }, TaskScheduler.Default);
+    }
+
+    // "Make default" beside the output drive, or "(default)" when it already is
+    private void UpdateMakeDefaultOutput()
+    {
+        var picked = (_outputDrive.SelectedItem as DriveItem)?.Letter;
+        var isDefault = picked != null && string.Equals(picked, SafeNormalize(_config.DefaultOutputDrive), StringComparison.OrdinalIgnoreCase);
+        _makeDefaultOutput.Text = isDefault ? "(default)" : "Make default";
+        _makeDefaultOutput.LinkArea = isDefault ? new LinkArea(0, 0) : new LinkArea(0, _makeDefaultOutput.Text.Length);
+        _makeDefaultOutput.Visible = picked != null;
+    }
+
+    private void MakeOutputDriveDefault()
+    {
+        if ((_outputDrive.SelectedItem as DriveItem)?.Letter is not { } letter)
+            return;
+        try
+        {
+            _config.SaveDefaultOutputDrive(letter);
+            AppendLog($"Default output drive is now {letter} (saved in {_config.SourcePath}). New tabs and future rips start with it.", MessageKind.Success);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            AppendLog($"Could not save the default output drive: {ex.Message}", MessageKind.Error);
+        }
+        UpdateMakeDefaultOutput();
     }
 
     private void ResetProgress()

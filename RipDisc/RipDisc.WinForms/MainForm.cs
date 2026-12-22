@@ -245,6 +245,18 @@ public class MainForm : Form
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);
+        // The app was started again: open a new tab here and come to the front
+        if (m.Msg == SingleWindow.NewTabMessage)
+        {
+            BeginInvoke(() =>
+            {
+                if (WindowState == FormWindowState.Minimized)
+                    WindowState = FormWindowState.Normal;
+                AddTab();
+                Activate();
+            });
+            return;
+        }
         // A disc inserted or ejected: every tab re-reads the labels
         if (m.Msg == WM_DEVICECHANGE && (m.WParam == DBT_DEVICEARRIVAL || m.WParam == DBT_DEVICEREMOVECOMPLETE))
             BeginInvoke(() => { foreach (var s in Sessions) _ = s.RefreshOpticalDrivesAsync(); });
