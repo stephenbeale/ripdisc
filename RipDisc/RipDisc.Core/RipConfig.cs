@@ -28,6 +28,9 @@ public class RipConfig
 
     public string MakeMkvPath { get; set; } = string.Empty;
     public string HandBrakePath { get; set; } = string.Empty;
+    /// <summary>ffmpeg/ffprobe copy a Blu-ray's subtitle tracks out before its MKV is deleted. Blank = found on PATH.</summary>
+    public string FfmpegPath { get; set; } = string.Empty;
+    public string FfprobePath { get; set; } = string.Empty;
     public string TempRoot { get; set; } = @"C:\Video";
     public string DefaultInputDrive { get; set; } = "D:";
     public string DefaultOutputDrive { get; set; } = "E:";
@@ -104,6 +107,8 @@ public class RipConfig
         config.DriveLabels ??= new Dictionary<string, string>();
         config.MakeMkvPath ??= string.Empty;
         config.HandBrakePath ??= string.Empty;
+        config.FfmpegPath ??= string.Empty;
+        config.FfprobePath ??= string.Empty;
         config.TmdbApiKey ??= string.Empty;
         return config;
     }
@@ -116,6 +121,11 @@ public class RipConfig
         if (string.IsNullOrWhiteSpace(HandBrakePath) || !File.Exists(HandBrakePath))
             HandBrakePath = FindTool(HandBrakeCandidates) ?? HandBrakePath;
 
+        if (string.IsNullOrWhiteSpace(FfmpegPath) || !File.Exists(FfmpegPath))
+            FfmpegPath = FindOnPath("ffmpeg.exe") ?? FindTool(new[] { @"C:\ProgramData\chocolatey\bin\ffmpeg.exe" }) ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(FfprobePath) || !File.Exists(FfprobePath))
+            FfprobePath = FindOnPath("ffprobe.exe") ?? FindTool(new[] { @"C:\ProgramData\chocolatey\bin\ffprobe.exe" }) ?? string.Empty;
+
         if (DriveLabels.Count == 0)
         {
             DriveLabels["0"] = "Internal drive";
@@ -124,6 +134,21 @@ public class RipConfig
 
         if (string.IsNullOrWhiteSpace(TmdbApiKey))
             TmdbApiKey = Environment.GetEnvironmentVariable("TMDB_API_KEY") ?? string.Empty;
+    }
+
+    private static string? FindOnPath(string exe)
+    {
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            try
+            {
+                var candidate = Path.Combine(dir.Trim().Trim('"'), exe);
+                if (File.Exists(candidate))
+                    return candidate;
+            }
+            catch (ArgumentException) { }
+        }
+        return null;
     }
 
     private static string? FindTool(string[] candidates)

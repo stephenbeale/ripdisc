@@ -53,7 +53,7 @@ public sealed class RipPipelineTests : IDisposable
         var final = _temp.Combine("Out", "The Matrix");
         Assert.Equal(5, new FileInfo(Path.Combine(final, "The Matrix-Feature-BluRay.mp4")).Length);
         Assert.False(File.Exists(Path.Combine(final, "The Matrix-Feature.mp4")));
-        Assert.True(File.Exists(Path.Combine(final, "extras", "The Matrix-title_t00.mp4")));
+        Assert.True(File.Exists(Path.Combine(final, "extras", "The Matrix-Extra01.mp4")));
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public sealed class RipPipelineTests : IDisposable
         var final = _temp.Combine("Out", "The Matrix");
         Assert.True(File.Exists(Path.Combine(final, "The Matrix-Feature.mp4")));
         Assert.Equal(5, new FileInfo(Path.Combine(final, "The Matrix-Feature.mp4")).Length);
-        Assert.True(File.Exists(Path.Combine(final, "extras", "The Matrix-title_t00.mp4")));
+        Assert.True(File.Exists(Path.Combine(final, "extras", "The Matrix-Extra01.mp4")));
         Assert.False(Directory.Exists(_temp.Combine("Video", "The Matrix")), "temp MKV folder should be removed");
         Assert.Equal(new[] { "D:" }, _environment.Ejected);
         Assert.Equal(new[] { final }, _environment.Opened);
@@ -167,14 +167,15 @@ public sealed class RipPipelineTests : IDisposable
     public void Bluray_SubtitleFailure_RetriesWithoutSubtitles()
     {
         _runner.MkvFiles["title_t00.mkv"] = 4;
-        _runner.HandBrakeExitCode = args => args.Contains("--all-subtitles") ? 3 : 0;
+        _runner.HandBrakeExitCode = args => args.Contains("--subtitle scan") ? 3 : 0;
         var pipeline = CreatePipeline(new RipOptions { Title = "Inception", Bluray = true });
 
         Assert.Equal(RipResult.Success, pipeline.Run());
 
         var handBrakeCalls = _runner.Calls.Where(c => c.FileName == "HandBrakeCLI.exe").ToList();
         Assert.Equal(2, handBrakeCalls.Count);
-        Assert.DoesNotContain("--all-subtitles", handBrakeCalls[1].Arguments);
+        Assert.Contains("--subtitle scan --subtitle-burned", handBrakeCalls[0].Arguments);
+        Assert.DoesNotContain("--subtitle", handBrakeCalls[1].Arguments);
     }
 
     [Fact]
@@ -256,7 +257,7 @@ public sealed class RipPipelineTests : IDisposable
         var before = Snapshot(final);
         _runner.MkvFiles["title_t00.mkv"] = 1;
         _runner.MkvFiles["title_t01.mkv"] = 5;
-        _runner.HandBrakeExitCode = args => bluray && args.Contains("--all-subtitles") ? 3 : 0;
+        _runner.HandBrakeExitCode = args => bluray && args.Contains("--subtitle scan") ? 3 : 0;
         _ui.ConfirmAnswers.Enqueue(true); // start the rip
         _ui.ConfirmAnswers.Enqueue(true); // add it beside the existing film
         var pipeline = CreatePipeline(new RipOptions { Title = "Scarface", Disc = disc, Series = series, Bluray = bluray });
@@ -357,5 +358,167 @@ public sealed class RipPipelineTests : IDisposable
         Parallel.For(0, 40, _ => paths.Add(FileHelper.ReserveUniqueFilePath(dir, "title_t00.mp4")));
 
         Assert.Equal(40, paths.Distinct().Count());
+    }
+
+    private const string WinstanleyProbe =
+        "{\"streams\":[{\"index\":2,\"codec_name\":\"hdmv_pgs_subtitle\",\"tags\":{\"language\":\"eng\"},\"disposition\":{\"forced\":0}}," +
+        "{\"index\":3,\"codec_name\":\"hdmv_pgs_subtitle\",\"tags\":{\"language\":\"fra\"},\"disposition\":{\"forced\":0}}," +
+        "{\"index\":4,\"codec_name\":\"hdmv_pgs_subtitle\",\"tags\":{\"language\":\"eng\"},\"disposition\":{\"forced\":1}}]}";
+
+    [Fact]
+    public void Bluray_EncodesWithForcedSubtitlesOnly_AndSavesTheFilmsTracks()
+    {
+        _config.FfmpegPath = "ffmpeg.exe";
+        _config.FfprobePath = "ffprobe.exe";
+        _runner.FfprobeJson = WinstanleyProbe;
+        _runner.MkvFiles["title_t00.mkv"] = 9;  // the film
+        _runner.MkvFiles["title_t01.mkv"] = 2;
+        var pipeline = CreatePipeline(new RipOptions { Title = "Winstanley (1975)", Bluray = true });
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+
+        var final = _temp.Combine("Out", "Winstanley (1975)");
+        Assert.All(_runner.Calls.Where(c => c.FileName == "HandBrakeCLI.exe"), c =>
+        {
+            Assert.Contains("--subtitle scan --subtitle-burned", c.Arguments);
+            Assert.DoesNotContain("--all-subtitles", c.Arguments);
+        });
+        Assert.True(File.Exists(Path.Combine(final, "Winstanley (1975)-Feature-BluRay.mp4")));
+        Assert.True(File.Exists(Path.Combine(final, "Winstanley (1975)-Feature-BluRay.eng.sup")), "English track follows the film's name");
+        Assert.True(File.Exists(Path.Combine(final, "Winstanley (1975)-Feature-BluRay.eng.forced.sup")), "forced track kept too");
+        Assert.Empty(Directory.GetFiles(final, "*.fra.sup", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(Path.Combine(final, "extras"), "*.sup"));
+        Assert.True(File.Exists(Path.Combine(final, "extras", "Winstanley (1975)-Extra01.mp4")));
+        var ffmpeg = _runner.Calls.Single(c => c.FileName == "ffmpeg.exe");
+        Assert.Contains("-n ", ffmpeg.Arguments);
+        Assert.Contains("title_t00.mkv", ffmpeg.Arguments);
+        // Saved before the MKVs were deleted
+        var order = _runner.Calls.Select(c => c.FileName).ToList();
+        Assert.True(order.IndexOf("ffmpeg.exe") > order.LastIndexOf("HandBrakeCLI.exe"));
+        Assert.True(_ui.Wrote("--- SUBTITLES ---"));
+        Assert.True(_ui.Wrote("opensubtitles.org"));
+    }
+
+    [Fact]
+    public void Bluray_WithoutFfmpeg_StillFinishes_AndSaysWhy()
+    {
+        _config.FfmpegPath = "";
+        _config.FfprobePath = "";
+        _runner.MkvFiles["title_t00.mkv"] = 9;
+        var pipeline = CreatePipeline(new RipOptions { Title = "Heat", Bluray = true });
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.True(_ui.Wrote("ffmpeg is not installed"));
+        Assert.True(_ui.Wrote("No subtitle tracks were saved"));
+    }
+
+    [Fact]
+    public void Bluray_FailingFfmpeg_LeavesNoPartialFiles_AndFinishes()
+    {
+        _config.FfmpegPath = "ffmpeg.exe";
+        _config.FfprobePath = "ffprobe.exe";
+        _runner.FfprobeJson = WinstanleyProbe;
+        _runner.FfmpegExitCode = 1;
+        _runner.MkvFiles["title_t00.mkv"] = 9;
+        var pipeline = CreatePipeline(new RipOptions { Title = "Heat", Bluray = true });
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.Empty(Directory.GetFiles(_temp.Combine("Out", "Heat"), "*.sup", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void UnmarkedBluray_IsSpottedBySize_AndSwitchedWhenTheUserAgrees()
+    {
+        _config.FfmpegPath = "";
+        _runner.MkvFiles["title_t00.mkv"] = 9;
+        var pipeline = CreatePipeline(new RipOptions { Title = "Ran" });
+        pipeline.DvdTitleLimitBytes = 5;
+        _ui.ConfirmAnswers.Enqueue(true); // start the rip
+        _ui.ConfirmAnswers.Enqueue(true); // switch to Blu-ray
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.Contains(_ui.ConfirmPrompts, p => p.Contains("looks like a Blu-ray"));
+        Assert.Contains("--subtitle scan", _runner.Calls.Single(c => c.FileName == "HandBrakeCLI.exe").Arguments);
+        Assert.True(File.Exists(Path.Combine(_temp.Combine("Out", "Ran"), "Ran-Feature-BluRay.mp4")));
+    }
+
+    [Fact]
+    public void UnmarkedBluray_UserSaysNo_StaysInDvdMode()
+    {
+        _runner.MkvFiles["title_t00.mkv"] = 9;
+        var pipeline = CreatePipeline(new RipOptions { Title = "Ran" });
+        pipeline.DvdTitleLimitBytes = 5;
+        _ui.ConfirmAnswers.Enqueue(true);
+        _ui.ConfirmAnswers.Enqueue(false);
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.Contains("--all-subtitles", _runner.Calls.Single(c => c.FileName == "HandBrakeCLI.exe").Arguments);
+    }
+
+    [Fact]
+    public void Dvd_UnderTheLimit_IsNotAsked()
+    {
+        _runner.MkvFiles["title_t00.mkv"] = 4;
+        var pipeline = CreatePipeline(new RipOptions { Title = "Ran" });
+        pipeline.DvdTitleLimitBytes = 5;
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.DoesNotContain(_ui.ConfirmPrompts, p => p.Contains("Blu-ray"));
+    }
+
+    [Fact]
+    public void Extras_GetNumberedNames_CarryingOnAfterExistingOnes()
+    {
+        var final = CreateLibrary("Heat", Path.Combine("extras", "Heat-Extra01.mp4"), Path.Combine("extras", "Heat-title_t05.mp4"));
+        _runner.MkvFiles["title_t00.mkv"] = 9;
+        _runner.MkvFiles["title_t02.mkv"] = 2;
+        _runner.MkvFiles["title_t01.mkv"] = 3;
+        _ui.ConfirmAnswers.Enqueue(true);
+        var pipeline = CreatePipeline(new RipOptions { Title = "Heat" });
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.Equal(3, new FileInfo(Path.Combine(final, "extras", "Heat-Extra02.mp4")).Length);   // title_t01 first
+        Assert.Equal(2, new FileInfo(Path.Combine(final, "extras", "Heat-Extra03.mp4")).Length);
+        Assert.True(File.Exists(Path.Combine(final, "extras", "Heat-title_t05.mp4")), "an older extra keeps its name");
+    }
+
+    [Fact]
+    public void PartialSave_StopsBeforeEncoding_KeepingTheMkvs()
+    {
+        // Little Big Man: the film failed, only the trailer was saved, MakeMKV still exited 0
+        _runner.MkvFiles["Little Big Man_t01.mkv"] = 2;
+        _runner.MakeMkvOutput = "Failed to save title 0 to file C:/Video/Little Big Man/Little Big Man_t00.mkv\nCopy complete. 1 titles saved, 1 failed.";
+        var pipeline = CreatePipeline(new RipOptions { Title = "Little Big Man", Bluray = true });
+
+        Assert.Equal(RipResult.Cancelled, pipeline.Run());
+        Assert.Contains(_ui.ConfirmPrompts, p => p.Contains("saved only 1 of 2 titles"));
+        Assert.DoesNotContain(_runner.Calls, c => c.FileName == "HandBrakeCLI.exe");
+        Assert.True(File.Exists(Path.Combine(_temp.Combine("Video", "Little Big Man"), "Little Big Man_t01.mkv")));
+        Assert.False(Directory.Exists(_temp.Combine("Out", "Little Big Man")) &&
+                     Directory.GetFiles(_temp.Combine("Out", "Little Big Man"), "*-Feature*").Length > 0);
+    }
+
+    [Fact]
+    public void PartialSave_UserCarriesOn_EncodesWhatWasSaved()
+    {
+        _runner.MkvFiles["title_t01.mkv"] = 2;
+        _runner.MakeMkvOutput = "Copy complete. 1 titles saved, 1 failed.";
+        _ui.ConfirmAnswers.Enqueue(true); // start
+        _ui.ConfirmAnswers.Enqueue(true); // carry on
+        var pipeline = CreatePipeline(new RipOptions { Title = "Heat" });
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.Single(_runner.Calls, c => c.FileName == "HandBrakeCLI.exe");
+    }
+
+    [Theory]
+    [InlineData("Copy complete. 3 titles saved.", 0, 0)]
+    [InlineData("Copy complete. 3 titles saved, 2 failed.", 3, 2)]
+    [InlineData("Copy complete. 1 title saved, 1 failed.", 1, 1)]
+    [InlineData("", 0, 0)]
+    public void SaveSummary_ReadsMakeMkvsLastLine(string output, int saved, int failed)
+    {
+        var s = MakeMkvSaveSummary.Parse(output);
+        Assert.Equal((saved, failed), (s.Saved, s.Failed));
     }
 }
