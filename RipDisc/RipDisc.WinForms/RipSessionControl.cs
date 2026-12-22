@@ -15,6 +15,12 @@ public class RipSessionControl : UserControl
     private readonly RipConfig _config;
 
     private readonly TextBox _title = new() { Width = 320 };
+    // Suggested titles from IMDb (with year), filled when a disc's title is read or on Search
+    private readonly ComboBox _suggested = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly Button _useSuggestion = new() { Text = "Use", AutoSize = true, Enabled = false };
+    private readonly Button _searchTitle = new() { Text = "Search", AutoSize = true };
+    private CancellationTokenSource? _searchCancellation;
+    private static readonly HttpClient TitleHttp = CreateTitleHttp();
     private readonly CheckBox _series = new() { Text = "TV series", AutoSize = true };
     // Season 1 by default; 0 is Jellyfin's extras/specials season; None is a series with no season folders
     private readonly ComboBox _season = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, Enabled = false };
@@ -141,6 +147,14 @@ public class RipSessionControl : UserControl
 
         var seriesRow = Flow(_series, new Label { Text = "Season:", AutoSize = true, Margin = new Padding(16, 6, 3, 0) }, _season);
         AddRow("Title:", Flow(_title, _fromDisc));
+        AddRow("Suggested:", Flow(_suggested, _useSuggestion, _searchTitle));
+        _useSuggestion.Click += (_, _) => UseSuggestion();
+        _suggested.SelectedIndexChanged += (_, _) => _useSuggestion.Enabled = _suggested.SelectedItem is TitleSuggestion && _cancellation == null;
+        _searchTitle.Click += (_, _) => _ = SearchTitleAsync(_title.Text, userAsked: true);
+        _tips.SetToolTip(_useSuggestion, "Put the suggested title (with its year) in the Title box");
+        _tips.SetToolTip(_searchTitle, "Search IMDb for the words in the Title box - edit them first to search for something else");
+        _suggested.Items.Add("(press Search, or From disc)");
+        _suggested.SelectedIndex = 0;
         AddRow("Type:", seriesRow);
         AddRow("Disc:", _disc);
         AddRow("Disc drive:", _drive);
@@ -410,6 +424,71 @@ public class RipSessionControl : UserControl
 
         var hints = (info.SeasonHint > 0 ? $", season {info.SeasonHint}" : "") + (info.DiscHint > 0 ? $", disc {info.DiscHint}" : "");
         _statusLabel.Text = $"Title from disc label \"{item!.Label}\"{hints} - edit it if it is wrong";
+        _ = SearchTitleAsync(info.Title, userAsked: false);
+    }
+
+    private static HttpClient CreateTitleHttp()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("RipDisc");
+        return client;
+    }
+
+    /// <summary>Fills the Suggested list from IMDb. A newer search replaces one still running.</summary>
+    private async Task SearchTitleAsync(string query, bool userAsked)
+    {
+        query = query.Trim();
+        if (query.Length == 0)
+        {
+            if (userAsked)
+                _statusLabel.Text = "Type some words in the Title box, then press Search";
+            return;
+        }
+        _searchCancellation?.Cancel();
+        var cts = _searchCancellation = new CancellationTokenSource();
+        ShowSuggestionText($"Searching IMDb for \"{query}\"...");
+        IReadOnlyList<TitleSuggestion> hits;
+        try
+        {
+            hits = await TitleLookup.SearchAsync(TitleHttp, query, cancellationToken: cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (cts != _searchCancellation || IsDisposed)
+            return;
+        if (hits.Count == 0)
+        {
+            ShowSuggestionText($"No matches for \"{query}\" (or offline) - edit the title and press Search");
+            return;
+        }
+        _suggested.BeginUpdate();
+        _suggested.Items.Clear();
+        foreach (var hit in hits)
+            _suggested.Items.Add(hit);
+        _suggested.EndUpdate();
+        _suggested.SelectedIndex = 0;
+        _tips.SetToolTip(_suggested, $"{hits.Count} match(es) for \"{query}\" - pick one and press Use");
+        _statusLabel.Text = $"{hits.Count} suggested title(s) for \"{query}\" - pick one and press Use";
+    }
+
+    private void ShowSuggestionText(string text)
+    {
+        _suggested.Items.Clear();
+        _suggested.Items.Add(text);
+        _suggested.SelectedIndex = 0;
+        _useSuggestion.Enabled = false;
+    }
+
+    private void UseSuggestion()
+    {
+        if (_suggested.SelectedItem is not TitleSuggestion pick || _cancellation != null)
+            return;
+        _title.Text = pick.FolderTitle;
+        if (pick.IsTv && !_series.Checked)
+            _series.Checked = true;
+        _statusLabel.Text = $"Title set to \"{pick.FolderTitle}\" ({pick.ImdbId}{(pick.IsTv ? ", TV series - Series ticked" : "")})";
     }
 
     private static string DescribeDisk(DriveInfo drive)
@@ -608,8 +687,9 @@ public class RipSessionControl : UserControl
         _start.Enabled = !running;
         _processQueue.Enabled = !running;
         _cancel.Enabled = running;
-        foreach (Control c in new Control[] { _title, _fromDisc, _series, _disc, _drive, _outputDrive, _queue, _bluray })
+        foreach (Control c in new Control[] { _title, _fromDisc, _series, _disc, _drive, _outputDrive, _queue, _bluray, _suggested, _searchTitle })
             c.Enabled = !running;
+        _useSuggestion.Enabled = !running && _suggested.SelectedItem is TitleSuggestion;
         _season.Enabled = !running && _series.Checked;
     }
 
