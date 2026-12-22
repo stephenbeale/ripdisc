@@ -89,6 +89,9 @@ public class MainForm : Form
     {
         if (page.Tag is not RipSessionControl session)
             return;
+        // The only tab cannot be closed (it has no cross); closing the window is how to leave
+        if (!CanCloseTabs)
+            return;
         if (session.IsRunning)
         {
             var answer = MessageBox.Show(this, $"\"{session.Caption}\" is still running. Stop it and close the tab?",
@@ -141,11 +144,14 @@ public class MainForm : Form
             else if (e.Button == MouseButtons.Right)
             {
                 _menuPage = page;
+                _tabMenu.Items[1].Enabled = CanCloseTabs;
                 _tabMenu.Show(_tabs, e.Location);
             }
             return;
         }
     }
+
+    private bool CanCloseTabs => Sessions.Count() > 1;
 
     private static Rectangle CloseBox(Rectangle tab) =>
         new(tab.Right - CloseBoxSize - 6, tab.Top + (tab.Height - CloseBoxSize) / 2, CloseBoxSize, CloseBoxSize);
@@ -176,7 +182,10 @@ public class MainForm : Form
         var textRect = new Rectangle(rect.X + 6, rect.Y, rect.Width - CloseBoxSize - 14, rect.Height);
         TextRenderer.DrawText(e.Graphics, session?.Caption ?? page.Text.Trim(), font, textRect, colour,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        // The close box: a small cross drawn with lines (a "x" character clips at some sizes)
+        // The close box: a small cross drawn with lines (a "x" character clips at some sizes).
+        // None on the only tab: it cannot be closed.
+        if (!CanCloseTabs)
+            return;
         var box = CloseBox(rect);
         box.Inflate(-3, -3);
         using var pen = new Pen(SystemColors.GrayText, 1.6f);
@@ -194,6 +203,7 @@ public class MainForm : Form
 
     private void UpdateWindow()
     {
+        _tabs.Invalidate();
         var running = Sessions.Count(s => s.IsRunning);
         var current = Current;
         Text = running switch
