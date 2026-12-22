@@ -269,3 +269,56 @@ public class CommandLineParserTests
         Assert.Throws<ArgumentException>(() => CommandLineParser.Parse(new[] { "-series" }));
     }
 }
+
+public class RipTimeHistoryTests
+{
+    private static string[] Log(string type, string ripStart, string ripEnd, string encStart, string encEnd) => new[]
+    {
+        $"[2026-12-21 21:44:54] Type: {type}",
+        $"[2026-12-21 {ripStart}] STEP 1/4: Starting MakeMKV rip...",
+        $"[2026-12-21 {ripEnd}] STEP 1/4: MakeMKV rip complete - 2 file(s)",
+        $"[2026-12-21 {encStart}] STEP 2/4: Starting HandBrake encoding...",
+        $"[2026-12-21 {encEnd}] STEP 2/4: HandBrake encoding complete - 2 file(s) encoded"
+    };
+
+    [Fact]
+    public void Parse_EncodeOverRipTime()
+    {
+        var r = RipTimeHistory.Parse(Log("Movie", "21:00:00", "21:30:00", "21:30:10", "21:45:10"));
+        Assert.Equal((0.5, false), r);
+    }
+
+    [Fact]
+    public void Parse_SpotsBluray_AndSkipsShortOrUnfinishedRips()
+    {
+        Assert.True(RipTimeHistory.Parse(Log("Blu-ray", "21:00:00", "21:30:00", "21:30:00", "23:30:00"))!.Value.Bluray);
+        Assert.Null(RipTimeHistory.Parse(Log("Movie", "21:00:00", "21:02:00", "21:02:00", "21:05:00")));
+        Assert.Null(RipTimeHistory.Parse(Log("Movie", "21:00:00", "21:30:00", "21:30:00", "21:45:00").Take(4)));
+    }
+
+    [Fact]
+    public void EncodeToRipRatio_MedianOfMatchingLogs_ElseDefault()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ripdisc-history-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            Assert.Equal(RipTimeHistory.DefaultBlurayRatio, RipTimeHistory.EncodeToRipRatio(dir, bluray: true));
+            File.WriteAllLines(Path.Combine(dir, "a.log"), Log("Movie", "21:00:00", "21:30:00", "21:30:00", "21:45:00")); // 0.5
+            File.WriteAllLines(Path.Combine(dir, "b.log"), Log("Movie", "21:00:00", "21:30:00", "21:30:00", "22:00:00")); // 1.0
+            File.WriteAllLines(Path.Combine(dir, "c.log"), Log("Movie", "21:00:00", "21:30:00", "21:30:00", "22:30:00")); // 2.0
+            File.WriteAllLines(Path.Combine(dir, "d.log"), Log("Blu-ray", "21:00:00", "21:30:00", "21:30:00", "23:30:00"));
+            Assert.Equal(1.0, RipTimeHistory.EncodeToRipRatio(dir, bluray: false));
+            Assert.Equal(RipTimeHistory.DefaultBlurayRatio, RipTimeHistory.EncodeToRipRatio(dir, bluray: true)); // only 1 Blu-ray log
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void ClockTime_SaysTomorrowPastMidnight()
+    {
+        var now = new DateTime(2026, 12, 22, 23, 30, 0);
+        Assert.Equal("23:50", RipTimeHistory.ClockTime(now, TimeSpan.FromMinutes(20)));
+        Assert.Equal("tomorrow 00:15", RipTimeHistory.ClockTime(now, TimeSpan.FromMinutes(45)));
+    }
+}

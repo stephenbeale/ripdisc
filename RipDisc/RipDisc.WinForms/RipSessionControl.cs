@@ -54,6 +54,10 @@ public class RipSessionControl : UserControl
     private ProgressTool? _progressTool;
     private DateTime _progressToolStarted;
     private int _encodeFile = 1;
+    // Encode time as a multiple of rip time, from past logs (RipTimeHistory); null until read
+    private double? _encodeRatio;
+    private bool _ripIsBluray;
+    private DateTime _encodingStarted;
     private int _encodeFiles = 1;
     private static readonly System.Text.RegularExpressions.Regex EncodeFileLine =
         new(@"Encoding file (\d+) of (\d+)", System.Text.RegularExpressions.RegexOptions.Compiled);
@@ -511,6 +515,9 @@ public class RipSessionControl : UserControl
             return;
         }
         _queueRun = false;
+        _ripIsBluray = options.Bluray;
+        _encodeRatio = null;
+        ReadEncodeRatio();
         await RunAsync($"Ripping {title}", (ui, token) => new RipPipeline(options, _config, ui).Run(token));
     }
 
@@ -632,6 +639,18 @@ public class RipSessionControl : UserControl
 
     internal void RequestAttention() => AttentionNeeded?.Invoke(this, EventArgs.Empty);
 
+    // Reads past logs off the UI thread; until it answers, the defaults are used
+    private void ReadEncodeRatio()
+    {
+        var bluray = _ripIsBluray;
+        var logs = _config.LogDirectory;
+        _ = Task.Run(() => RipTimeHistory.EncodeToRipRatio(logs, bluray)).ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully && _ripIsBluray == bluray)
+                _encodeRatio = t.Result;
+        }, TaskScheduler.Default);
+    }
+
     private void ResetProgress()
     {
         _progressTool = null;
@@ -653,6 +672,8 @@ public class RipSessionControl : UserControl
         {
             _progressTool = update.Tool;
             _progressToolStarted = DateTime.Now;
+            if (update.Tool == ProgressTool.HandBrake)
+                _encodingStarted = DateTime.Now;
         }
 
         double overall;
@@ -661,7 +682,15 @@ public class RipSessionControl : UserControl
         {
             overall = update.Percent;
             var left = ToolProgress.EstimateRemaining(DateTime.Now - _progressToolStarted, update.Percent);
-            text = $"Ripping the disc (MakeMKV): {update.Percent:0}%" + (left is { } l ? $" - about {ToolProgress.FormatDuration(l)} left" : "");
+            text = $"Ripping the disc (MakeMKV): {update.Percent:0}%";
+            if (left is { } l)
+            {
+                text += $" - about {ToolProgress.FormatDuration(l)} left of ripping";
+                // Whole rip: what is left of ripping, plus encoding at the usual ratio to rip time
+                var ripTotal = (DateTime.Now - _progressToolStarted) + l;
+                var whole = l + TimeSpan.FromSeconds(ripTotal.TotalSeconds * (_encodeRatio ?? (_ripIsBluray ? RipTimeHistory.DefaultBlurayRatio : RipTimeHistory.DefaultDvdRatio)));
+                text += $"  |  whole rip done about {RipTimeHistory.ClockTime(DateTime.Now, whole)} ({ToolProgress.FormatDuration(whole)} left, a guess from past rips)";
+            }
         }
         else
         {
@@ -670,6 +699,10 @@ public class RipSessionControl : UserControl
             overall = ((file - 1) + update.Percent / 100.0) / files * 100.0;
             text = (files > 1 ? $"Encoding file {file} of {files} (HandBrake): " : "Encoding (HandBrake): ") + $"{update.Percent:0}%"
                 + (update.Eta is { } eta ? $" - about {ToolProgress.FormatDuration(eta)} left for this file" : "");
+            if (files > 1 && ToolProgress.EstimateRemaining(DateTime.Now - _encodingStarted, overall) is { } all)
+                text += $"  |  all done about {RipTimeHistory.ClockTime(DateTime.Now, all)} ({ToolProgress.FormatDuration(all)} left)";
+            else if (files == 1 && update.Eta is { } only)
+                text += $"  |  done about {RipTimeHistory.ClockTime(DateTime.Now, only)}";
         }
 
         var value = (int)Math.Round(Math.Max(0, Math.Min(100, overall)) * 10);
@@ -683,6 +716,12 @@ public class RipSessionControl : UserControl
 
     internal void AppendLog(string message, MessageKind kind)
     {
+        if (message.Contains("Blu-ray handling switched on"))
+        {
+            _ripIsBluray = true;
+            _encodeRatio = null;
+            ReadEncodeRatio();
+        }
         var encodeLine = EncodeFileLine.Match(message);
         if (encodeLine.Success)
         {
