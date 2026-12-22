@@ -5,6 +5,15 @@ public class RipOptions
     public string Title { get; set; } = string.Empty;
     public bool Series { get; set; }
     public int Season { get; set; }
+
+    /// <summary>
+    /// Season 0 means "no season folder" unless this is set: then the disc goes to the
+    /// series' "Season 0" folder, where Jellyfin looks for extras and specials.
+    /// </summary>
+    public bool SpecialsSeason { get; set; }
+
+    /// <summary>A series rip that goes into a "Season N" folder (Season 0 only with <see cref="SpecialsSeason"/>).</summary>
+    public bool HasSeasonFolder => Series && (Season > 0 || (SpecialsSeason && Season == 0));
     public int Disc { get; set; } = 1;
 
     /// <summary>Empty means use the config's defaultInputDrive.</summary>

@@ -55,6 +55,8 @@ public static class DiscLabel
             cleaned = Regex.Replace(cleaned, pattern, "");
 
         cleaned = cleaned.Replace('_', ' ');
+        // Characters a folder name cannot hold ("<HISTORY_OF_DAVID_COPPERFIELD>")
+        cleaned = Regex.Replace(cleaned, @"[<>:""/\\|?*]", " ");
 
         // Separate season/disc tokens ("SILICON VALLEY S1 D2"); rip-disc.ps1 only strips S1D2
         cleaned = Regex.Replace(cleaned, @"(?i)\b[SD]\d{1,2}\b", "");

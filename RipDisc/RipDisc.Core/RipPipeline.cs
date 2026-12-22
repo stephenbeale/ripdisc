@@ -65,7 +65,7 @@ public class RipPipeline
         if (options.Series)
         {
             _windowTitle = options.Title;
-            if (options.Season > 0)
+            if (options.HasSeasonFolder)
                 _windowTitle += $" S{options.Season}";
             _windowTitle += $" Disc {options.Disc}";
         }
@@ -132,7 +132,7 @@ public class RipPipeline
             _logger.Log($"Title: {_options.Title}");
             _logger.Log($"Type: {(_options.Series ? "TV Series" : "Movie")}");
             _logger.Log($"Disc: {_options.Disc}");
-            if (_options.Series && _options.Season > 0)
+            if (_options.HasSeasonFolder)
                 _logger.Log($"Season: {_options.Season}");
             _logger.Log($"Output: {_finalOutputDir}");
 
@@ -193,6 +193,7 @@ public class RipPipeline
             Title = _options.Title,
             Series = _options.Series,
             Season = _options.Season,
+            SpecialsSeason = _options.SpecialsSeason,
             Disc = _options.Disc,
             OutputDrive = _outputDriveLetter,
             MakeMkvOutputDir = _makemkvOutputDir,
@@ -223,7 +224,7 @@ public class RipPipeline
         _logger.Log($"Title: {_options.Title}");
         _logger.Log($"Type: {(_options.Series ? "TV Series" : "Movie")}");
         _logger.Log($"Disc: {_options.Disc}{((_options.Disc > 1 && !_options.Series) ? " (Special Features)" : "")}");
-        if (_options.Series && _options.Season > 0)
+        if (_options.HasSeasonFolder)
             _logger.Log($"Season: {_options.Season}");
         if (_options.DriveIndex >= 0)
             _logger.Log($"Drive Index: {_options.DriveIndex}");
@@ -252,7 +253,7 @@ public class RipPipeline
 
         if (_options.Series)
         {
-            if (_options.Season > 0)
+            if (_options.HasSeasonFolder)
             {
                 var seasonTag = $"S{_options.Season:D2}";
                 _ui.Write($"Type: TV Series - Season {_options.Season} ({seasonTag}), Disc {_options.Disc}");
@@ -330,7 +331,7 @@ public class RipPipeline
 
         if (_options.Series)
         {
-            if (_options.Season > 0)
+            if (_options.HasSeasonFolder)
             {
                 var seasonTag = $"S{_options.Season:D2}";
                 _ui.Write($"Season: {_options.Season} ({seasonTag})");
@@ -932,7 +933,7 @@ public class RipPipeline
 
         if (_options.Series)
         {
-            if (_options.Season > 0)
+            if (_options.HasSeasonFolder)
                 summary += $" - Season {_options.Season}, Disc {_options.Disc}";
             else
                 summary += $" - Disc {_options.Disc}";

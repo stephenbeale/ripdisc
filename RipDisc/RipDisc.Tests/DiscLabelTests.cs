@@ -8,6 +8,7 @@ public class DiscLabelTests
     [Theory]
     [InlineData("MICHAEL_COLLINS_B_16X9LB_PAL_1", "Michael Collins", 0, 0)]
     [InlineData("PLAN_B_PAL", "Plan B", 0, 0)]
+    [InlineData("<HISTORY_OF_DAVID_COPPERFIELD>", "History Of David Copperfield", 0, 0)]
     [InlineData("OCEANS_11_PAL", "Oceans 11", 0, 0)]
     [InlineData("THE_MATRIX", "The Matrix", 0, 0)]
     [InlineData("THE_MATRIX_WS", "The Matrix", 0, 0)]

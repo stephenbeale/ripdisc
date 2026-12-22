@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-20 - Windows App: Tabs, One Rip per Tab
+
+### Added
+- RipDiscGui.exe holds any number of rips in one window, one per tab. New tab: the "+" tab or Ctrl+T. Close a tab: its cross, a middle click, right-click > Close tab, or Ctrl+W (a running rip asks first, then stops cleanly). Ctrl+Tab moves between tabs. Each tab has its own title, drives, log and progress bar; the tab shows the title, the progress while it runs, and a tick, cross or square when it ends. A question from a tab in the background brings that tab to the front.
+- Tabs never clash (new `RunClaims` in RipDisc.Core): a drive another tab is ripping shows as busy, and Start rip refuses a drive or title another tab is using (two rips of one title would share its folders). Only one tab at a time can process the encode queue. Closing the window with rips running asks once, stops them all and closes when they have.
+- A typed title with characters a folder name cannot hold is no longer refused: the app offers a cleaned one ("AC/DC: Live" becomes "AC DC Live"; new `FolderName`).
+
+### Fixed
+- The app filled the title "<History Of David Copperfield>" from the disc label `<HISTORY_OF_DAVID_COPPERFIELD>`; `DiscLabel.Clean` now drops characters a folder name cannot hold (the PowerShell twin is #241).
+
+## 2026-12-20 - Windows App: MakeMKV-Busy Drives, Season Drop-Down
+
+### Added
+- RipDiscGui.exe finds drives a MakeMKV rip is using (`BusyDrives.MakeMkvRips`, `MakeMkvRipDrive`, `MakeMkvBusyDrives`, ports of the PowerShell `Get-MakeMkvRips` / `Get-MakeMkvBusyDrives`): the running `makemkvcon ... mkv disc:N all "folder"` command line is matched to the newest log (last 3 days) holding that command, and the log's `Drive: X:` line names the drive. Busy drives show "(busy - another rip is using it)" and are never read. If a rip's drive cannot be told (`Drive Index:` logs, no log), the other drives are not read either and show "(not read - a MakeMKV rip is running, drive not known)". Start rip checks busy drives again before starting (refuses a busy drive; asks Yes/No, default No, when a rip's drive is unknown). No volume-label fallback (unlike the PowerShell version), so no drive is touched.
+- Season is a drop-down: default 1, "0 (extras/specials)" writes to the series' `Season 0` folder (Jellyfin specials), "None (no season folder)". `RipOptions.SpecialsSeason` / `HasSeasonFolder`; the queue carries `SpecialsSeason`.
+
+### Not changed
+- PowerShell scripts: `rip-disc.ps1 -Series` without `-Season` still means no season folder.
+
+**Testing status:** build 0 warnings; C# tests 121/121 (8 new). Busy-drive detection checked live against real rips (Meru on D: and Million Dollar Baby on G: gave "D:, G:" in 70 ms; Everest on G: gave "G:") without touching a drive. **The app window was not seen showing a busy drive, and the Season drop-down has not been seen on screen.**
+
 ## 2026-12-20 - Publish the Windows App for Other People
 
 ### Changed
