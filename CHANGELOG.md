@@ -46,6 +46,10 @@ Windows app and `RipDisc.exe` (C#):
 - A name clash while adding the title prefix gets a free name instead of failing after ten tries.
 
 **Testing status:** new tests/Test-NeverTouchExistingFiles.ps1 runs the real Step 2 clean-up and Step 3 of both scripts on folders already in use (45/45; the previous scripts fail it). C# tests 124/124 (11 new). Test-OutputDriveAndGenre not run (real rips in progress). **Not run on a real disc.**
+## 2026-12-20 - Disc Labels With Brackets
+
+### Fixed
+- A disc labelled `<HISTORY_OF_DAVID_COPPERFIELD>` was offered as the title "<History Of David Copperfield>". `Clean-DiscName` now drops characters a folder name cannot hold (`< > : " / \ | ? *`), giving "History Of David Copperfield".
 
 ## 2026-12-20 - Publish the Windows App for Other People
 

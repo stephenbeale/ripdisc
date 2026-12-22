@@ -1122,6 +1122,9 @@ function Clean-DiscName {
     # Replace underscores with spaces
     $cleaned = $cleaned -replace '_', ' '
 
+    # Drop characters a folder name cannot hold, e.g. the brackets in <HISTORY_OF_DAVID_COPPERFIELD>
+    $cleaned = $cleaned -replace '[<>:"/\\|?*]', ' '
+
     # Collapse multiple spaces and trim
     $cleaned = ($cleaned -replace '\s+', ' ').Trim()
 
