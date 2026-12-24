@@ -10,6 +10,7 @@
   },
   "tmdbApiKey": "",
   "movieFolderNaming": "title",
+  "libraryStyle": "jellyfin",
   "askFolderYear": true,
   "libraryFolders": ["DVDs", "Bluray", "Documentaries", "Music", "Series"]
 }

@@ -3563,7 +3563,7 @@ $previewSeason = if ($Season -gt 0) { "\Season $Season" } else { "" }
 $outputFolderPreview = if ($script:IsGenreSeries) { "$previewDrive\$($script:GenreFolder)\$safeTitle$previewSeason" }
     elseif ($Series) { "$previewDrive\Series\$safeTitle$previewSeason\Disc$Disc" }
     else { Join-Path $movieParentDir $script:MediaFolderName }
-if ($Extras -and -not $Series) { $outputFolderPreview = Join-Path $outputFolderPreview "extras" }
+if ($Extras -and -not $Series) { $outputFolderPreview = Join-Path $outputFolderPreview $script:ExtrasFolderName }
 $discTypeLabel = if ($Extras) { "Extras" } elseif ($script:FeaturePart) { "Part $Disc of the film" } elseif ($Disc -eq 1) { "Main Feature" } else { "Special Features" }
 $discPart = "$discTypeLabel$(if (-not $Extras) { " (Disc $Disc)" })"
 $seasonTagPreview = if ($Season -gt 0) { "S{0:D2}" -f $Season } else { "" }
@@ -3695,7 +3695,7 @@ if ($script:IsGenreSeries) {
 
 # Extras: encode directly into extras subdirectory of the title folder
 if ($Extras -and -not $Series) {
-    $finalOutputDir = Join-Path $finalOutputDir "extras"
+    $finalOutputDir = Join-Path $finalOutputDir $script:ExtrasFolderName
 }
 
 # Fail fast if the path didn't come out usable. A malformed or empty -OutputDrive can
@@ -4065,13 +4065,16 @@ $script:ForeignFeature = $false
 # file or swept into extras.
 if ($script:FeaturePart) {
     $featurePattern = Get-FeatureNamePattern -Part $Disc
-    $featureSuffix = "-Part $Disc"
+    $featureSuffix = Get-FeatureSuffix -Part $Disc
 } else {
     $featurePattern = Get-FeatureNamePattern -Bluray:$Bluray
-    $featureSuffix = "-Feature" + $(if ($Bluray) { "-BluRay" } else { "" })
+    $featureSuffix = Get-FeatureSuffix -Bluray:$Bluray
 }
-$featureExcludePattern = '-Part \d+\.[^.]+$|' + $script:AnyFeaturePattern
-$extrasDir = Join-Path $finalOutputDir "extras"
+$featureExcludePattern = Get-FeatureExcludePattern
+# Plex style names the main file after the folder: fill that name into the patterns
+$featurePattern = Resolve-FeaturePattern -Pattern $featurePattern -FolderName (Split-Path -Leaf $finalOutputDir)
+$featureExcludePattern = Resolve-FeaturePattern -Pattern $featureExcludePattern -FolderName (Split-Path -Leaf $finalOutputDir)
+$extrasDir = Join-Path $finalOutputDir $script:ExtrasFolderName
 
 # For disc 2+, ensure parent dir and extras folder exist upfront (disc 1 may still be running)
 if (-not $isMainFeatureDisc -and -not $Series) {
@@ -5548,14 +5551,14 @@ if ($script:IsGenreSeries) {
     } elseif ($isMainFeatureDisc) {
         # Disc 1: move non-feature videos to extras
         Write-Host "`nChecking for non-feature videos..." -ForegroundColor Yellow
-        $nonFeatureVideos = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notlike "*Feature*" -and $_.Name -notmatch $featureExcludePattern }
+        $nonFeatureVideos = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and ($script:Config_LibraryStyle -eq 'plex' -or $_.Name -notlike "*Feature*") -and $_.Name -notmatch $featureExcludePattern }
         if ($nonFeatureVideos) {
             Write-Host "Non-feature videos found: $($nonFeatureVideos.Count)" -ForegroundColor White
             $nonFeatureVideos | ForEach-Object { Write-Host "  - $($_.Name)" -ForegroundColor Gray }
 
-            if (!(Test-Path "extras")) {
-                Write-Host "Creating extras directory..." -ForegroundColor Yellow
-                md extras | Out-Null
+            if (!(Test-Path -LiteralPath $extrasDir)) {
+                Write-Host "Creating extras directory ($script:ExtrasFolderName)..." -ForegroundColor Yellow
+                New-Item -ItemType Directory -Path $extrasDir -Force | Out-Null
                 Write-Host "Extras directory created" -ForegroundColor Green
             } else {
                 Write-Host "Extras directory already exists" -ForegroundColor Gray
@@ -5594,7 +5597,7 @@ if ($script:IsGenreSeries) {
         }
 
         # Exclude Feature file (may have been created by disc 1)
-        $videoFiles = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notmatch '-Feature(-BluRay)?\.[^.]+$' }
+        $videoFiles = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notmatch $featureExcludePattern }
         if ($videoFiles) {
             Write-Host "Videos to move: $($videoFiles.Count)" -ForegroundColor White
             foreach ($video in $videoFiles) {

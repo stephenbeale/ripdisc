@@ -204,6 +204,15 @@ Enter keeps the standard movie folder. Documentaries, Tutorials, Fitness, Music 
 | 1. Title (default) | `title` | `E:\Surf\Slow Dance\` |
 | 2. Title (Year) | `title-year` | `E:\Surf\Slow Dance (2014)\` (helps Jellyfin/Plex match films) |
 
+The same step asks which media server the library is for, saved as `libraryStyle`. It changes only how a film's own files are named; series naming is the same in both:
+
+| Choice | `libraryStyle` | Film | Blu-ray version | Film on two discs | Extras folder |
+|---|---|---|---|---|---|
+| 1. Jellyfin (default) | `jellyfin` | `Film (1970)-Feature.mp4` | `Film (1970)-Feature-BluRay.mp4` | `-Part 1`, `-Part 2` | `extras\` |
+| 2. Plex | `plex` | `Film (1970).mp4` | `Film (1970) - BluRay.mp4` | ` - pt1`, ` - pt2` | `Other\` |
+
+Plex does not recognise an `extras` folder or a `-Feature` suffix; Jellyfin also reads `Other\`, so the Plex style works in both. Files already ripped are not renamed when the style changes.
+
 The year is decided in this order:
 1. `-Year 2014` on the command line is always used, even with style 1.
 2. An existing `Slow Dance` or `Slow Dance (2014)` folder is reused when there is exactly one. A Disc 2 or extras run therefore lands beside Disc 1.
