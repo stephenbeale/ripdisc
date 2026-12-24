@@ -4,6 +4,38 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-21 - Numbered Extras, Blu-ray Subtitles Kept
+
+### Changed
+- Extras get numbered names in disc order (`Million Dollar Baby (2004)-Extra01.mp4`) instead of MakeMKV's (`Million Dollar Baby (2004)-title_t01.mp4`), in rip-disc.ps1 and continue-rip.ps1, for Disc 1 extras, Disc 2+ and `-Extras` discs. Numbering carries on after the extras already in the folder (`Get-NextExtraFileName`); nothing is overwritten.
+
+### Added
+- Blu-ray films keep their subtitles. MP4 cannot hold Blu-ray picture subtitles (PGS), so they were lost with the MKVs. Before the MKVs are deleted, `ffmpeg` copies the feature's English and forced tracks (all tracks when there is no English) into `<film>.eng.sup` / `<film>.eng.forced.sup` beside it, in one pass, never overwriting (`Save-BluraySubtitles`); they are renamed with the film (`-Feature-BluRay.eng.sup`). Without ffmpeg nothing is saved and the rip carries on.
+- A SUBTITLES section on the end screen of a Blu-ray film: what was saved, Jellyfin's subtitle search (Open Subtitles plugin), an OpenSubtitles link straight to the film by its IMDb id (or a title search), and Subtitle Edit for turning a .sup into a text .srt.
+
+## 2026-12-20 - A Rip Never Touches Files It Did Not Make
+
+### Fixed
+Windows app and `RipDisc.exe` (C#):
+- Every jpg, png, gif and bmp in the output folder was deleted, including a film's Jellyfin artwork. Nothing in the output folder is deleted any more.
+- HandBrake could overwrite an existing MP4 of the same name, and the Blu-ray subtitle retry deleted it first. Each encode now claims a free name (`-1`, `-2` ...) that no other rip can be given.
+- A movie's Disc 1 deleted its temp folder with everything in it, including Disc 2's MKVs (Disc 2 rips into a subfolder). Only the MKVs that were encoded are removed now, and the folder only if empty.
+- Files already in the output folder were renamed, picked as the Feature or moved to `extras`. Step 3 now handles only this run's files.
+- A movie whose folder already holds a video asks before ripping (default No), so two films with one title are not mixed up.
+- A failed or cancelled encode removes its own half-written file and keeps the MKVs; an empty output file counts as a failure.
+
+`rip-disc.ps1` and `continue-rip.ps1`:
+- Step 3 renamed and moved files that were there before the rip (`movie.nfo`, subtitles, other videos). It now handles only this run's files (`$script:OwnRipFiles`), including series naming (`-OnlyFiles`).
+- The image clean-up is gone. It spared artwork that was there before the rip, but not artwork Jellyfin saved during it.
+- `continue-rip.ps1` took any MP4 of the same name as a finished encode, then deleted the MKVs: a half-written one, or another rip's `title_t00.mp4`. It must now be complete (`Test-Mp4Complete`) and no older than the MKV (`Get-FinishedEncode`).
+- `-Force` overwrote the existing MP4; it is now kept and the new encode gets its own name.
+- The check that encodes worked before the MKVs are removed counted other films in the folder. It now needs every one of this run's encodes.
+- The temp folder is no longer removed recursively (`Remove-EncodedMkvs`).
+- `Get-UniqueFilePath` read `[` and `]` as wildcards, so a taken name such as `[REC]-t00.mp4` looked free.
+- A name clash while adding the title prefix gets a free name instead of failing after ten tries.
+
+**Testing status:** new tests/Test-NeverTouchExistingFiles.ps1 runs the real Step 2 clean-up and Step 3 of both scripts on folders already in use (45/45; the previous scripts fail it). C# tests 124/124 (11 new). Test-OutputDriveAndGenre not run (real rips in progress). **Not run on a real disc.**
+
 ## 2026-12-20 - Publish the Windows App for Other People
 
 ### Changed
