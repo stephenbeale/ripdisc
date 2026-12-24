@@ -31,6 +31,11 @@ public class RipPipeline
     private string _lastWorkingDirectory = string.Empty;
     private CancellationToken _cancellationToken;
 
+    // The files this run encoded, at their current paths. Steps 2 and 3 only ever rename,
+    // move or delete files in this list: the output folder may already hold someone's
+    // library (films, artwork, .nfo files), and none of that is ours to touch.
+    private readonly List<string> _ownFiles = new();
+
     private string _makemkvOutputDir;
     private readonly string _finalOutputDir;
     private readonly string _extrasDir;
@@ -87,7 +92,7 @@ public class RipPipeline
         return Execute(() =>
         {
             LogSessionStart();
-            if (!ConfirmStart())
+            if (!ConfirmStart() || !ConfirmExistingFilmFolder())
                 return RipResult.Cancelled;
 
             _ui.SetStatus(_windowTitle);
@@ -305,6 +310,37 @@ public class RipPipeline
 
         _ui.Write("Aborted. Please re-run with correct parameters.", MessageKind.Warning);
         _logger.Log("Aborted: title may contain misplaced metadata");
+        return false;
+    }
+
+    /// <summary>
+    /// Two films with the same title (Scarface 1932 and 1983) would share a folder. Nothing in
+    /// it would be overwritten, but the films would be mixed up, so ask before ripping.
+    /// </summary>
+    private bool ConfirmExistingFilmFolder()
+    {
+        if (!_isMainFeatureDisc || !Directory.Exists(_finalOutputDir))
+            return true;
+
+        var existingVideos = Directory.GetFiles(_finalOutputDir).Where(IsVideoFile).ToArray();
+        if (existingVideos.Length == 0)
+            return true;
+
+        _ui.Write("");
+        _ui.Write($"WARNING: {_finalOutputDir} already holds {existingVideos.Length} video file(s):", MessageKind.Warning);
+        foreach (var file in existingVideos)
+            _ui.Write($"  - {Path.GetFileName(file)} ({ToGB(new FileInfo(file).Length)} GB)", MessageKind.Detail);
+        _ui.Write("If that is a different film, answer No and add the year to the title, e.g. \"Scarface (1932)\".", MessageKind.Warning);
+
+        if (_ui.Confirm("This film's folder already holds a video. Add this rip beside it? (Existing files are not changed)",
+                defaultAnswer: false))
+        {
+            _logger.Log($"User chose to add this rip to the existing folder {_finalOutputDir}");
+            return true;
+        }
+
+        _ui.Write("Aborted - nothing ripped, existing files left untouched.", MessageKind.Warning);
+        _logger.Log($"Aborted: {_finalOutputDir} already holds a video");
         return false;
     }
 
@@ -545,54 +581,42 @@ public class RipPipeline
         {
             fileCount++;
             var mkvInfo = new FileInfo(mkvFile);
-            var outputFile = Path.Combine(_finalOutputDir, Path.GetFileNameWithoutExtension(mkvFile) + ".mp4");
+            var wantedName = Path.GetFileNameWithoutExtension(mkvFile) + ".mp4";
+            // HandBrake's -o silently overwrites, so claim a name no other file or rip has
+            var outputFile = FileHelper.ReserveUniqueFilePath(_finalOutputDir, wantedName);
+            var outputName = Path.GetFileName(outputFile);
+            if (outputName != wantedName)
+            {
+                _ui.Write($"{wantedName} already exists - keeping it and encoding to {outputName}", MessageKind.Warning);
+                _logger.Log($"Output name taken, not overwriting: {wantedName} -> {outputName}");
+            }
 
             _ui.Write("");
             _ui.Write($"--- Encoding file {fileCount} of {mkvFiles.Length} ---", MessageKind.Header);
             _ui.Write($"Input:  {mkvInfo.Name}");
-            _ui.Write($"Output: {Path.GetFileNameWithoutExtension(mkvFile)}.mp4");
+            _ui.Write($"Output: {outputName}");
             _ui.Write($"Size:   {ToGB(mkvInfo.Length)} GB");
             _logger.Log($"Encoding file {fileCount} of {mkvFiles.Length}: {mkvInfo.Name} ({ToGB(mkvInfo.Length)} GB)");
 
             _ui.Write("\nExecuting HandBrake...", MessageKind.Warning);
 
-            // Always try with subtitles first (not burned in)
-            var baseArgs = $"-i \"{mkvFile}\" -o \"{outputFile}\" " +
-                          "--preset \"Fast 1080p30\" " +
-                          "--all-audio ";
-            var argsWithSubs = baseArgs + "--all-subtitles --subtitle-burned=none --verbose=1";
-
-            var (exitCode, _) = _runner.Run(_config.HandBrakePath, argsWithSubs, Step2Label,
-                _ui.WriteProcessOutput, cancellationToken: _cancellationToken);
-
-            // For Bluray: if subtitle encoding fails, retry without subtitles (PGS incompatibility)
-            if (exitCode != 0 && _options.Bluray)
+            try
             {
-                _ui.Write("\nBluray subtitle encoding failed - retrying without subtitles...", MessageKind.Warning);
-                _logger.Log($"Bluray subtitle encoding failed for {mkvInfo.Name} - retrying without subtitles");
-
-                // Delete partial output if exists
-                if (File.Exists(outputFile))
-                    File.Delete(outputFile);
-
-                var argsNoSubs = baseArgs + "--verbose=1";
-                (exitCode, _) = _runner.Run(_config.HandBrakePath, argsNoSubs, Step2Label,
-                    _ui.WriteProcessOutput, cancellationToken: _cancellationToken);
+                EncodeFile(mkvFile, outputFile);
             }
-
-            if (exitCode != 0)
-                throw new ProcessingException(Step2Label,
-                    $"HandBrake exited with code {exitCode} while encoding {mkvInfo.Name}");
-
-            if (!File.Exists(outputFile))
-                throw new ProcessingException(Step2Label,
-                    $"Output file not created for {mkvInfo.Name}");
+            catch
+            {
+                // Ours alone (reserved above), and incomplete. The MKV is kept.
+                FileHelper.TryDelete(outputFile);
+                throw;
+            }
+            _ownFiles.Add(outputFile);
 
             var outputInfo = new FileInfo(outputFile);
             _ui.Write("");
             _ui.Write($"Encoding complete: {mkvInfo.Name}", MessageKind.Success);
             _ui.Write($"Output size: {ToGB(outputInfo.Length)} GB");
-            _logger.Log($"Encoded: {mkvInfo.Name} -> {Path.GetFileNameWithoutExtension(mkvFile)}.mp4 ({ToGB(outputInfo.Length)} GB)");
+            _logger.Log($"Encoded: {mkvInfo.Name} -> {outputName} ({ToGB(outputInfo.Length)} GB)");
         }
 
         _stepTracker.CompleteCurrentStep();
@@ -603,22 +627,70 @@ public class RipPipeline
         _environment.WaitForFileHandles();
         _ui.Write("File handle wait complete", MessageKind.Success);
 
-        // Delete MakeMKV temporary directory
-        _ui.Write("\nChecking for successful encodes...", MessageKind.Warning);
-        var encodedFiles = Directory.GetFiles(_finalOutputDir, "*.mp4");
-        if (encodedFiles.Length > 0)
+        RemoveEncodedMkvs(mkvFiles);
+    }
+
+    private void EncodeFile(string mkvFile, string outputFile)
+    {
+        var mkvName = Path.GetFileName(mkvFile);
+
+        // Always try with subtitles first (not burned in)
+        var baseArgs = $"-i \"{mkvFile}\" -o \"{outputFile}\" " +
+                      "--preset \"Fast 1080p30\" " +
+                      "--all-audio ";
+        var argsWithSubs = baseArgs + "--all-subtitles --subtitle-burned=none --verbose=1";
+
+        var (exitCode, _) = _runner.Run(_config.HandBrakePath, argsWithSubs, Step2Label,
+            _ui.WriteProcessOutput, cancellationToken: _cancellationToken);
+
+        // For Bluray: if subtitle encoding fails, retry without subtitles (PGS incompatibility).
+        // HandBrake replaces the partial output, which is this run's own reserved file.
+        if (exitCode != 0 && _options.Bluray)
         {
-            _ui.Write($"Found {encodedFiles.Length} encoded file(s)", MessageKind.Success);
-            _ui.Write($"Removing temporary MakeMKV directory: {_makemkvOutputDir}", MessageKind.Warning);
-            Directory.Delete(_makemkvOutputDir, true);
-            _ui.Write("Temporary files removed successfully", MessageKind.Success);
-            _logger.Log($"Temporary MKV directory removed: {_makemkvOutputDir}");
+            _ui.Write("\nBluray subtitle encoding failed - retrying without subtitles...", MessageKind.Warning);
+            _logger.Log($"Bluray subtitle encoding failed for {mkvName} - retrying without subtitles");
+
+            var argsNoSubs = baseArgs + "--verbose=1";
+            (exitCode, _) = _runner.Run(_config.HandBrakePath, argsNoSubs, Step2Label,
+                _ui.WriteProcessOutput, cancellationToken: _cancellationToken);
         }
-        else
+
+        if (exitCode != 0)
+            throw new ProcessingException(Step2Label,
+                $"HandBrake exited with code {exitCode} while encoding {mkvName}");
+
+        // The reserved name is an empty file until HandBrake writes to it
+        if (!File.Exists(outputFile) || new FileInfo(outputFile).Length == 0)
+            throw new ProcessingException(Step2Label, $"Output file not created for {mkvName}");
+    }
+
+    /// <summary>
+    /// Removes the MKVs that were just encoded, then the folder if that leaves it empty. Never
+    /// recursive: a movie's Disc 2 rips into a subfolder of Disc 1's folder.
+    /// </summary>
+    private void RemoveEncodedMkvs(string[] mkvFiles)
+    {
+        if (mkvFiles.Length == 0)
         {
             _ui.Write("WARNING: No encoded files found. Keeping MakeMKV directory.", MessageKind.Error);
             _logger.Log("WARNING: No encoded files found - keeping MakeMKV directory");
+            return;
         }
+
+        _ui.Write($"\nRemoving {mkvFiles.Length} encoded MKV file(s) from {_makemkvOutputDir}", MessageKind.Warning);
+        foreach (var mkvFile in mkvFiles)
+            File.Delete(mkvFile);
+
+        if (Directory.EnumerateFileSystemEntries(_makemkvOutputDir).Any())
+        {
+            _ui.Write($"Folder kept, it holds other files: {_makemkvOutputDir}", MessageKind.Detail);
+            _logger.Log($"Encoded MKVs removed; folder kept (holds other files): {_makemkvOutputDir}");
+            return;
+        }
+
+        Directory.Delete(_makemkvOutputDir);
+        _ui.Write("Temporary files removed successfully", MessageKind.Success);
+        _logger.Log($"Temporary MKV directory removed: {_makemkvOutputDir}");
     }
 
     private void Step3_OrganizeFiles()
@@ -633,9 +705,6 @@ public class RipPipeline
         // that is gone.
         _ui.Write($"Working in: {_finalOutputDir}", MessageKind.Warning);
 
-        // Delete image files
-        DeleteImageFiles();
-
         if (_options.Series)
         {
             PrefixSeriesFiles();
@@ -643,226 +712,93 @@ public class RipPipeline
         else
         {
             PrefixMovieFiles();
-            if (_isMainFeatureDisc)
-            {
-                RenameFeatureFile();
-                MoveNonFeatureToExtras();
-            }
-            else
-            {
-                MoveSpecialFeaturesToExtras();
-            }
+            MoveOwnFilesToExtras(_isMainFeatureDisc ? RenameFeatureFile() : null);
         }
 
         _stepTracker.CompleteCurrentStep();
         _logger.Log("STEP 3/4: File organization complete");
     }
 
-    private void DeleteImageFiles()
+    /// <summary>Renames or moves one of this run's own files, never over an existing file.</summary>
+    private string MoveOwnFile(string file, string destDir, string newName)
     {
-        _ui.Write("\nDeleting image files...", MessageKind.Warning);
-        var imageExtensions = new[] { ".jpg", ".jpeg", ".png", ".gif", ".bmp" };
-        var imageFiles = Directory.GetFiles(_finalOutputDir)
-            .Where(f => imageExtensions.Contains(Path.GetExtension(f).ToLower()))
-            .ToArray();
-
-        if (imageFiles.Length > 0)
-        {
-            _ui.Write($"Image files to delete: {imageFiles.Length}");
-            foreach (var file in imageFiles)
-            {
-                _ui.Write($"  - {Path.GetFileName(file)}", MessageKind.Detail);
-                File.Delete(file);
-            }
-            _ui.Write("Image files deleted", MessageKind.Success);
-        }
-        else
-        {
-            _ui.Write("No image files found", MessageKind.Detail);
-        }
+        var newPath = FileHelper.MoveToUniquePath(file, destDir, newName);
+        _ownFiles[_ownFiles.IndexOf(file)] = newPath;
+        _ui.Write($"  - {Path.GetFileName(file)} -> {Path.GetFileName(newPath)}", MessageKind.Detail);
+        return newPath;
     }
 
-    private void PrefixSeriesFiles()
+    private void PrefixSeriesFiles() => PrefixOwnFiles(_options.Title, "");
+
+    private void PrefixMovieFiles() =>
+        PrefixOwnFiles(new DirectoryInfo(_finalOutputDir).Name, _isMainFeatureDisc ? "" : "Special Features-");
+
+    private void PrefixOwnFiles(string title, string label)
     {
         _ui.Write("\nPrefixing files with title...", MessageKind.Warning);
-        var filesToPrefix = Directory.GetFiles(_finalOutputDir)
-            .Where(f => !Path.GetFileName(f).StartsWith($"{_options.Title}-"))
+        var filesToPrefix = _ownFiles
+            .Where(f => !Path.GetFileName(f).StartsWith($"{title}-"))
             .ToArray();
 
-        if (filesToPrefix.Length > 0)
-        {
-            _ui.Write($"Files to prefix: {filesToPrefix.Length}");
-            foreach (var file in filesToPrefix)
-            {
-                var fileName = Path.GetFileName(file);
-                _ui.Write($"  - {fileName}", MessageKind.Detail);
-                var newPath = Path.Combine(_finalOutputDir, $"{_options.Title}-{fileName}");
-                File.Move(file, newPath);
-            }
-            _ui.Write("Prefixing complete", MessageKind.Success);
-            _logger.Log($"Prefixed {filesToPrefix.Length} file(s) with title");
-        }
-        else
+        if (filesToPrefix.Length == 0)
         {
             _ui.Write("No files need prefixing", MessageKind.Detail);
+            return;
         }
-    }
 
-    private void PrefixMovieFiles()
-    {
-        var dirName = new DirectoryInfo(_finalOutputDir).Name;
-        var filesToPrefix = Directory.GetFiles(_finalOutputDir)
-            .Where(f => !Path.GetFileName(f).StartsWith($"{dirName}-"))
-            .ToArray();
-
-        if (_isMainFeatureDisc)
-        {
-            _ui.Write("\nPrefixing files with directory name...", MessageKind.Warning);
-
-            if (filesToPrefix.Length > 0)
-            {
-                _ui.Write($"Files to prefix: {filesToPrefix.Length}");
-                foreach (var file in filesToPrefix)
-                {
-                    var fileName = Path.GetFileName(file);
-                    _ui.Write($"  - {fileName}", MessageKind.Detail);
-                    var newPath = Path.Combine(_finalOutputDir, $"{dirName}-{fileName}");
-                    File.Move(file, newPath);
-                }
-                _ui.Write("Prefixing complete", MessageKind.Success);
-                _logger.Log($"Prefixed {filesToPrefix.Length} file(s) with directory name");
-            }
-            else
-            {
-                _ui.Write("No files need prefixing", MessageKind.Detail);
-            }
-        }
-        else
-        {
-            _ui.Write("\nPrefixing special features files...", MessageKind.Warning);
-
-            if (filesToPrefix.Length > 0)
-            {
-                _ui.Write($"Files to prefix: {filesToPrefix.Length}");
-                foreach (var file in filesToPrefix)
-                {
-                    var fileName = Path.GetFileName(file);
-                    var newName = $"{dirName}-Special Features-{fileName}";
-                    _ui.Write($"  - {fileName} -> {newName}", MessageKind.Detail);
-                    var newPath = Path.Combine(_finalOutputDir, newName);
-                    File.Move(file, newPath);
-                }
-                _ui.Write("Special features prefixing complete", MessageKind.Success);
-                _logger.Log($"Prefixed {filesToPrefix.Length} special features file(s)");
-            }
-            else
-            {
-                _ui.Write("No files need prefixing", MessageKind.Detail);
-            }
-        }
+        foreach (var file in filesToPrefix)
+            MoveOwnFile(file, _finalOutputDir, $"{title}-{label}{Path.GetFileName(file)}");
+        _ui.Write("Prefixing complete", MessageKind.Success);
+        _logger.Log($"Prefixed {filesToPrefix.Length} file(s) with title");
     }
 
     // -Bluray rips get "-Feature-BluRay" so Jellyfin can tell the Blu-ray version apart.
     private string FeatureSuffix => _options.Bluray ? "-Feature-BluRay" : "-Feature";
 
-    private static bool IsFeatureFile(string path) =>
-        System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path), @"-Feature(-BluRay)?\.[^.]+$");
+    private static readonly string[] VideoExtensions = { ".mp4", ".m4v", ".avi", ".mkv", ".mov", ".wmv" };
 
-    private void RenameFeatureFile()
+    private static bool IsVideoFile(string path) =>
+        VideoExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
+    /// <summary>
+    /// Names this run's largest file as the feature ("-Feature-1" if the folder already has
+    /// one). Returns its path, or null if this run made no files.
+    /// </summary>
+    private string? RenameFeatureFile()
     {
-        _ui.Write("\nChecking for Feature file...", MessageKind.Warning);
-        var featureFile = Directory.GetFiles(_finalOutputDir)
-            .FirstOrDefault(IsFeatureFile);
-
-        if (featureFile != null)
-        {
-            _ui.Write($"Feature file already exists: {Path.GetFileName(featureFile)}", MessageKind.Detail);
-            return;
-        }
-
-        var largestFile = Directory.GetFiles(_finalOutputDir)
+        var largestFile = _ownFiles
             .Select(f => new FileInfo(f))
             .OrderByDescending(f => f.Length)
             .FirstOrDefault();
 
         if (largestFile == null)
-            return;
+            return null;
 
-        var dirName = new DirectoryInfo(_finalOutputDir).Name;
-        var newName = $"{dirName}{FeatureSuffix}{largestFile.Extension}";
-        var newPath = Path.Combine(_finalOutputDir, newName);
-
-        _ui.Write($"Largest file: {largestFile.Name} ({ToGB(largestFile.Length)} GB)");
-        _ui.Write($"Renaming to: {newName}", MessageKind.Warning);
-        File.Move(largestFile.FullName, newPath);
+        var sizeGB = ToGB(largestFile.Length);
+        _ui.Write($"\nLargest file is the feature: {largestFile.Name} ({sizeGB} GB)", MessageKind.Warning);
+        var newPath = MoveOwnFile(largestFile.FullName, _finalOutputDir,
+            $"{new DirectoryInfo(_finalOutputDir).Name}{FeatureSuffix}{largestFile.Extension}");
         _ui.Write("Feature file renamed successfully", MessageKind.Success);
-        _logger.Log($"Feature file: {largestFile.Name} -> {newName} ({ToGB(largestFile.Length)} GB)");
+        _logger.Log($"Feature file: {largestFile.Name} -> {Path.GetFileName(newPath)} ({sizeGB} GB)");
+        return newPath;
     }
 
-    private static readonly string[] VideoExtensions = { ".mp4", ".avi", ".mkv", ".mov", ".wmv" };
-
-    private void MoveNonFeatureToExtras()
+    /// <summary>Moves this run's files to extras, except the feature (null = move them all).</summary>
+    private void MoveOwnFilesToExtras(string? feature)
     {
-        _ui.Write("\nChecking for non-feature videos...", MessageKind.Warning);
-        var nonFeatureVideos = Directory.GetFiles(_finalOutputDir)
-            .Where(f => VideoExtensions.Contains(Path.GetExtension(f).ToLower()) &&
-                       !Path.GetFileName(f).Contains("Feature"))
-            .ToArray();
-
-        if (nonFeatureVideos.Length == 0)
+        _ui.Write("\nChecking for files to move to extras...", MessageKind.Warning);
+        var files = _ownFiles.Where(f => f != feature).ToArray();
+        if (files.Length == 0)
         {
-            _ui.Write("No non-feature videos found", MessageKind.Detail);
+            _ui.Write("No files to move", MessageKind.Detail);
             return;
         }
 
-        _ui.Write($"Non-feature videos found: {nonFeatureVideos.Length}");
-        foreach (var file in nonFeatureVideos)
-            _ui.Write($"  - {Path.GetFileName(file)}", MessageKind.Detail);
-
         EnsureExtrasDirectory();
-
-        _ui.Write("Moving files to extras...", MessageKind.Warning);
-        foreach (var file in nonFeatureVideos)
-        {
-            var destPath = Path.Combine(_extrasDir, Path.GetFileName(file));
-            File.Move(file, destPath);
-        }
+        foreach (var file in files)
+            MoveOwnFile(file, _extrasDir, Path.GetFileName(file));
         _ui.Write("Files moved to extras", MessageKind.Success);
-        _logger.Log($"Moved {nonFeatureVideos.Length} non-feature file(s) to extras");
-    }
-
-    private void MoveSpecialFeaturesToExtras()
-    {
-        _ui.Write("\nMoving special features to extras folder...", MessageKind.Warning);
-        EnsureExtrasDirectory();
-
-        var videoFiles = Directory.GetFiles(_finalOutputDir)
-            .Where(f => VideoExtensions.Contains(Path.GetExtension(f).ToLower()) &&
-                       !IsFeatureFile(f))
-            .ToArray();
-
-        if (videoFiles.Length == 0)
-        {
-            _ui.Write("No video files to move", MessageKind.Detail);
-            return;
-        }
-
-        _ui.Write($"Videos to move: {videoFiles.Length}");
-        foreach (var video in videoFiles)
-        {
-            var fileName = Path.GetFileName(video);
-            var uniquePath = FileHelper.GetUniqueFilePath(_extrasDir, fileName);
-            var newName = Path.GetFileName(uniquePath);
-
-            if (newName != fileName)
-                _ui.Write($"  - {fileName} -> {newName} (renamed to avoid clash)", MessageKind.Warning);
-            else
-                _ui.Write($"  - {fileName}", MessageKind.Detail);
-
-            File.Move(video, uniquePath);
-        }
-        _ui.Write("Files moved to extras", MessageKind.Success);
-        _logger.Log($"Moved {videoFiles.Length} special features file(s) to extras");
+        _logger.Log($"Moved {files.Length} file(s) to extras");
     }
 
     private void EnsureExtrasDirectory()

@@ -840,15 +840,18 @@ All other parameters work the same as `rip-disc.ps1`:
 
 ### Handling Partial or Corrupt Files
 
-Both `continue-rip.ps1` and recovery scripts skip files that already have a matching `.mp4`, so you may need to delete partial outputs first:
+`continue-rip.ps1` skips an MKV only when its MP4 is finished (a half-written MP4 has no index and cannot be played) and newer than the MKV. Otherwise it encodes again under a free name such as `title_t00-1.mp4`, so nothing needs deleting first. The old file stays where it was, for you to check and delete. `-Force` re-encodes everything the same way.
 
-```powershell
-# Delete the corrupt/partial output from the failed encode
-Remove-Item "F:\DVDs\Django Unchained\Django Unchained-O1_t00.mp4"
+Recovery scripts only check whether the `.mp4` exists, so delete a half-written one before running them.
 
-# Then resume — it will re-encode the deleted file and skip the rest
-.\continue-rip.ps1 -title "Django Unchained" -FromStep handbrake -OutputDrive F
-```
+### Your Existing Files Are Never Touched
+
+A rip only renames, moves or deletes files it made itself:
+
+- Films, artwork, `.nfo` files and subtitles already in the output folder keep their names and places.
+- Encodes never overwrite: a name that is taken gets `-1`, `-2` and so on.
+- Only the MKVs that were encoded are removed from the temp folder, and only when every one of them has an encode. The folder goes only if that leaves it empty.
+- The one exception is yours to choose: "Delete existing files and reuse directory", offered when the temp folder already holds files.
 
 ### When Recovery Won't Work (Corrupt MKV)
 
