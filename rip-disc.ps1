@@ -401,9 +401,10 @@ function Show-CoffeeBadge {
     # label (OSC 8) where the terminal supports one; elsewhere the repo URL is shown to pass on.
     $mail = @(".------.", "|\    /|", "| '--' |", "'------'")
     & $row $mail[0] 'DarkMagenta' "Know someone with a shelf of DVDs?" 'White'
-    & $row $mail[1] 'DarkMagenta' "Share ripdisc with a friend - the email is pre-written:" 'Gray'
     $linkText = ">> Email a friend about ripdisc"
     $link = Format-TerminalLink -Uri (Get-ShareEmailUri) -Text $linkText
+    $shareText = if ($link -ne $linkText) { "Share ripdisc with a friend - the email is pre-written:" } else { "Share ripdisc with a friend:" }
+    & $row $mail[1] 'DarkMagenta' $shareText 'Gray'
     if ($link -ne $linkText) {
         # Pad on the visible text only: the escape codes take no columns on screen.
         Write-Host "  $vt " -NoNewline -ForegroundColor DarkGray
@@ -572,7 +573,8 @@ function Write-Log {
 function Format-TerminalLink {
     param([string]$Uri, [string]$Text)
 
-    $supportsLinks = $env:WT_SESSION -or $env:TERM_PROGRAM -eq 'vscode'
+    # $script:InWindowsTerminal: see Test-WindowsTerminal in Load-Config.ps1
+    $supportsLinks = $env:WT_SESSION -or $script:InWindowsTerminal -or $env:TERM_PROGRAM -eq 'vscode'
     if (-not $supportsLinks) { return $Text }
 
     # PS 5.1 has no "`e" escape, so build ESC by code point.

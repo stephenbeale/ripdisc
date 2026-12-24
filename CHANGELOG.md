@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-20 - End Screen: Email Link Missing in Some Windows Terminal Windows
+
+### Fixed
+- The end screen said "the email is pre-written" but showed only the GitHub link when the script ran in a window it opened itself. Windows Terminal does not set `WT_SESSION` there, so the scripts took it for an old console. New `Test-WindowsTerminal` in Load-Config.ps1 also checks which window owns the console, so the email link (and the clickable log path) now appear. In a console with no link support the box no longer mentions an email.
+
 ## 2026-12-20 - Publish the Windows App for Other People
 
 ### Changed

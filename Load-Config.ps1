@@ -711,6 +711,30 @@ function Get-ImageFileNames {
         Where-Object { $_.Extension -match '^\.(jpg|jpeg|png|gif|bmp)$' } | ForEach-Object { $_.Name })
 }
 
+# True when this window is Windows Terminal. WT_SESSION is only set for shells Terminal starts
+# itself; a window opened another way (a double-clicked script, Start-Process) is still shown
+# in Terminal when that is the default, without the variable. Its console window is then
+# owned by Terminal's main window, which is what this looks for.
+function Test-WindowsTerminal {
+    if ($env:WT_SESSION) { return $true }
+    try {
+        if (-not ('RipDisc.TerminalWindow' -as [type])) {
+            Add-Type -Namespace RipDisc -Name TerminalWindow -ErrorAction Stop -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();
+[DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr hwnd, uint flags);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(System.IntPtr hwnd, System.Text.StringBuilder name, int max);
+'@
+        }
+        $owner = [RipDisc.TerminalWindow]::GetAncestor([RipDisc.TerminalWindow]::GetConsoleWindow(), 3)   # GA_ROOTOWNER
+        $name = New-Object System.Text.StringBuilder 256
+        [void][RipDisc.TerminalWindow]::GetClassName($owner, $name, 256)
+        return $name.ToString() -eq 'CASCADIA_HOSTING_WINDOW_CLASS'
+    } catch {
+        return $false
+    }
+}
+$script:InWindowsTerminal = Test-WindowsTerminal
+
 # ========== FIRST-RUN CHECK ==========
 if (-not (Test-Path $configFilePath)) {
     Write-Host "" -ForegroundColor Yellow
