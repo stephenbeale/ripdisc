@@ -117,6 +117,8 @@ Assert-Equal 'Soul Of A Man' (Clean-DiscName -RawName 'SOUL_OF_A_MAN').CleanedTi
 Assert-Equal 'Godfathers And Sons' (Clean-DiscName -RawName 'Godfathers and Sons').CleanedTitle 'already-spaced label is title-cased'
 Assert-Equal 'Feel Like Going Home' (Clean-DiscName -RawName 'FEEL__LIKE___GOING_HOME').CleanedTitle 'runs of underscores collapse to one space'
 # Mastering codes (format / TV standard / region) and what follows them are dropped
+Assert-Equal 'History Of David Copperfield' (Clean-DiscName -RawName '<HISTORY_OF_DAVID_COPPERFIELD>').CleanedTitle 'real label 2026-12-20: angle brackets (not allowed in folder names) dropped'
+Assert-Equal 'Ac Dc Live' (Clean-DiscName -RawName 'AC/DC_LIVE').CleanedTitle 'a slash in a label is dropped, not treated as a folder'
 Assert-Equal 'Michael Collins' (Clean-DiscName -RawName 'MICHAEL_COLLINS_B_16X9LB_PAL_1').CleanedTitle 'real label 2026-11-24: version letter, 16X9LB, PAL, disc number dropped'
 Assert-Equal 'Some Film' (Clean-DiscName -RawName 'SOME_FILM_NTSC_R1').CleanedTitle 'NTSC and region code dropped'
 Assert-Equal 'Some Film' (Clean-DiscName -RawName 'SOME_FILM_4X3').CleanedTitle '4X3 dropped'
