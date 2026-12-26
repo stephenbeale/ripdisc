@@ -19,6 +19,23 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
+### 2026-12-26 - Windows app 1.1.0-beta.1 released (#253, #254, #255 MERGED, main = 04987ab)
+
+**#253 (4ae27c9):** joined the two lines of app work (local `integration/app-build` and the #244-#250 stack) into one, plus new look, Settings, readable log, offline licence keys. Contains #237, #240, #241, #242, #244, #246, #247, #250 and #252 (those PRs are still OPEN and can be closed). NOT in it: #238, #243, #248, #249.
+**#254 (0041f55):** Yes / No "Open the finished files now?" when a rip or the queue ends.
+**#255 (04987ab):** offers to name a series' episodes with the real `rename-series.ps1` (packed in the exe, written to `%LOCALAPPDATA%\RipTools\app-scripts`); C# series rips now go to `Season N\DiscN`.
+**Release:** GitHub pre-release `v1.1.0-beta.1` with RipDiscGui.exe (72 MB, unsigned).
+**Licences:** `RipDisc.LicenceTool` issues keys. The private key is outside the repo in `%LOCALAPPDATA%\RipTools\licensing`; never commit it. Nothing is locked.
+**Tests:** C# 260/260, 34 PowerShell files. End-to-end through the real window with a stand-in for MakeMKV and the real HandBrake. No disc drive was connected: **no real disc has been ripped with this build.**
+**Test traps:** a mapped Q: drive makes Test-RipTickets and Test-ContinuePathAndResume fail. A WinForms harness that uses DoEvents must install WindowsFormsSynchronizationContext itself, or code after an await runs on another thread.
+
+### 2026-12-26 - NEXT SESSION items
+
+1. Real DVD, Blu-ray (box unticked: must land in `Bluray\`), series disc and music CD with the released exe.
+2. Close the superseded PRs listed above; decide on #238, #243, #248, #249.
+3. Before selling: licence (MIT now), UK law on ripping tools, what is paid for, code signing.
+4. Carry forward the older NEXT SESSION lists.
+
 ### 2026-12-20 (evening) - App detects MakeMKV-busy drives, Season drop-down (branch `feature/gui-makemkv-busy`, PR open, NOT merged)
 
 Worktree `ripdisc-gui-busy` (from origin/main 6b3c403). Done at the user's request; **nothing run on a real disc and the app window not seen with these changes.**
