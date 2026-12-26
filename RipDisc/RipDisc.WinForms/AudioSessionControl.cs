@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using RipDisc.Core;
+using RipDisc.WinForms.Ui;
 
 namespace RipDisc.WinForms;
 
@@ -39,15 +40,11 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     private readonly CheckBox _requireMb = new() { Text = "Only rip with MusicBrainz names", AutoSize = true };
     private readonly CheckBox _ebay = new() { Text = "eBay sold-prices link at the end", AutoSize = true };
     private readonly CheckBox _queue = new() { Text = "Queue only (rip later)", AutoSize = true };
-    private readonly Button _start = new() { Text = "Rip CD", AutoSize = true, MinimumSize = new Size(110, 32) };
-    private readonly Button _cancel = new() { Text = "Cancel", AutoSize = true, MinimumSize = new Size(110, 32), Enabled = false };
-    private readonly Button _processQueue = new() { Text = "Process queue", AutoSize = true, MinimumSize = new Size(110, 32) };
+    private readonly FlatButton _start = new() { Text = "Rip CD", Primary = true, Font = Theme.Heading, MinimumSize = new Size(0, 40) };
+    private readonly FlatButton _cancel = new() { Text = "Cancel", MinimumSize = new Size(84, 40), Enabled = false };
+    private readonly FlatButton _processQueue = new() { Text = "Process queue", Font = Theme.Small };
     private readonly ToolTip _tips = new();
-    private readonly RichTextBox _log = new()
-    {
-        Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.FromArgb(24, 24, 24),
-        ForeColor = Color.Gainsboro, Font = new Font("Consolas", 11f), WordWrap = true, BorderStyle = BorderStyle.None
-    };
+    private readonly LogView _log = new(toolOutputToggle: false) { Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly ToolStripStatusLabel _statusLabel = new() { Text = "Ready", Spring = true, TextAlign = ContentAlignment.MiddleLeft };
 
     private Process? _process;
@@ -71,6 +68,11 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         _claims = claims;
         _config = RipConfig.Load();
         _script = RipAudioLauncher.FindScript(_config.RipAudioPath, AppContext.BaseDirectory, _config.SourcePath);
+        SuspendLayout(); // scaled once, when everything below is in place
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Font = Theme.Body;
+        BackColor = Theme.Window;
         Dock = DockStyle.Fill;
         BuildLayout();
 
@@ -119,12 +121,14 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_processQueue, "Rip every queued album. Opens in its own PowerShell window, because it asks for each disc");
 
         if (_script == null)
-            AppendLog("ripaudio was not found. Put the ripaudio folder beside ripdisc, or set ripAudioPath in ripdisc-config.json.", Color.Tomato);
+            AppendLog("Music CDs need ripaudio, a separate free tool: github.com/stephenbeale/ripaudio. Put its folder beside ripdisc, or set ripAudioPath in ripdisc-config.json.", MessageKind.Error);
         else if (!RipAudioLauncher.SupportsUnattended(_script))
-            AppendLog($"This copy of ripaudio is too old for Music tabs (no -Unattended): {_script}. Update ripaudio.", Color.Tomato);
+            AppendLog($"This copy of ripaudio is too old for Music tabs (no -Unattended): {_script}. Update ripaudio.", MessageKind.Error);
         else
-            AppendLog($"ripaudio: {_script}", Color.Gray);
-        AppendLog("Rips with no questions: best MusicBrainz match; stops (never overwrites) if the album folder already exists; skips unreadable parts. Fill in Album to name it yourself.", Color.Gray);
+            AppendLog($"ripaudio: {_script}", MessageKind.Detail);
+        AppendLog("Rips with no questions: best MusicBrainz match; stops (never overwrites) if the album folder already exists; skips unreadable parts. Fill in Album to name it yourself.", MessageKind.Detail);
+        ResumeLayout(false);
+        PerformLayout();
     }
 
     private sealed record OutputItem(string Letter, string Display)
@@ -149,48 +153,58 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
 
     private void BuildLayout()
     {
-        var fields = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(10, 10, 10, 4) };
-        void AddRow(string label, Control control)
-        {
-            fields.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 7, 10, 3) });
-            fields.Controls.Add(control);
-        }
-        static FlowLayoutPanel Flow(params Control[] controls)
-        {
-            var panel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-            panel.Controls.AddRange(controls);
-            return panel;
-        }
-        Label Small(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(16, 7, 3, 0) };
+        const AnchorStyles wide = AnchorStyles.Left | AnchorStyles.Right;
+        var disc = new Card("Music CD");
+        disc.AddField("CD drive", _drive);
+        disc.AddField("Album", _album);
+        disc.AddField("Artist", _artist);
+        disc.Add(new Row((Card.Caption("Disc number in a set (0 = its own folder)"), false), (_discNum, false)));
 
-        var heading = new Label
-        {
-            Text = "\u266A Music CD (ripaudio)", AutoSize = true, Font = new Font(Font.FontFamily, 13f, FontStyle.Bold),
-            ForeColor = Color.DarkMagenta, Margin = new Padding(3, 0, 3, 6)
-        };
-        fields.Controls.Add(heading);
-        fields.SetColumnSpan(heading, 2);
-        AddRow("CD drive:", _drive);
-        AddRow("Output drive:", _outputDrive);
-        AddRow("Format:", Flow(_format, Small("Quality:"), _quality));
-        AddRow("", _coverArt);
-        AddRow("Album:", _album);
-        AddRow("Artist:", _artist);
-        AddRow("Disc of a set:", Flow(_discNum, Small("(0 = its own folder)")));
-        AddRow("Careful reading:", Flow(_paranoia, Small("Retries:"), _retries, Small("(0 = default)")));
-        AddRow("", Flow(_requireMb, _ebay, _queue));
+        var output = new Card("Save to");
+        output.AddField("Drive", _outputDrive);
+        output.AddField("Format and quality", new Row((_format, true), (_quality, false)));
+        output.Add(_coverArt);
 
-        var buttons = Flow(_start, _cancel, _processQueue);
-        buttons.Dock = DockStyle.Top;
-        buttons.Padding = new Padding(10, 0, 10, 8);
-        var logPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 0) };
-        logPanel.Controls.Add(_log);
-        var status = new StatusStrip();
+        var reading = new Card("Reading");
+        reading.AddField("How carefully", _paranoia);
+        reading.Add(new Row((Card.Caption("Retries (0 = default)"), false), (_retries, false))).Anchor = wide;
+        foreach (var box in new[] { _requireMb, _ebay, _queue })
+        {
+            box.Margin = new Padding(0, 5, 0, 0);
+            reading.Add(box);
+        }
+
+        var form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Window };
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        foreach (var card in new[] { disc, output, reading })
+        {
+            card.Dock = DockStyle.Fill;
+            form.Controls.Add(card);
+        }
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Window, Margin = Padding.Empty };
+        scroll.Controls.Add(form);
+
+        var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, 12, 0), BackColor = Theme.Window };
+        left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        left.Controls.Add(scroll);
+        left.Controls.Add(new Row((_start, true), (_cancel, false)) { Dock = DockStyle.Fill });
+        _processQueue.Margin = new Padding(0, 4, 0, 0);
+        left.Controls.Add(_processQueue);
+
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(12, 12, 12, 6), BackColor = Theme.Window };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 440));
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        body.Controls.Add(left, 0, 0);
+        body.Controls.Add(_log, 1, 0);
+
+        var status = new StatusStrip { BackColor = Theme.Window, SizingGrip = false, RenderMode = ToolStripRenderMode.System };
+        _statusLabel.ForeColor = Theme.Muted;
         status.Items.Add(_statusLabel);
-
-        Controls.Add(logPanel);
-        Controls.Add(buttons);
-        Controls.Add(fields);
+        Controls.Add(body);
         Controls.Add(status);
     }
 
@@ -251,7 +265,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             StandardOutputEncoding = oem, StandardErrorEncoding = oem
         };
         AppendLog("");
-        AppendLog($"> rip-audio.ps1 {args[(args.IndexOf(".ps1\"", StringComparison.Ordinal) + 6)..]}", Color.DeepSkyBlue);
+        AppendLog($"> rip-audio.ps1 {args[(args.IndexOf(".ps1\"", StringComparison.Ordinal) + 6)..]}", MessageKind.Header);
         try
         {
             var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
@@ -267,7 +281,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             _claims.Release(this);
-            AppendLog($"Could not start ripaudio: {ex.Message}", Color.Tomato);
+            AppendLog($"Could not start ripaudio: {ex.Message}", MessageKind.Error);
             return;
         }
         _stopping = false;
@@ -282,11 +296,11 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         var text = line.Split('\r').LastOrDefault(s => s.Trim().Length > 0) ?? "";
         if (text.Length == 0)
             return;
-        var colour = error || text.Contains("ERROR", StringComparison.Ordinal) || text.StartsWith("STOPPED", StringComparison.Ordinal) ? Color.Tomato
-            : text.Contains("WARNING", StringComparison.Ordinal) ? Color.Gold
-            : text.TrimStart().StartsWith("[STEP", StringComparison.Ordinal) || text.Contains("COMPLETE", StringComparison.Ordinal) ? Color.LimeGreen
-            : text.Contains("(answered automatically)", StringComparison.Ordinal) ? Color.Gray
-            : Color.Gainsboro;
+        var colour = error || text.Contains("ERROR", StringComparison.Ordinal) || text.StartsWith("STOPPED", StringComparison.Ordinal) ? MessageKind.Error
+            : text.Contains("WARNING", StringComparison.Ordinal) ? MessageKind.Warning
+            : text.TrimStart().StartsWith("[STEP", StringComparison.Ordinal) || text.Contains("COMPLETE", StringComparison.Ordinal) ? MessageKind.Success
+            : text.Contains("(answered automatically)", StringComparison.Ordinal) ? MessageKind.Detail
+            : MessageKind.Info;
         AppendLog(text, colour);
         if (text.TrimStart().StartsWith("[STEP", StringComparison.Ordinal))
             _statusLabel.Text = text.Trim();
@@ -306,10 +320,10 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         process.Dispose();
         _process = null;
         _claims.Release(this);
-        var (mark, text, colour) = _stopping ? ("\u25A0", "Stopped.", Color.Gold)
-            : code == 0 ? ("\u2713", "Done.", Color.LimeGreen)
-            : code == 3 ? ("\u2717", "Stopped: ripaudio needed an answer it could not guess (see above).", Color.Tomato)
-            : ("\u2717", $"ripaudio ended with an error (exit code {code}). See above.", Color.Tomato);
+        var (mark, text, colour) = _stopping ? ("\u25A0", "Stopped.", MessageKind.Warning)
+            : code == 0 ? ("\u2713", "Done.", MessageKind.Success)
+            : code == 3 ? ("\u2717", "Stopped: ripaudio needed an answer it could not guess (see above).", MessageKind.Error)
+            : ("\u2717", $"ripaudio ended with an error (exit code {code}). See above.", MessageKind.Error);
         AppendLog(text, colour);
         _statusLabel.Text = text;
         SetCaption($"{mark} \u266A {(_drive.SelectedItem as string ?? "")}");
@@ -323,10 +337,10 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         if (_process is not { } p)
             return;
         _stopping = true;
-        AppendLog("Stopping ripaudio and cyanrip...", Color.Gold);
+        AppendLog("Stopping ripaudio and cyanrip...", MessageKind.Warning);
         try { p.Kill(entireProcessTree: true); }
         catch (InvalidOperationException) { }
-        catch (System.ComponentModel.Win32Exception ex) { AppendLog($"Could not stop it: {ex.Message}", Color.Tomato); }
+        catch (System.ComponentModel.Win32Exception ex) { AppendLog($"Could not stop it: {ex.Message}", MessageKind.Error); }
     }
 
     private void OpenProcessQueueWindow()
@@ -339,16 +353,18 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             {
                 UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(_script)!
             });
-            AppendLog("Opened ripaudio's queue in its own PowerShell window (it asks for each disc).", Color.LimeGreen);
+            AppendLog("Opened ripaudio's queue in its own PowerShell window (it asks for each disc).", MessageKind.Success);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            AppendLog($"Could not start ripaudio: {ex.Message}", Color.Tomato);
+            AppendLog($"Could not start ripaudio: {ex.Message}", MessageKind.Error);
         }
     }
 
     // Music tabs read no drives on their own (a label read can disturb a rip); nothing to refresh
     public Task RefreshOpticalDrivesAsync() => Task.CompletedTask;
+    // The tool paths in Settings are not used here
+    public void ReloadConfig() { }
 
     private void SetRunning(bool running)
     {
@@ -367,19 +383,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         CaptionChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void AppendLog(string message, Color? colour = null)
-    {
-        if (_log.TextLength > 400_000)
-        {
-            _log.Select(0, _log.TextLength / 2);
-            _log.SelectedText = "";
-        }
-        _log.SelectionStart = _log.TextLength;
-        _log.SelectionLength = 0;
-        _log.SelectionColor = colour ?? Color.Gainsboro;
-        _log.AppendText(message + Environment.NewLine);
-        _log.ScrollToCaret();
-    }
+    private void AppendLog(string message, MessageKind kind = MessageKind.Info) => _log.Append(message, kind);
 
     private void BeginInvokeSafe(Action action)
     {

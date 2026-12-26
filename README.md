@@ -20,11 +20,20 @@ This repository contains two implementations of the same disc ripping workflow:
 
 1. **PowerShell Script** (`rip-disc.ps1`) - Original implementation
 2. **C# Console Application** (`RipDisc/`) - Modern cross-language port
-3. **Windows app** (`RipDiscGui.exe`, in `RipDisc/`) - a simple window over the C# version. **Very much experimental** (see below)
+3. **Windows app** (`RipDiscGui.exe`, in `RipDisc/`) - a window over the C# version: tabs, title lookup, a preview of the file names, progress. **Beta** (see below)
 
 The PowerShell version is the primary implementation and has the most features. The C# version covers core ripping functionality but is behind on some newer features (see [Feature Parity](#feature-parity) below).
 
-> **Experimental:** the Windows app `RipDiscGui.exe` is very much experimental. It has not yet completed a real rip, has fewer features than the PowerShell scripts (no title lookup, series episode naming or resume) and may change or break between versions. For everyday ripping, use `rip-disc.ps1`.
+> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no series episode naming, genre folders or resume).
+
+### Download the Windows app
+
+Get `RipDiscGui.exe` from the [releases page](https://github.com/stephenbeale/ripdisc/releases) (the newest one marked *Pre-release*). It is one file, with nothing to install and no .NET needed.
+
+1. Install [MakeMKV](https://www.makemkv.com/download/) and unzip [HandBrakeCLI](https://handbrake.fr/downloads2.php) (the command line version). The app says so if it cannot find them.
+2. Run `RipDiscGui.exe`. It is not code-signed yet, so Windows may say "Windows protected your PC": **More info** > **Run anyway**.
+
+![The RipDisc Windows app](assets/app.png)
 
 ## Features
 
@@ -751,7 +760,7 @@ cd RipDisc
 .\build.bat
 ```
 
-Create self-contained executables (`RipDisc.exe` and the Windows app `RipDiscGui.exe`, no .NET install needed) in `RipDisc\publish\`. The Windows app is very much experimental:
+Create self-contained executables (`RipDisc.exe` and the Windows app `RipDiscGui.exe`, no .NET install needed) in `RipDisc\publish\`. The Windows app is in beta:
 ```bash
 cd RipDisc
 .\publish.bat

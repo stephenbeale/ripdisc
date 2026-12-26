@@ -1,4 +1,5 @@
 using RipDisc.Core;
+using RipDisc.WinForms.Ui;
 
 namespace RipDisc.WinForms;
 
@@ -10,16 +11,14 @@ namespace RipDisc.WinForms;
 /// </summary>
 public class RipSessionControl : UserControl, ITabSession
 {
-    private const int MaxLogChars = 2_000_000;
-
-    private readonly RipConfig _config;
+    private RipConfig _config;
 
     private readonly TextBox _title = new() { Width = 320 };
     private readonly TextBox _year = new() { Width = 50, MaxLength = 4 };
-    private readonly Button _lookUp = new() { Text = "Look up...", AutoSize = true };
+    private readonly FlatButton _lookUp = new() { Text = "Look up...", AutoSize = true };
     // Matches from IMDb, filled by itself when a disc's title is read
     private readonly ComboBox _suggested = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 450 };
-    private readonly Button _useSuggestion = new() { Text = "Use", AutoSize = true, Enabled = false };
+    private readonly FlatButton _useSuggestion = new() { Text = "Use", AutoSize = true, Enabled = false };
     private CancellationTokenSource? _searchCancellation;
     private readonly CheckBox _series = new() { Text = "TV series", AutoSize = true };
     // Season 1 by default; 0 is Jellyfin's extras/specials season; None is a series with no season folders
@@ -28,47 +27,33 @@ public class RipSessionControl : UserControl, ITabSession
     private readonly ComboBox _drive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly ComboBox _outputDrive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly LinkLabel _makeDefaultOutput = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
-    private readonly CheckBox _queue = new() { Text = "Queue the encode (rip now, encode later)", AutoSize = true };
-    private readonly CheckBox _bluray = new() { Text = "Blu-ray (subtitles are not burned in)", AutoSize = true };
+    private readonly CheckBox _queue = new() { Text = "Rip now, encode later (adds to the queue)", AutoSize = true };
+    private readonly CheckBox _bluray = new() { Text = "This is a Blu-ray", AutoSize = true };
 
     // Read when the rip ends, so it stays enabled and can be changed while one runs
     // Film file naming for the media server; saved to ripdisc-config.json (the scripts read it too)
     private readonly ComboBox _libraryStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
     private readonly CheckBox _openWhenDone = new() { Text = "Open the folder when finished", AutoSize = true };
 
-    private readonly Button _start = new() { Text = "Start rip", AutoSize = true, MinimumSize = new Size(110, 32) };
-    private readonly Button _processQueue = new() { Text = "Process queue", AutoSize = true, MinimumSize = new Size(110, 32) };
-    private readonly Button _cancel = new() { Text = "Cancel", AutoSize = true, MinimumSize = new Size(110, 32), Enabled = false };
-    private readonly Button _saveDefaults = new() { Text = "Save as defaults", AutoSize = true, MinimumSize = new Size(110, 32) };
-    private readonly Button _openLogs = new() { Text = "Open logs", AutoSize = true, MinimumSize = new Size(110, 32) };
-    private readonly Button _fromDisc = new() { Text = "From disc", AutoSize = true };
+    private readonly FlatButton _start = new() { Text = "Start rip", Primary = true, Font = Theme.Heading, MinimumSize = new Size(0, 40) };
+    private readonly FlatButton _cancel = new() { Text = "Cancel", MinimumSize = new Size(84, 40), Enabled = false };
+    private readonly FlatButton _processQueue = new() { Text = "Process queue" };
+    private readonly FlatButton _openLogs = new() { Text = "Open logs" };
+    private readonly FlatButton _saveDefaults = new() { Text = "Save as defaults" };
+    private readonly FlatButton _fromDisc = new() { Text = "From disc", AutoSize = true };
     private readonly ToolTip _tips = new();
     // Where the files will go, redrawn as the form changes (OutputPreview)
-    private readonly Label _preview = new()
-    {
-        AutoSize = true, Font = new Font("Consolas", 9.5f), ForeColor = Color.FromArgb(40, 40, 40), Margin = new Padding(3, 4, 3, 2)
-    };
+    private readonly Label _preview = new() { AutoSize = true, Font = Theme.MonoSmall, ForeColor = Theme.Ink, Margin = Padding.Empty, UseMnemonic = false };
     private readonly System.Windows.Forms.Timer _previewTimer = new() { Interval = 300 };
     private int _previewRequest;
 
-    private readonly RichTextBox _log = new()
-    {
-        Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.FromArgb(24, 24, 24),
-        ForeColor = Color.Gainsboro, Font = new Font("Consolas", 11f), WordWrap = true,
-        BorderStyle = BorderStyle.None
-    };
-
-    private readonly ProgressBar _progressBar = new()
-    {
-        Anchor = AnchorStyles.Left | AnchorStyles.Right, Style = ProgressBarStyle.Continuous, Maximum = 1000,
-        Height = 22, Margin = new Padding(0, 2, 0, 0)
-    };
-    // AutoSize with a maximum width: a long line wraps onto a second line instead of being cut off
-    private readonly Label _progressText = new()
-    {
-        AutoSize = true, Font = new Font("Segoe UI", 10.5f), Text = "", Margin = new Padding(0, 4, 0, 2)
-    };
-    private TableLayoutPanel _progressPanel = null!;
+    private readonly LogView _log = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly SlimProgress _progressBar = new() { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 6, 0, 2) };
+    private readonly Label _progressText = new() { AutoSize = true, Margin = Padding.Empty, UseMnemonic = false };
+    private readonly Card _progressPanel = new() { Dock = DockStyle.Fill, Visible = false };
+    // Shown while MakeMKV or HandBrakeCLI cannot be found
+    private readonly Card _setup = new("RipDisc needs two other programs") { Dock = DockStyle.Fill, Visible = false };
+    private readonly Label _setupText = new() { AutoSize = true, ForeColor = Theme.Muted };
     // Not _progressPanel.Visible: that reads false while another tab is in front
     private bool _hasProgress;
 
@@ -97,6 +82,8 @@ public class RipSessionControl : UserControl, ITabSession
     public event EventHandler? RunningChanged;
     /// <summary>Raised when this tab's disc is done with, though its encode still runs.</summary>
     public event EventHandler? DriveFreed;
+    /// <summary>Raised when the user wants to say where a tool is.</summary>
+    public event EventHandler? SettingsRequested;
     /// <summary>Raised before a question is shown, so the window can bring this tab to the front.</summary>
     public event EventHandler? AttentionNeeded;
 
@@ -117,6 +104,11 @@ public class RipSessionControl : UserControl, ITabSession
 
     public RipSessionControl(RunClaims claims)
     {
+        SuspendLayout(); // scaled once, when everything below is in place
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Font = Theme.Body;
+        BackColor = Theme.Window;
         _claims = claims;
         _config = RipConfig.Load();
         // The app's own saved defaults win over the config the scripts share
@@ -181,81 +173,143 @@ public class RipSessionControl : UserControl, ITabSession
         AppendLog(_config.SourcePath != null
             ? $"Config: {_config.SourcePath}"
             : $"No {RipConfig.FileName} found - using defaults (temp folder {_config.TempRoot}).", MessageKind.Detail);
+        CheckTools();
+        ResumeLayout(false);
+        PerformLayout();
+    }
+
+    private bool ToolsReady => File.Exists(_config.MakeMkvPath) && File.Exists(_config.HandBrakePath);
+
+    /// <summary>Shows or hides the box that says which tools are missing.</summary>
+    private void CheckTools()
+    {
+        _setup.Visible = !ToolsReady;
+        if (ToolsReady)
+            return;
+        var missing = new List<string>();
         if (!File.Exists(_config.MakeMkvPath))
-            AppendLog($"MakeMKV not found at '{_config.MakeMkvPath}'. Set makemkvPath in {RipConfig.FileName}.", MessageKind.Warning);
+            missing.Add("MakeMKV, which reads the disc");
         if (!File.Exists(_config.HandBrakePath))
-            AppendLog($"HandBrakeCLI not found at '{_config.HandBrakePath}'. Set handbrakePath in {RipConfig.FileName}.", MessageKind.Warning);
+            missing.Add("HandBrakeCLI, which makes the MP4 (the command line version, not the HandBrake app)");
+        _setupText.Text = $"Not found on this PC: {string.Join("; and ", missing)}.\nInstall or unzip it, then use Settings if RipDisc does not find it by itself.";
+    }
+
+    public void ReloadConfig()
+    {
+        if (IsRunning)
+            return;
+        var fresh = RipConfig.Load();
+        // The drives picked as defaults in this app win over the config file, as at the start
+        fresh.DefaultInputDrive = _config.DefaultInputDrive;
+        fresh.DefaultOutputDrive = _config.DefaultOutputDrive;
+        _config = fresh;
+        CheckTools();
+        _previewTimer.Start();
     }
 
     private void BuildLayout()
     {
-        var fields = new TableLayoutPanel
-        {
-            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(10, 10, 10, 4)
-        };
-        fields.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-
-        void AddRow(string label, Control control, bool top = false)
-        {
-            fields.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = top ? AnchorStyles.Left | AnchorStyles.Top : AnchorStyles.Left, Margin = new Padding(3, 7, 10, 3) });
-            fields.Controls.Add(control);
-        }
-
-        var seriesRow = Flow(_series, new Label { Text = "Season:", AutoSize = true, Margin = new Padding(16, 6, 3, 0) }, _season);
-        AddRow("Title:", Flow(_title, new Label { Text = "Year:", AutoSize = true, Margin = new Padding(8, 7, 3, 0) }, _year, _lookUp, _fromDisc));
-        AddRow("Suggested:", Flow(_suggested, _useSuggestion));
+        _makeDefaultOutput.Font = Theme.Small;
+        _makeDefaultOutput.LinkColor = Theme.Link;
+        _suggested.DropDownWidth = 640;
+        _progressText.Font = Theme.Strong;
         _useSuggestion.Click += (_, _) => UseSuggestion();
         _suggested.SelectedIndexChanged += (_, _) => _useSuggestion.Enabled = _suggested.SelectedItem is TitleCandidate && _cancellation == null;
         _tips.SetToolTip(_useSuggestion, "Put the suggested title and year in the boxes above");
-        ShowSuggestionText("(fills in when a disc is read - or press Look up...)");
-        AddRow("Type:", seriesRow);
-        AddRow("Disc:", _disc);
-        AddRow("Disc drive:", _drive);
-        AddRow("Output drive:", Flow(_outputDrive, _makeDefaultOutput));
+        ShowSuggestionText("(fills in when a disc is read)");
         _outputDrive.SelectedIndexChanged += (_, _) => UpdateMakeDefaultOutput();
         _makeDefaultOutput.LinkClicked += (_, _) => MakeOutputDriveDefault();
-        AddRow("", Flow(_queue, _bluray));
-        AddRow("Library:", _libraryStyle);
-        AddRow("", _openWhenDone);
-        AddRow("Saved as:", _preview, top: true);
 
-        var buttons = Flow(_start, _cancel, _processQueue, _openLogs, _saveDefaults);
-        buttons.Dock = DockStyle.Top;
-        buttons.Padding = new Padding(10, 0, 10, 8);
+        var disc = new Card("Disc");
+        disc.AddField("Disc drive", new Row((_drive, true), (_fromDisc, false)));
 
-        var logPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 0) };
-        logPanel.Controls.Add(_log);
+        var title = new Card("Title");
+        title.AddField("Name and year", new Row((_title, true), (_year, false), (_lookUp, false)));
+        title.AddField("Suggested", new Row((_suggested, true), (_useSuggestion, false)));
+        title.Add(new Row((_series, false), (Card.Caption("Season"), false), (_season, true), (Card.Caption("Disc"), false), (_disc, false))).Anchor = AnchorStyles.Left | AnchorStyles.Right;
 
-        // Progress bar with a line of text above it; shown only while a rip or encode runs
-        _progressPanel = new TableLayoutPanel
+        var output = new Card("Save to");
+        output.AddField("Drive", new Row((_outputDrive, true), (_makeDefaultOutput, false)));
+        output.AddField("File names for", _libraryStyle);
+        foreach (var box in new[] { _bluray, _queue, _openWhenDone })
         {
-            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2,
-            Padding = new Padding(10, 0, 10, 8), Visible = false
+            box.Margin = new Padding(0, 5, 0, 0);
+            output.Add(box);
+        }
+
+        var form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Window };
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        foreach (var card in new[] { disc, title, output })
+        {
+            card.Dock = DockStyle.Fill;
+            form.Controls.Add(card);
+        }
+        // A short window scrolls the form; the buttons below it stay in view
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Window, Margin = Padding.Empty };
+        scroll.Controls.Add(form);
+
+        var actions = new Row((_start, true), (_cancel, false)) { Dock = DockStyle.Fill };
+        var more = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0) };
+        foreach (var button in new[] { _processQueue, _openLogs, _saveDefaults })
+        {
+            button.Font = Theme.Small;
+            button.Margin = new Padding(0, 0, 6, 0);
+            more.Controls.Add(button);
+        }
+
+        var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, 12, 0), BackColor = Theme.Window };
+        left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        left.Controls.Add(scroll);
+        left.Controls.Add(actions);
+        left.Controls.Add(more);
+
+        var getMakeMkv = new FlatButton { Text = "Get MakeMKV" };
+        getMakeMkv.Click += (_, _) => SettingsDialog.OpenPage(this, SettingsDialog.MakeMkvPage);
+        var getHandBrake = new FlatButton { Text = "Get HandBrakeCLI" };
+        getHandBrake.Click += (_, _) => SettingsDialog.OpenPage(this, SettingsDialog.HandBrakePage);
+        var settings = new FlatButton { Text = "Settings..." };
+        settings.Click += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
+        var recheck = new FlatButton { Text = "Check again" };
+        recheck.Click += (_, _) => ReloadConfig();
+        _setup.Add(_setupText);
+        _setup.Add(new Row((getMakeMkv, false), (getHandBrake, false), (settings, false), (recheck, false)));
+
+        var preview = new Card("Where the files go") { Dock = DockStyle.Fill };
+        preview.Add(_preview);
+        _progressPanel.Add(_progressText);
+        _progressPanel.Add(_progressBar);
+
+        var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty, BackColor = Theme.Window };
+        right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (var i = 0; i < 3; i++)
+            right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        right.Controls.Add(_setup, 0, 0);
+        right.Controls.Add(preview, 0, 1);
+        right.Controls.Add(_progressPanel, 0, 2);
+        right.Controls.Add(_log, 0, 3);
+        // Long lines wrap inside their box instead of being cut off
+        right.SizeChanged += (_, _) =>
+        {
+            var width = Math.Max(100, right.ClientSize.Width - LogicalToDeviceUnits(32));
+            _preview.MaximumSize = _progressText.MaximumSize = _setupText.MaximumSize = new Size(width, 0);
         };
-        _progressPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _progressPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _progressPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _progressPanel.Controls.Add(_progressText, 0, 0);
-        _progressPanel.Controls.Add(_progressBar, 0, 1);
-        _progressPanel.Resize += (_, _) =>
-            _progressText.MaximumSize = new Size(Math.Max(100, _progressPanel.ClientSize.Width - _progressPanel.Padding.Horizontal), 0);
 
-        var status = new StatusStrip();
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(12, 12, 12, 6), BackColor = Theme.Window };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 440));
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        body.Controls.Add(left, 0, 0);
+        body.Controls.Add(right, 1, 0);
+
+        var status = new StatusStrip { BackColor = Theme.Window, SizingGrip = false, RenderMode = ToolStripRenderMode.System };
+        _statusLabel.ForeColor = Theme.Muted;
         status.Items.Add(_statusLabel);
-
-        Controls.Add(logPanel);
-        Controls.Add(_progressPanel);
-        Controls.Add(buttons);
-        Controls.Add(fields);
+        Controls.Add(body);
         Controls.Add(status);
-    }
-
-    private static FlowLayoutPanel Flow(params Control[] controls)
-    {
-        var panel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        panel.Controls.AddRange(controls);
-        return panel;
     }
 
     private void FillDrives()
@@ -649,6 +703,13 @@ public class RipSessionControl : UserControl, ITabSession
         if (_drive.SelectedItem is DriveItem { Kind: DiscKind.AudioCd } audio)
         {
             OfferRipAudio(audio);
+            return;
+        }
+
+        if (!ToolsReady)
+        {
+            CheckTools();
+            SettingsRequested?.Invoke(this, EventArgs.Empty);
             return;
         }
 
@@ -1110,26 +1171,11 @@ public class RipSessionControl : UserControl, ITabSession
             _encodeFiles = int.Parse(encodeLine.Groups[2].Value);
         }
 
-        if (_log.TextLength > MaxLogChars)
-        {
-            _log.Select(0, _log.TextLength / 2);
-            _log.SelectedText = "";
-        }
-
-        _log.SelectionStart = _log.TextLength;
-        _log.SelectionLength = 0;
-        _log.SelectionColor = kind switch
-        {
-            MessageKind.Header => Color.DeepSkyBlue,
-            MessageKind.Success => Color.LimeGreen,
-            MessageKind.Error => Color.Tomato,
-            MessageKind.Warning => Color.Gold,
-            MessageKind.Detail => Color.Gray,
-            _ => Color.Gainsboro
-        };
-        _log.AppendText(message.TrimEnd('\r', '\n') + Environment.NewLine);
-        _log.ScrollToCaret();
+        _log.Append(message, kind);
     }
+
+    /// <summary>A line MakeMKV or HandBrake printed; the log hides these until asked.</summary>
+    internal void AppendToolOutput(string line) => _log.AppendTool(line);
 
     internal void SetRipStatus(string status)
     {

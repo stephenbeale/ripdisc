@@ -25,7 +25,7 @@ public class WinFormsRipUI : IRipUI
         var progress = ToolProgress.Parse(line);
         if (progress == null)
         {
-            Post(() => _form.AppendLog(line, MessageKind.Detail));
+            Post(() => _form.AppendToolOutput(line));
             return;
         }
         var last = _lastProgress;

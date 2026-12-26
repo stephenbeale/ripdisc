@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-26 - Windows App 1.1.0-beta.1: One App, New Look, Licence Keys
+
+### Added
+- New look: the form on the left; where the files go, the progress and the log on the right; a dark tab bar with Settings and About. The app now scales properly on displays set above 100%.
+- The log is easier to read: a time on each line, steps as headings, errors in red. What MakeMKV and HandBrake print is hidden until "Show tool output" is ticked (errors in it always show). Scrolling back up is not interrupted by new lines. "Copy" copies all of it.
+- Settings: where MakeMKV, HandBrakeCLI and ffmpeg are, and the temporary folder. When a tool is missing the app says which, with buttons to its download page.
+- A downloaded app with no `ripdisc-config.json` beside it keeps its settings in `%LOCALAPPDATA%\RipTools`.
+- Licence keys, checked offline (`LicenceKey`, `LicenceStore`), entered in About. Nothing is locked: every feature works without one. `RipDisc.LicenceTool` makes the keys.
+- Music tabs (rip a CD with ripaudio inside the app), a finish time for the whole rip, one window however often the app is started, and suggested titles for the disc. These were only in a local build before.
+
+### Changed
+- The two separate lines of app work are one app now: tabs, busy drives, title lookup, saved defaults, output preview and Jellyfin/Plex naming (#240, #242, #244, #246, #247, #250) with the Blu-ray subtitle, never-touch-files and label fixes (#237, #241, #252).
+- "Make default" beside the output drive saves with the app's other defaults, no longer in `ripdisc-config.json`.
+
+### Fixed
+- A Blu-ray that was not ticked, but spotted by its size, was saved under `DVDs`; it now goes to `Bluray`.
+- After an encode that failed on subtitles, the retry now says `--subtitle none` rather than leaving it to the preset.
+
+**Testing status:** build 0 warnings, C# tests 252/252. An earlier build completed two real rips side by side on 2026-12-22 (a Blu-ray and a DVD). **This build has not ripped a real disc.** Its windows were checked by drawing them off-screen.
+
 ## 2026-12-21 - RipDiscGui: Library Style (Jellyfin or Plex)
 
 ### Added

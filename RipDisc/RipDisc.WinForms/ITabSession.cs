@@ -10,6 +10,8 @@ internal interface ITabSession
     string Status { get; }
     void StopRun();
     Task RefreshOpticalDrivesAsync();
+    /// <summary>The settings were changed; a running rip keeps the ones it started with.</summary>
+    void ReloadConfig();
     event EventHandler? CaptionChanged;
     event EventHandler? RunningChanged;
     event EventHandler? AttentionNeeded;
