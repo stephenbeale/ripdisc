@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-26 - Windows App: Asks to Open the Finished Files
+
+### Changed
+- When a rip or the encode queue finishes, the Windows app asks "Open the finished files now?" (Yes / No). Before, it opened the folder without asking unless a box was unticked. Tick "Open the finished files without asking" to have them open straight away. The question is on for everyone after this update: the old setting is not read.
+
 ## 2026-12-26 - Windows App 1.1.0-beta.1: One App, New Look, Licence Keys
 
 ### Added
