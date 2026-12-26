@@ -2,7 +2,7 @@
 
 This is a C# port of the PowerShell `rip-disc.ps1` script. It covers the core rip/encode/organize workflow for DVD and Blu-ray discs using MakeMKV and HandBrake; newer PowerShell-only features are listed in the Feature Parity table in the main README.
 
-> **Experimental:** the Windows app `RipDiscGui.exe` is very much experimental. It has not yet completed a real rip, has fewer features than the PowerShell scripts (no title lookup, series episode naming or resume) and may change or break between versions. For everyday ripping, use `rip-disc.ps1`.
+> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no series episode naming, genre folders or resume).
 
 ## Solution Layout
 
@@ -10,7 +10,7 @@ This is a C# port of the PowerShell `rip-disc.ps1` script. It covers the core ri
 |---------|---------|
 | `RipDisc.Core` | The pipeline (rip, encode, organize, open), config loading, queue, MakeMKV error analysis. No console code: all output and prompts go through the `IRipUI` interface, so a GUI front end can drive the same pipeline. |
 | `RipDisc.Cli` | The console app (`RipDisc.exe`): argument parsing and `ConsoleRipUI`, the console implementation of `IRipUI`. |
-| `RipDisc.WinForms` | **Experimental.** A simple Windows app (`RipDiscGui.exe`) over the same pipeline: title/series/disc/drive fields, Start / Cancel / Process queue, a live log. The title is filled from the disc label (`DiscLabel`); typing your own title always wins. |
+| `RipDisc.WinForms` | **Beta.** A Windows app (`RipDiscGui.exe`) over the same pipeline: title/series/disc/drive fields, Start / Cancel / Process queue, a live log. The title is filled from the disc label (`DiscLabel`); typing your own title always wins. |
 | `RipDisc.Tests` | xUnit tests, including end-to-end pipeline runs against fake MakeMKV/HandBrake in a temp folder (no drive or tools needed). |
 
 ## Requirements
@@ -58,13 +58,32 @@ The files land in `RipDisc\publish\` (git-ignored), ready to attach to a GitHub 
 | File | What it is | Size (approx.) |
 |------|------------|----------------|
 | `RipDisc.exe` | Console app | 35 MB |
-| `RipDiscGui.exe` | Windows app (very much experimental) | 72 MB |
+| `RipDiscGui.exe` | Windows app (beta) | 72 MB |
 | `ripdisc-config.sample.json` | Sample config to rename to `ripdisc-config.json` | small |
 
 Whoever runs them still needs MakeMKV and HandBrakeCLI installed. Without a
 `ripdisc-config.json` beside the exe (or in a parent folder), both tools are looked for in
 their usual install folders and on `PATH`. The files are not code-signed, so Windows
 SmartScreen shows "Windows protected your PC" on first run: **More info** > **Run anyway**.
+
+The version number is in `Directory.Build.props`.
+
+## Licence keys
+
+The app can check a licence key (About > Licence), offline: a key is signed with a private key
+only the seller has, and the app holds the matching public key (`RipDisc.Core/Licensing.cs`).
+Nothing is locked today: every feature works without a key. To make something paid, check
+`LicenceStore.Current` where that feature starts.
+
+`RipDisc.LicenceTool` is the seller's side and is not published:
+
+```bash
+dotnet run --project RipDisc.LicenceTool -- issue --name "Jo Smith" --edition Personal
+```
+
+The private key is kept outside the repository, in
+`%LOCALAPPDATA%\RipTools\licensing\ripdisc-private.pem`. Back it up: without it no new keys can be
+made for apps already released, and anyone who has it can make their own.
 
 ## Usage
 

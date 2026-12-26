@@ -88,5 +88,70 @@ public static class RipAudioLauncher
             : $"cd \"{Path.GetDirectoryName(scriptPath)}\"; .\\{ScriptName}{tail}";
     }
 
+    /// <summary>
+    /// rip-audio.ps1: the configured path if it exists, else a "ripaudio" folder found walking
+    /// up from the app's folder or from the config file's folder.
+    /// </summary>
+    public static string? FindScript(string? configuredPath, string appDir, string? configPath)
+    {
+        if (!string.IsNullOrWhiteSpace(configuredPath))
+        {
+            var p = configuredPath.Trim().Trim('"');
+            if (Directory.Exists(p))
+                p = Path.Combine(p, ScriptName);
+            if (File.Exists(p))
+                return p;
+        }
+        return FindScript(appDir) ?? (configPath != null && Path.GetDirectoryName(configPath) is { } dir ? FindScript(dir) : null);
+    }
+
+    /// <summary>Whether this rip-audio.ps1 has the no-questions mode the Music tab needs.</summary>
+    public static bool SupportsUnattended(string scriptPath)
+    {
+        try { return File.ReadAllText(scriptPath).Contains("[switch]$Unattended", StringComparison.OrdinalIgnoreCase); }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>
+    /// Arguments for a Music tab's rip: no window of its own, no questions (-Unattended), and
+    /// every option the tab shows. Options left at their default are not passed.
+    /// </summary>
+    public static string BuildUnattendedArguments(string scriptPath, RipAudioOptions o)
+    {
+        var args = new List<string> { "-NoProfile", "-NonInteractive", "-ExecutionPolicy Bypass", $"-File \"{scriptPath}\"" };
+        if (!o.Queue)
+            args.Add($"-Drive {LetterOnly(o.Drive)}");
+        if (!string.IsNullOrWhiteSpace(o.OutputDrive))
+            args.Add($"-OutputDrive {LetterOnly(o.OutputDrive)}");
+        if (!string.IsNullOrWhiteSpace(o.Album))
+            args.Add($"-album \"{Quote(o.Album)}\"");
+        if (!string.IsNullOrWhiteSpace(o.Artist))
+            args.Add($"-artist \"{Quote(o.Artist)}\"");
+        if (!string.IsNullOrWhiteSpace(o.Format) && o.Format != "flac")
+            args.Add($"-format \"{o.Format}\"");
+        if (o.Quality > 0)
+            args.Add($"-Quality {o.Quality}");
+        if (o.DiscNum > 0)
+            args.Add($"-DiscNum {o.DiscNum}");
+        if (o.ParanoiaLevel >= 0)
+            args.Add($"-ParanoiaLevel {o.ParanoiaLevel}");
+        if (o.Retries > 0)
+            args.Add($"-Retries {o.Retries}");
+        if (o.RequireMusicBrainz)
+            args.Add("-RequireMusicBrainz");
+        if (o.CheckEbayPrice)
+            args.Add("-CheckEbayPrice");
+        if (!o.CoverArt)
+            args.Add("-NoCoverArt");
+        if (o.Queue)
+            args.Add("-Queue");
+        args.Add("-Unattended");
+        return string.Join(" ", args);
+    }
+
+    // A double quote cannot appear inside a quoted argument here; album names rarely have one
+    private static string Quote(string s) => s.Trim().Replace("\"", "'");
+
     private static string LetterOnly(string drive) => drive.Trim().TrimEnd('\\', ':').ToUpperInvariant();
 }

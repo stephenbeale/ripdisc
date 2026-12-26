@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <Version>1.1.0-beta.1</Version>
+    <Authors>Stephen Beale</Authors>
+    <Company>Stephen Beale</Company>
+    <Product>RipDisc</Product>
+    <Copyright>Copyright (c) 2026 Stephen Beale</Copyright>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

@@ -5,8 +5,10 @@ namespace RipDisc.Core;
 public class QueueEntry
 {
     public string Title { get; set; } = string.Empty;
+    public string? Year { get; set; }
     public bool Series { get; set; }
     public int Season { get; set; }
+    public bool SpecialsSeason { get; set; }
     public int Disc { get; set; } = 1;
     public string OutputDrive { get; set; } = "E:";
     public string MakeMkvOutputDir { get; set; } = string.Empty;

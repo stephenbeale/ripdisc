@@ -83,6 +83,106 @@ public static class BusyDrives
         return letters.ToList();
     }
 
+    private static readonly Regex MakeMkvRipCommand =
+        new(@"\smkv\s+disc:(\d+)\s+\S+\s+""?([^""]+?)""?(\s+--|\s*$)", RegexOptions.Compiled);
+    private static readonly Regex LogDriveLine = new(@"\] Drive: ([A-Za-z]):?\s*$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Running MakeMKV rips from makemkvcon command lines ("mkv disc:1 all "C:\Video\X\Disc1" ..."):
+    /// MakeMKV's drive number and output folder. Info queries and other commands are not rips.
+    /// C# counterpart of Get-MakeMkvRips in rip-disc.ps1.
+    /// </summary>
+    public static IReadOnlyList<MakeMkvRip> MakeMkvRips(IEnumerable<string?> commandLines)
+    {
+        var rips = new List<MakeMkvRip>();
+        foreach (var line in commandLines)
+        {
+            if (line == null)
+                continue;
+            var m = MakeMkvRipCommand.Match(line);
+            if (m.Success)
+                rips.Add(new MakeMkvRip(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), m.Groups[2].Value.TrimEnd('\\')));
+        }
+        return rips;
+    }
+
+    /// <summary>
+    /// The drive letter ("D:") a MakeMKV rip is reading, from the log of the rip that started it:
+    /// the log whose MakeMKV command names the same disc:N and folder, and its "Drive: D:" line.
+    /// Both rip-disc.ps1 and RipDisc log these. Runs started with a drive index only (no letter)
+    /// log "Drive Index:" instead and give null, as does no matching log. No drive is touched.
+    /// <paramref name="logFiles"/> should be newest first: the newest matching log wins.
+    /// </summary>
+    public static string? MakeMkvRipDrive(MakeMkvRip rip, IEnumerable<string> logFiles)
+    {
+        var needle = $"disc:{rip.Index} all \"{rip.OutputFolder}\"";
+        foreach (var file in logFiles)
+        {
+            string[] lines;
+            try { lines = File.ReadAllLines(file); }
+            catch (IOException) { continue; }
+            catch (UnauthorizedAccessException) { continue; }
+
+            if (!lines.Any(l => l.Contains(needle, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            foreach (var line in lines)
+            {
+                var m = LogDriveLine.Match(line);
+                if (m.Success)
+                    return m.Groups[1].Value.ToUpperInvariant() + ":";
+            }
+            return null;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Drives running MakeMKV rips are reading (found from their logs), and how many rips
+    /// could not be tied to a drive. Logs older than <paramref name="maxLogAge"/> are skipped.
+    /// </summary>
+    public static MakeMkvBusy MakeMkvBusyDrives(IEnumerable<string?> commandLines, string logDirectory, TimeSpan maxLogAge, DateTime now)
+    {
+        var lines = commandLines.ToList();
+        var letters = new SortedSet<string>(MakeMkvLetterDrives(lines), StringComparer.OrdinalIgnoreCase);
+        var rips = MakeMkvRips(lines);
+        if (rips.Count == 0)
+            return new MakeMkvBusy(letters.ToList(), 0);
+
+        IReadOnlyList<string> logs;
+        try
+        {
+            logs = Directory.Exists(logDirectory)
+                ? new DirectoryInfo(logDirectory).GetFiles("*.log")
+                    .Where(f => now - f.LastWriteTime < maxLogAge)
+                    .OrderByDescending(f => f.LastWriteTime)
+                    .Select(f => f.FullName)
+                    .ToList()
+                : Array.Empty<string>();
+        }
+        catch (IOException) { logs = Array.Empty<string>(); }
+        catch (UnauthorizedAccessException) { logs = Array.Empty<string>(); }
+
+        var unknown = 0;
+        foreach (var rip in rips)
+        {
+            var letter = MakeMkvRipDrive(rip, logs);
+            if (letter != null)
+                letters.Add(letter);
+            else
+                unknown++;
+        }
+        return new MakeMkvBusy(letters.ToList(), unknown);
+    }
+
+    // RipDisc itself (this app and RipDisc.exe) names the drive in the command: mkv dev:D: all "folder"
+    private static readonly System.Text.RegularExpressions.Regex MakeMkvLetterCommand =
+        new(@"\bmkv\s+dev:([A-Za-z]):", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>Drives named outright in running MakeMKV rip commands ("mkv dev:D: all ...").</summary>
+    public static IReadOnlyList<string> MakeMkvLetterDrives(IEnumerable<string?> commandLines) =>
+        commandLines.Where(l => l != null).Select(l => MakeMkvLetterCommand.Match(l!)).Where(m => m.Success)
+            .Select(m => m.Groups[1].Value.ToUpperInvariant() + ":").Distinct().ToList();
+
     /// <summary>A running process's start time, or null.</summary>
     public static DateTimeOffset? ProcessStartTime(int pid)
     {
@@ -96,3 +196,9 @@ public static class BusyDrives
         catch (System.ComponentModel.Win32Exception) { return null; }
     }
 }
+
+/// <summary>A running MakeMKV rip: MakeMKV's drive number (disc:N) and the folder it saves to.</summary>
+public sealed record MakeMkvRip(int Index, string OutputFolder);
+
+/// <summary>Drives MakeMKV rips are reading, and how many running rips could not be tied to a drive.</summary>
+public sealed record MakeMkvBusy(IReadOnlyList<string> Drives, int UnknownRips);

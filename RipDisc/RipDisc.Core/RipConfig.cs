@@ -28,11 +28,38 @@ public class RipConfig
 
     public string MakeMkvPath { get; set; } = string.Empty;
     public string HandBrakePath { get; set; } = string.Empty;
+    /// <summary>ffmpeg/ffprobe copy a Blu-ray's subtitle tracks out before its MKV is deleted. Blank = found on PATH.</summary>
+    public string FfmpegPath { get; set; } = string.Empty;
+    public string FfprobePath { get; set; } = string.Empty;
+    /// <summary>rip-audio.ps1 for music CDs. Blank = a "ripaudio" folder beside ripdisc.</summary>
+    public string RipAudioPath { get; set; } = string.Empty;
     public string TempRoot { get; set; } = @"C:\Video";
     public string DefaultInputDrive { get; set; } = "D:";
     public string DefaultOutputDrive { get; set; } = "E:";
     public Dictionary<string, string> DriveLabels { get; set; } = new();
     public string TmdbApiKey { get; set; } = string.Empty;
+
+    /// <summary>"title" or "title-year": whether film folders carry the year (setup.ps1).</summary>
+    public string MovieFolderNaming { get; set; } = "title";
+
+    /// <summary>"jellyfin" (default) or "plex": how a film's files are named (<see cref="LibraryNaming"/>).</summary>
+    public string LibraryStyle { get; set; } = LibraryNaming.Jellyfin;
+
+    [JsonIgnore]
+    public bool PlexStyle => string.Equals(LibraryStyle, LibraryNaming.Plex, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Saves libraryStyle (the PowerShell scripts read the same setting). False when it cannot be written.</summary>
+    public bool SaveLibraryStyle(string style)
+    {
+        LibraryStyle = style;
+        return SaveSettings(("libraryStyle", style));
+    }
+
+    /// <summary>False when the user chose never to be asked for a year.</summary>
+    public bool? AskFolderYear { get; set; }
+
+    [JsonIgnore]
+    public bool AskForYear => AskFolderYear != false && string.Equals(MovieFolderNaming, "title-year", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The config file that was loaded, or null if defaults were used.</summary>
     [JsonIgnore]
@@ -56,7 +83,7 @@ public class RipConfig
     /// </summary>
     public static RipConfig Load(string? explicitPath = null)
     {
-        var path = explicitPath ?? FindConfigFile(AppContext.BaseDirectory);
+        var path = explicitPath ?? FindConfigFile(AppContext.BaseDirectory) ?? UserConfigPath;
 
         RipConfig config;
         if (path != null && File.Exists(path))
@@ -86,6 +113,53 @@ public class RipConfig
         return null;
     }
 
+    /// <summary>
+    /// Where a downloaded app keeps its config when there is none beside it: its own folder may
+    /// be read-only (Program Files) or temporary (Downloads).
+    /// </summary>
+    public static string UserConfigPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RipTools", FileName);
+
+    /// <summary>
+    /// Changes some settings in the config file that was loaded, keeping every other key, or
+    /// starts one at <paramref name="newFile"/> (default <see cref="UserConfigPath"/>). False
+    /// when the file cannot be read or written; it is then left as it was.
+    /// </summary>
+    public bool SaveSettings(params (string Key, string Value)[] settings) => SaveSettings(UserConfigPath, settings);
+
+    internal bool SaveSettings(string newFile, params (string Key, string Value)[] settings)
+    {
+        var path = SourcePath ?? newFile;
+        try
+        {
+            var root = new System.Text.Json.Nodes.JsonObject();
+            if (File.Exists(path))
+            {
+                if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path), null,
+                        new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) is not System.Text.Json.Nodes.JsonObject existing)
+                    return false;
+                root = existing;
+            }
+            foreach (var (key, value) in settings)
+            {
+                foreach (var old in root.Select(p => p.Key).Where(k => k.Equals(key, StringComparison.OrdinalIgnoreCase)).ToList())
+                    root.Remove(old);
+                root[key] = value;
+            }
+            // Write to a temp file first, so a failed write never leaves a half-written config
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + ".saving";
+            File.WriteAllText(temp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, path, overwrite: true);
+            SourcePath = path;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
+    }
+
     internal static RipConfig Parse(string json)
     {
         var options = new JsonSerializerOptions
@@ -104,6 +178,9 @@ public class RipConfig
         config.DriveLabels ??= new Dictionary<string, string>();
         config.MakeMkvPath ??= string.Empty;
         config.HandBrakePath ??= string.Empty;
+        config.FfmpegPath ??= string.Empty;
+        config.FfprobePath ??= string.Empty;
+        config.RipAudioPath ??= string.Empty;
         config.TmdbApiKey ??= string.Empty;
         return config;
     }
@@ -116,6 +193,11 @@ public class RipConfig
         if (string.IsNullOrWhiteSpace(HandBrakePath) || !File.Exists(HandBrakePath))
             HandBrakePath = FindTool(HandBrakeCandidates) ?? HandBrakePath;
 
+        if (string.IsNullOrWhiteSpace(FfmpegPath) || !File.Exists(FfmpegPath))
+            FfmpegPath = FindOnPath("ffmpeg.exe") ?? FindTool(new[] { @"C:\ProgramData\chocolatey\bin\ffmpeg.exe" }) ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(FfprobePath) || !File.Exists(FfprobePath))
+            FfprobePath = FindOnPath("ffprobe.exe") ?? FindTool(new[] { @"C:\ProgramData\chocolatey\bin\ffprobe.exe" }) ?? string.Empty;
+
         if (DriveLabels.Count == 0)
         {
             DriveLabels["0"] = "Internal drive";
@@ -124,6 +206,21 @@ public class RipConfig
 
         if (string.IsNullOrWhiteSpace(TmdbApiKey))
             TmdbApiKey = Environment.GetEnvironmentVariable("TMDB_API_KEY") ?? string.Empty;
+    }
+
+    private static string? FindOnPath(string exe)
+    {
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            try
+            {
+                var candidate = Path.Combine(dir.Trim().Trim('"'), exe);
+                if (File.Exists(candidate))
+                    return candidate;
+            }
+            catch (ArgumentException) { }
+        }
+        return null;
     }
 
     private static string? FindTool(string[] candidates)

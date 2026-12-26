@@ -3,8 +3,21 @@ namespace RipDisc.Core;
 public class RipOptions
 {
     public string Title { get; set; } = string.Empty;
+
+    /// <summary>A film's year, for a "Title (Year)" folder. Empty means none given; not used for a series.</summary>
+    public string Year { get; set; } = string.Empty;
+
     public bool Series { get; set; }
     public int Season { get; set; }
+
+    /// <summary>
+    /// Season 0 means "no season folder" unless this is set: then the disc goes to the
+    /// series' "Season 0" folder, where Jellyfin looks for extras and specials.
+    /// </summary>
+    public bool SpecialsSeason { get; set; }
+
+    /// <summary>A series rip that goes into a "Season N" folder (Season 0 only with <see cref="SpecialsSeason"/>).</summary>
+    public bool HasSeasonFolder => Series && (Season > 0 || (SpecialsSeason && Season == 0));
     public int Disc { get; set; } = 1;
 
     /// <summary>Empty means use the config's defaultInputDrive.</summary>
@@ -17,6 +30,12 @@ public class RipOptions
 
     public bool Queue { get; set; }
     public bool Bluray { get; set; }
+
+    /// <summary>
+    /// Open the folder in Explorer when the run ends. The Windows app turns this off and
+    /// opens <see cref="RipPipeline.FolderToOpen"/> itself, so its tick box can be changed mid-rip.
+    /// </summary>
+    public bool OpenFolderWhenDone { get; set; } = true;
 }
 
 public static class DriveLetter

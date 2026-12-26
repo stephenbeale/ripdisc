@@ -7,7 +7,8 @@ public class RipPaths
     public required string OutputDriveLetter { get; init; }
     public required string MakeMkvOutputDir { get; init; }
     public required string FinalOutputDir { get; init; }
-    public string ExtrasDir => Path.Combine(FinalOutputDir, "extras");
+    public string ExtrasFolderName { get; init; } = "extras";
+    public string ExtrasDir => Path.Combine(FinalOutputDir, ExtrasFolderName);
 
     public static RipPaths Create(RipOptions options, RipConfig config)
     {
@@ -24,13 +25,18 @@ public class RipPaths
         if (options.Series)
         {
             var seriesBaseDir = $@"{outputDriveLetter}\Series\{options.Title}";
-            finalOutputDir = options.Season > 0
+            finalOutputDir = options.HasSeasonFolder
                 ? Path.Combine(seriesBaseDir, $"Season {options.Season}")
                 : seriesBaseDir;
         }
         else
         {
-            finalOutputDir = $@"{outputDriveLetter}\DVDs\{options.Title}";
+            // Blu-rays go to their own library folder, as rip-disc.ps1 does
+            var parentDir = $@"{outputDriveLetter}\{MovieFolder.Library(options.Bluray)}";
+            var folder = MovieFolder.IsYear(options.Year)
+                ? MovieFolder.Name(options.Title, options.Year)
+                : MovieFolder.FindExisting(parentDir, options.Title) ?? options.Title;
+            finalOutputDir = Path.Combine(parentDir, folder);
         }
 
         return new RipPaths
@@ -38,7 +44,8 @@ public class RipPaths
             DriveLetter = driveLetter,
             OutputDriveLetter = outputDriveLetter,
             MakeMkvOutputDir = makemkvOutputDir,
-            FinalOutputDir = finalOutputDir
+            FinalOutputDir = finalOutputDir,
+            ExtrasFolderName = LibraryNaming.ExtrasFolder(config.PlexStyle)
         };
     }
 }

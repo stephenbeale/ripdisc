@@ -1,0 +1,23 @@
+namespace RipDisc.WinForms;
+
+/// <summary>What the window needs from a tab: a DVD/Blu-ray tab or a Music tab.</summary>
+internal interface ITabSession
+{
+    string TabName { get; set; }
+    bool IsRunning { get; }
+    Button StartButton { get; }
+    string Caption { get; }
+    string Status { get; }
+    void StopRun();
+    Task RefreshOpticalDrivesAsync();
+    /// <summary>The settings were changed; a running rip keeps the ones it started with.</summary>
+    void ReloadConfig();
+    event EventHandler? CaptionChanged;
+    event EventHandler? RunningChanged;
+    event EventHandler? AttentionNeeded;
+    /// <summary>The disc is done with, though the tab still works on its files.</summary>
+    event EventHandler? DriveFreed;
+}
+
+/// <summary>A DVD tab found a music CD and the user chose a Music tab for it.</summary>
+internal sealed record MusicTabRequest(string Drive, IReadOnlyList<string> MusicDrives, string? OutputDrive, bool CloseRequestingTab);

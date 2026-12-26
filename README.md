@@ -20,11 +20,20 @@ This repository contains two implementations of the same disc ripping workflow:
 
 1. **PowerShell Script** (`rip-disc.ps1`) - Original implementation
 2. **C# Console Application** (`RipDisc/`) - Modern cross-language port
-3. **Windows app** (`RipDiscGui.exe`, in `RipDisc/`) - a simple window over the C# version. **Very much experimental** (see below)
+3. **Windows app** (`RipDiscGui.exe`, in `RipDisc/`) - a window over the C# version: tabs, title lookup, a preview of the file names, progress. **Beta** (see below)
 
 The PowerShell version is the primary implementation and has the most features. The C# version covers core ripping functionality but is behind on some newer features (see [Feature Parity](#feature-parity) below).
 
-> **Experimental:** the Windows app `RipDiscGui.exe` is very much experimental. It has not yet completed a real rip, has fewer features than the PowerShell scripts (no title lookup, series episode naming or resume) and may change or break between versions. For everyday ripping, use `rip-disc.ps1`.
+> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no series episode naming, genre folders or resume).
+
+### Download the Windows app
+
+Get `RipDiscGui.exe` from the [releases page](https://github.com/stephenbeale/ripdisc/releases) (the newest one marked *Pre-release*). It is one file, with nothing to install and no .NET needed.
+
+1. Install [MakeMKV](https://www.makemkv.com/download/) and unzip [HandBrakeCLI](https://handbrake.fr/downloads2.php) (the command line version). The app says so if it cannot find them.
+2. Run `RipDiscGui.exe`. It is not code-signed yet, so Windows may say "Windows protected your PC": **More info** > **Run anyway**.
+
+![The RipDisc Windows app](assets/app.png)
 
 ## Features
 
@@ -751,7 +760,7 @@ cd RipDisc
 .\build.bat
 ```
 
-Create self-contained executables (`RipDisc.exe` and the Windows app `RipDiscGui.exe`, no .NET install needed) in `RipDisc\publish\`. The Windows app is very much experimental:
+Create self-contained executables (`RipDisc.exe` and the Windows app `RipDiscGui.exe`, no .NET install needed) in `RipDisc\publish\`. The Windows app is in beta:
 ```bash
 cd RipDisc
 .\publish.bat
@@ -840,15 +849,18 @@ All other parameters work the same as `rip-disc.ps1`:
 
 ### Handling Partial or Corrupt Files
 
-Both `continue-rip.ps1` and recovery scripts skip files that already have a matching `.mp4`, so you may need to delete partial outputs first:
+`continue-rip.ps1` skips an MKV only when its MP4 is finished (a half-written MP4 has no index and cannot be played) and newer than the MKV. Otherwise it encodes again under a free name such as `title_t00-1.mp4`, so nothing needs deleting first. The old file stays where it was, for you to check and delete. `-Force` re-encodes everything the same way.
 
-```powershell
-# Delete the corrupt/partial output from the failed encode
-Remove-Item "F:\DVDs\Django Unchained\Django Unchained-O1_t00.mp4"
+Recovery scripts only check whether the `.mp4` exists, so delete a half-written one before running them.
 
-# Then resume — it will re-encode the deleted file and skip the rest
-.\continue-rip.ps1 -title "Django Unchained" -FromStep handbrake -OutputDrive F
-```
+### Your Existing Files Are Never Touched
+
+A rip only renames, moves or deletes files it made itself:
+
+- Films, artwork, `.nfo` files and subtitles already in the output folder keep their names and places.
+- Encodes never overwrite: a name that is taken gets `-1`, `-2` and so on.
+- Only the MKVs that were encoded are removed from the temp folder, and only when every one of them has an encode. The folder goes only if that leaves it empty.
+- The one exception is yours to choose: "Delete existing files and reuse directory", offered when the temp folder already holds files.
 
 ### When Recovery Won't Work (Corrupt MKV)
 

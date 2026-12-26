@@ -1,0 +1,188 @@
+using System.ComponentModel;
+using System.Drawing.Drawing2D;
+
+namespace RipDisc.WinForms.Ui;
+
+/// <summary>A white rounded box with a heading, holding rows of fields one under another.</summary>
+internal sealed class Card : TableLayoutPanel
+{
+    public Card(string? heading = null)
+    {
+        SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+        ColumnCount = 1;
+        ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        BackColor = Theme.Card;
+        Padding = new Padding(14, 10, 14, 12);
+        Margin = new Padding(0, 0, 0, 10);
+        if (heading != null)
+            Add(new Label { Text = heading, AutoSize = true, Font = Theme.Heading, ForeColor = Theme.Ink, Margin = new Padding(0, 0, 0, 4) });
+    }
+
+    public T Add<T>(T control) where T : Control
+    {
+        RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        Controls.Add(control, 0, RowCount++);
+        return control;
+    }
+
+    /// <summary>A small caption with its control below, filling the card's width.</summary>
+    public T AddField<T>(string caption, T control) where T : Control
+    {
+        Add(Caption(caption));
+        control.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        control.Margin = new Padding(0, 0, 0, 4);
+        return Add(control);
+    }
+
+    public static Label Caption(string text) => new()
+    {
+        Text = text, AutoSize = true, Font = Theme.Small, ForeColor = Theme.Muted, Margin = new Padding(0, 4, 0, 2)
+    };
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        e.Graphics.Clear(Parent?.BackColor ?? Theme.Window);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), LogicalToDeviceUnits(8));
+        using var fill = new SolidBrush(BackColor);
+        using var pen = new Pen(Theme.Border);
+        e.Graphics.FillPath(fill, path);
+        e.Graphics.DrawPath(pen, path);
+    }
+}
+
+/// <summary>Several controls side by side; "stretch" columns share the spare width.</summary>
+internal sealed class Row : TableLayoutPanel
+{
+    public Row(params (Control Control, bool Stretch)[] cells)
+    {
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        BackColor = Color.Transparent;
+        Margin = Padding.Empty;
+        RowCount = 1;
+        RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        ColumnCount = cells.Length;
+        for (var i = 0; i < cells.Length; i++)
+        {
+            var (control, stretch) = cells[i];
+            ColumnStyles.Add(stretch ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
+            control.Anchor = stretch ? AnchorStyles.Left | AnchorStyles.Right : AnchorStyles.Left;
+            control.Margin = new Padding(i == 0 ? 0 : 6, 2, 0, 2);
+            Controls.Add(control, i, 0);
+        }
+    }
+}
+
+/// <summary>A flat rounded button. Primary: the yellow one that starts things.</summary>
+internal sealed class FlatButton : Button
+{
+    private bool _hover, _down;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Primary { get; init; }
+
+    public FlatButton()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Font = Theme.Body;
+        Padding = new Padding(10, 4, 10, 4);
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+    }
+
+    public override Size GetPreferredSize(Size proposed)
+    {
+        var text = TextRenderer.MeasureText(Text, Font);
+        var size = new Size(text.Width + Padding.Horizontal, text.Height + Padding.Vertical + LogicalToDeviceUnits(2));
+        return new Size(Math.Max(size.Width, MinimumSize.Width), Math.Max(size.Height, MinimumSize.Height));
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; base.OnMouseEnter(e); Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = _down = false; base.OnMouseLeave(e); Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e) { _down = e.Button == MouseButtons.Left; base.OnMouseDown(e); Invalidate(); }
+    protected override void OnMouseUp(MouseEventArgs e) { _down = false; base.OnMouseUp(e); Invalidate(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent is { } p && p.BackColor.A == 255 ? p.BackColor : SolidBehind());
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var back = !Enabled ? Color.FromArgb(236, 236, 232)
+            : Primary ? (_down ? Theme.AccentDown : _hover ? Theme.AccentHover : Theme.Accent)
+            : _down ? Color.FromArgb(222, 221, 216) : _hover ? Color.FromArgb(244, 243, 239) : Color.White;
+        using var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), LogicalToDeviceUnits(5));
+        using (var fill = new SolidBrush(back))
+            g.FillPath(fill, path);
+        if (!Primary || !Enabled)
+        {
+            using var pen = new Pen(Enabled ? Color.FromArgb(196, 195, 188) : Theme.Border);
+            g.DrawPath(pen, path);
+        }
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle, Enabled ? Theme.Ink : Color.FromArgb(150, 149, 144),
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        if (Focused && ShowFocusCues)
+        {
+            using var focus = new Pen(Theme.Ink, LogicalToDeviceUnits(1)) { DashStyle = DashStyle.Dot };
+            var inset = LogicalToDeviceUnits(3);
+            using var ring = Theme.Rounded(new RectangleF(inset, inset, Width - 2 * inset - 1, Height - 2 * inset - 1), LogicalToDeviceUnits(3));
+            g.DrawPath(focus, ring);
+        }
+    }
+
+    private Color SolidBehind()
+    {
+        for (var c = Parent; c != null; c = c.Parent)
+            if (c.BackColor.A == 255)
+                return c.BackColor;
+        return Theme.Window;
+    }
+}
+
+/// <summary>A slim rounded progress bar. Value runs 0-1000.</summary>
+internal sealed class SlimProgress : Control
+{
+    private int _value;
+
+    public SlimProgress()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Selectable, false);
+        Height = 10;
+        AccessibleRole = AccessibleRole.ProgressBar;
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Value
+    {
+        get => _value;
+        set
+        {
+            _value = Math.Clamp(value, 0, 1000);
+            AccessibleDescription = $"{_value / 10}%";
+            Invalidate();
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(Theme.Card);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        var full = new RectangleF(0, 0, Width - 1, Height - 1);
+        using (var track = Theme.Rounded(full, full.Height / 2))
+        using (var brush = new SolidBrush(Color.FromArgb(230, 229, 223)))
+            e.Graphics.FillPath(brush, track);
+        if (_value == 0)
+            return;
+        var width = Math.Max(full.Height, full.Width * _value / 1000f);
+        using var done = Theme.Rounded(new RectangleF(0, 0, width, full.Height), full.Height / 2);
+        using var accent = new SolidBrush(Theme.Accent);
+        using var edge = new Pen(Theme.AccentDown);
+        e.Graphics.FillPath(accent, done);
+        e.Graphics.DrawPath(edge, done);
+    }
+}

@@ -19,6 +19,32 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
+### 2026-12-20 (evening) - App detects MakeMKV-busy drives, Season drop-down (branch `feature/gui-makemkv-busy`, PR open, NOT merged)
+
+Worktree `ripdisc-gui-busy` (from origin/main 6b3c403). Done at the user's request; **nothing run on a real disc and the app window not seen with these changes.**
+
+**Busy drives (2026-12-16 NEXT SESSION item 5):** `BusyDrives.MakeMkvRips` / `MakeMkvRipDrive` / `MakeMkvBusyDrives` in RipDisc.Core; MainForm does one WMI query for cyanrip.exe and makemkvcon*. A drive named by a rip's log is "(busy ...)" and never read; if a rip's drive is unknown the other drives are not read ("not read - a MakeMKV rip is running, drive not known"); Start rip re-checks. Verified live against real rips (Meru D: + Million Dollar Baby G:, later Everest G:) in 70 ms. C# tests 121/121 (5 BusyDrivesTests use the real 2026-12-20 command lines and log lines).
+
+**Season drop-down (user request):** default 1; "0 (extras/specials)" goes to the series' `Season 0` folder; "None (no season folder)". The disc-label season hint still picks the season. Not seen on screen. PowerShell NOT changed: `rip-disc.ps1 -Series` without `-Season` still means no season folder; **user decision pending** whether it should default to Season 1 with `-Season 0` -> Season 0.
+
+**Other facts:**
+- User is considering renaming the app (ideas: "Jack the Ripper", "Slick Rip", "Rip Easy"); Slick Rip recommended (Jack the Ripper is a murderer's name and near the "John the Ripper" password cracker; Rip Easy reads like RIP). Availability NOT checked; undecided.
+- User wants the PowerShell console to look more like Windows. Options offered, none chosen: Windows Terminal RipDisc profile (recommended quick win), Windows pop-up dialogs for prompts, tidier console output, port more features into the app.
+- North Face (H:) rip at 19:37 hit "drive disconnected mid-rip" on attempt 1 (log `C:\Video\logs\North Face_disc1_20261220_193616.log`); outcome unknown.
+- Everest Beyond the Limit rip started 20:48 saving to `C:\Video\Everest Beyond the Limit\Season2\Disc1` while the screen earlier showed `-Season 1 -Disc 3 -StartEpisode 5`; user should confirm that was intended.
+- Two RipDiscGui.exe copies were running at 20:45/20:46 (origin of one unknown).
+- Worktrees: `ripdisc-gui-busy` (keep until the PR merges); `ripdisc-winforms` (branch fix/gui-audio-cd, remote gone, older build) still undecided. Remote branches from the 2026-12-20 cloud session still to delete: `feature/end-screen-share-with-friend`, `feature/publish-windows-app`, `docs/winforms-experimental`.
+
+### 2026-12-20 (evening) - NEXT SESSION items
+
+1. Real checks: open RipDiscGui.exe while a MakeMKV rip runs (its drive shows busy, not read; Start rip refuses it), and look at the Season drop-down (default 1, 0, None).
+2. Decide: should `rip-disc.ps1 -Series` default to Season 1 with `-Season 0` -> Season 0?
+3. Decide the app's name (Slick Rip recommended; check availability first).
+4. Console look: pick one of Windows Terminal profile / pop-up dialogs / tidier output / more features in the app.
+5. Confirm the Everest rip's Season 2 / Disc 1 folder was intended; check the North Face (H:) outcome.
+6. Decide on worktree `ripdisc-winforms` and the three leftover remote branches.
+7. Carry forward the 2026-12-16 and older NEXT SESSION lists unchanged (untracked `ripdisc-config.json.bak-20261029` still undecided: do not commit, delete or move).
+
 ### 2026-12-16 / 2026-12-20 - Share-with-a-friend email (#230), publish the Windows app (#234), app marked experimental (#235) (main = 54503c5)
 
 Cloud session (Linux container, no Windows, no drives). All three MERGED via sign-off comment + squash (REST API: `gh pr create`/`gh pr merge` are blocked there, GraphQL is refused). The remote branches `feature/end-screen-share-with-friend`, `feature/publish-windows-app` and `docs/winforms-experimental` could NOT be deleted from that session: delete them from GitHub.

@@ -12,3 +12,6 @@ ripdisc-config.json
 nul
 *.tmp
 *.log
+
+# Licence signing keys must never be committed
+*.pem
