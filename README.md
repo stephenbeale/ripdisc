@@ -471,12 +471,10 @@ any manifest row that points anywhere other than the Disc folder, the series-lev
   suggested start episode (TheDiscDB's first episode, else the next after earlier discs, else
   `-startEpisode`/1, flagged as a guess), and it shows the confirmation table and accepts it as planned.
   Both automatic choices are written to the log. `rip-disc.ps1` has no equivalent non-interactive flag.
-- **Known limitation: `-queue` / C# `-processQueue`** - a queued rip's encode and organize run in the C#
-  queue processor, which does not have any of this: no `S##-E##` renames, extras detection, TheDiscDB
-  lookup, `Season 0` folder, manifest or undo. It still writes series files straight into the Season
-  folder with the older `Title-S##-...` prefix naming. Porting it has been deferred; for now, rip series
-  discs without `-queue` to get this naming, or use the Windows app, which offers it when the queue
-  has finished.
+- **Known limitation: `-queue` / C# `-processQueue`** - a queued rip is encoded by the C# queue
+  processor, which leaves the files in `Season N\DiscN` with `Title-title_t00.mp4` names. Run
+  `rename-series.ps1` on the folder afterwards, or process the queue in the Windows app, which offers to
+  name the episodes when it has finished.
 
 Genre series (`-series` with `-documentary` etc.) keeps its own naming, described below.
 
