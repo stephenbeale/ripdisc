@@ -33,7 +33,7 @@ public class RipSessionControl : UserControl, ITabSession
     // Read when the rip ends, so it stays enabled and can be changed while one runs
     // Film file naming for the media server; saved to ripdisc-config.json (the scripts read it too)
     private readonly ComboBox _libraryStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
-    private readonly CheckBox _openWhenDone = new() { Text = "Open the folder when finished", AutoSize = true };
+    private readonly CheckBox _openWhenDone = new() { Text = "Open the finished files without asking", AutoSize = true };
 
     private readonly FlatButton _start = new() { Text = "Start rip", Primary = true, Font = Theme.Heading, MinimumSize = new Size(0, 40) };
     private readonly FlatButton _cancel = new() { Text = "Cancel", MinimumSize = new Size(84, 40), Enabled = false };
@@ -146,7 +146,7 @@ public class RipSessionControl : UserControl, ITabSession
         _start.Click += async (_, _) => await StartRipAsync();
         _processQueue.Click += async (_, _) => await ProcessQueueAsync();
         _cancel.Click += (_, _) => CancelRun();
-        _openWhenDone.Checked = saved.OpenFolderWhenDone;
+        _openWhenDone.Checked = saved.OpenWithoutAsking;
         _libraryStyle.Items.AddRange(new object[] { JellyfinChoice, PlexChoice });
         _libraryStyle.SelectedItem = _config.PlexStyle ? PlexChoice : JellyfinChoice;
         _tips.SetToolTip(_libraryStyle, "How a film's files are named. Plex does not recognise \"extras\" or \"-Feature\"; Jellyfin reads Plex's \"Other\" folder too. Series are named the same either way.");
@@ -164,10 +164,10 @@ public class RipSessionControl : UserControl, ITabSession
         Disposed += (_, _) => _previewTimer.Dispose();
         _previewTimer.Start();
         _openWhenDone.CheckedChanged += (_, _) =>
-            AppSettings.Update(AppSettings.DefaultPath, s => s.OpenFolderWhenDone = _openWhenDone.Checked);
+            AppSettings.Update(AppSettings.DefaultPath, s => s.OpenWithoutAsking = _openWhenDone.Checked);
         _saveDefaults.Click += (_, _) => SaveDefaults();
         _tips.SetToolTip(_saveDefaults, "Start new tabs with this disc drive, output drive and queue choice");
-        _tips.SetToolTip(_openWhenDone, "Off: asks whether to open the folder once the rip has finished");
+        _tips.SetToolTip(_openWhenDone, "Off: asks Yes or No when the rip has finished");
         _openLogs.Click += (_, _) => OpenFolder(_config.LogDirectory);
 
         AppendLog(_config.SourcePath != null
@@ -994,7 +994,7 @@ public class RipSessionControl : UserControl, ITabSession
                 return;
             RequestAttention();
             var what = _queueRun ? "The encode queue has finished." : $"\"{_title.Text.Trim()}\" has finished.";
-            var question = existing.Count == 1 ? "Open the folder now?" : $"Open the {existing.Count} folders now?";
+            var question = existing.Count == 1 ? "Open the finished files now?" : $"Open the {existing.Count} folders of finished files now?";
             var answer = MessageBox.Show(this,
                 string.Join(Environment.NewLine, new[] { what, "" }.Concat(existing).Concat(new[] { "", question })),
                 "RipDisc - finished", MessageBoxButtons.YesNo, MessageBoxIcon.Information);

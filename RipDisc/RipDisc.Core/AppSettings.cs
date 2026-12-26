@@ -11,7 +11,8 @@ public class AppSettings
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RipTools", "ripdiscgui-settings.json");
 
-    public bool OpenFolderWhenDone { get; set; } = true;
+    /// <summary>Open the finished files straight away. Off: ask Yes / No when a rip ends.</summary>
+    public bool OpenWithoutAsking { get; set; }
 
     /// <summary>"D:", or null to use ripdisc-config.json's defaultInputDrive.</summary>
     public string? DiscDrive { get; set; }
