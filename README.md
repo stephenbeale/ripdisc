@@ -24,7 +24,7 @@ This repository contains two implementations of the same disc ripping workflow:
 
 The PowerShell version is the primary implementation and has the most features. The C# version covers core ripping functionality but is behind on some newer features (see [Feature Parity](#feature-parity) below).
 
-> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no series episode naming, genre folders or resume).
+> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no genre folders or resume).
 
 ### Download the Windows app
 
@@ -475,7 +475,8 @@ any manifest row that points anywhere other than the Disc folder, the series-lev
   queue processor, which does not have any of this: no `S##-E##` renames, extras detection, TheDiscDB
   lookup, `Season 0` folder, manifest or undo. It still writes series files straight into the Season
   folder with the older `Title-S##-...` prefix naming. Porting it has been deferred; for now, rip series
-  discs without `-queue` to get this naming.
+  discs without `-queue` to get this naming, or use the Windows app, which offers it when the queue
+  has finished.
 
 Genre series (`-series` with `-documentary` etc.) keeps its own naming, described below.
 
@@ -707,7 +708,7 @@ The PowerShell scripts are the primary implementation. The C# version covers cor
 | Movie mode (Feature file + extras) | Yes | Yes |
 | Multi-disc concurrent ripping | Yes | Yes |
 | `-Bluray` output dir + forced subtitle scan | Yes | No |
-| `-Queue` / `-ProcessQueue` | Yes | Yes (queued series rips don't get episode naming - see TV series episode naming) |
+| `-Queue` / `-ProcessQueue` | Yes | Yes |
 | Window title management | Yes | Yes |
 | Session logging | Yes | Yes |
 | `-Documentary` flag | Yes | No |
@@ -717,11 +718,11 @@ The PowerShell scripts are the primary implementation. The C# version covers cor
 | Genre series (`-Documentary`/etc. combined with `-Series`) | Yes | No |
 | `-Extras` flag (direct output to extras dir) | Yes | No |
 | `-StartEpisode` parameter | Yes | No |
-| Episode naming (`S02-E01`), extras detection, rename manifest + undo | Yes | No |
+| Episode naming (`S02-E01`), extras detection, rename manifest + undo | Yes | Windows app (runs `rename-series.ps1`); not `RipDisc.exe` |
 | TheDiscDB disc lookup for series naming (`-NoDiscDb`) | Yes | No |
 | Composite mega-file detection | Yes | No |
 | Disc 1 temp dir isolation (`Disc1/`) | Yes | No |
-| Series per-disc encoding isolation | Yes | No |
+| Series per-disc encoding isolation | Yes | Yes |
 | Empty parent directory cleanup | Yes | No |
 | Eject retry with timeout popup | Yes | No |
 | Completion fanfare | Yes | No |

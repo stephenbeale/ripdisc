@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-26 - Windows App: Names the Episodes of a Series
+
+### Added
+- When a series disc is done, the Windows app shows what each file would be called (`Title-S01-E01.mp4`; extras and specials go to `Season 0`) and renames them when you agree. The first episode number can be changed, and files can be marked Episode, Extra or Special; the list updates each time. "Name the episodes when done" turns the offer off.
+- "Rename ripped episodes..." does the same for a series, season or disc folder ripped before.
+- The app runs the real `rename-series.ps1`, which is packed inside the exe, so the names, `rename-manifest.csv` and `undo-rename.ps1` are the same as from the scripts.
+- `rename-series.ps1 -PlanJson <file>` writes the plan as JSON; `-MarksJson <file>` takes exact file names to mark.
+
+### Changed
+- Series ripped by the C# app or `RipDisc.exe` go into a folder per disc (`Season 1\Disc1`), as `rip-disc.ps1` does. That keeps discs ripped side by side apart and lets episode numbers carry on from the disc before. A disc whose names were kept does not count towards the next disc: change the first episode number then.
+
 ## 2026-12-26 - Windows App: Asks to Open the Finished Files
 
 ### Changed
