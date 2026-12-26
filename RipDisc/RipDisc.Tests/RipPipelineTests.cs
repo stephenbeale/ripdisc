@@ -28,16 +28,17 @@ public sealed class RipPipelineTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
-    private RipPipeline CreatePipeline(RipOptions options, string? finalDir = null)
+    private RipPipeline CreatePipeline(RipOptions options, string? finalDir = null, Action? discFinished = null)
     {
         var paths = new RipPaths
         {
             DriveLetter = "D:",
             OutputDriveLetter = "X:",
             MakeMkvOutputDir = _temp.Combine("Video", options.Title),
-            FinalOutputDir = finalDir ?? _temp.Combine("Out", options.Title)
+            FinalOutputDir = finalDir ?? _temp.Combine("Out", options.Title),
+            ExtrasFolderName = LibraryNaming.ExtrasFolder(_config.PlexStyle)
         };
-        return new RipPipeline(options, _config, _ui, paths, _runner, _environment);
+        return new RipPipeline(options, _config, _ui, paths, _runner, _environment) { DiscFinished = discFinished };
     }
 
     [Fact]
@@ -57,6 +58,57 @@ public sealed class RipPipelineTests : IDisposable
     }
 
     [Fact]
+    public void PlexStyle_FullRun_NamesFilmAfterFolder_ExtrasInOther()
+    {
+        _config.LibraryStyle = "plex";
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var final = _temp.Combine("Out", "The Matrix (1999)");
+        var result = CreatePipeline(new RipOptions { Title = "The Matrix", Year = "1999" }, final).Run();
+
+        Assert.Equal(RipResult.Success, result);
+        Assert.Equal(5, new FileInfo(Path.Combine(final, "The Matrix (1999).mp4")).Length);
+        Assert.True(File.Exists(Path.Combine(final, "Other", "The Matrix (1999)-Extra01.mp4")));
+        Assert.False(Directory.Exists(Path.Combine(final, "extras")));
+    }
+
+    [Fact]
+    public void PlexStyle_Bluray_BesideDvd_KeepsBoth()
+    {
+        _ui.ConfirmAnswers.Enqueue(true); // start the rip
+        _ui.ConfirmAnswers.Enqueue(true); // add it beside the DVD version
+        _config.LibraryStyle = "plex";
+        var final = _temp.Combine("Out", "The Matrix (1999)");
+        Directory.CreateDirectory(final);
+        File.WriteAllText(Path.Combine(final, "The Matrix (1999).mp4"), "dvd");
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var result = CreatePipeline(new RipOptions { Title = "The Matrix", Year = "1999", Bluray = true }, final).Run();
+
+        Assert.Equal(RipResult.Success, result);
+        Assert.Equal(5, new FileInfo(Path.Combine(final, "The Matrix (1999) - BluRay.mp4")).Length);
+        Assert.Equal("dvd", File.ReadAllText(Path.Combine(final, "The Matrix (1999).mp4")));
+        Assert.False(File.Exists(Path.Combine(final, "Other", "The Matrix (1999).mp4")));
+    }
+
+    [Fact]
+    public void JellyfinStyle_Bluray_BesideDvd_KeepsBoth()
+    {
+        _ui.ConfirmAnswers.Enqueue(true); // start the rip
+        _ui.ConfirmAnswers.Enqueue(true); // add it beside the DVD version
+        var final = _temp.Combine("Out", "The Matrix");
+        Directory.CreateDirectory(final);
+        File.WriteAllText(Path.Combine(final, "The Matrix-Feature.mp4"), "dvd");
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var result = CreatePipeline(new RipOptions { Title = "The Matrix", Bluray = true }, final).Run();
+
+        Assert.Equal(RipResult.Success, result);
+        Assert.Equal(5, new FileInfo(Path.Combine(final, "The Matrix-Feature-BluRay.mp4")).Length);
+        Assert.Equal("dvd", File.ReadAllText(Path.Combine(final, "The Matrix-Feature.mp4")));
+    }
+
+    [Fact]
     public void Movie_FullRun_RenamesFeatureAndMovesExtras()
     {
         _runner.MkvFiles["title_t00.mkv"] = 1;  // small extra
@@ -73,8 +125,100 @@ public sealed class RipPipelineTests : IDisposable
         Assert.False(Directory.Exists(_temp.Combine("Video", "The Matrix")), "temp MKV folder should be removed");
         Assert.Equal(new[] { "D:" }, _environment.Ejected);
         Assert.Equal(new[] { final }, _environment.Opened);
+        Assert.Equal(final, pipeline.FolderToOpen);
         Assert.Contains("The Matrix - DONE", _ui.Statuses);
         Assert.True(File.Exists(pipeline.LogFilePath));
+    }
+
+    [Fact]
+    public void OpenFolderOff_ReportsTheFolderWithoutOpeningIt()
+    {
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var pipeline = CreatePipeline(new RipOptions { Title = "The Matrix", OpenFolderWhenDone = false });
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+
+        Assert.Empty(_environment.Opened);
+        Assert.Equal(_temp.Combine("Out", "The Matrix"), pipeline.FolderToOpen);
+    }
+
+    [Fact]
+    public void OpenFolderOff_FailedEncode_ReportsTheLeftoversWithoutOpeningThem()
+    {
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        _runner.HandBrakeExitCode = _ => 1;
+        var pipeline = CreatePipeline(new RipOptions { Title = "The Matrix", OpenFolderWhenDone = false });
+
+        Assert.Equal(RipResult.Failed, pipeline.Run());
+
+        Assert.Empty(_environment.Opened);
+        Assert.True(Directory.Exists(pipeline.FolderToOpen));
+    }
+
+    [Fact]
+    public void DiscFinished_ComesAfterTheEjectAndBeforeTheEncode()
+    {
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var seen = new List<(int Ejected, int Calls)>();
+        var pipeline = CreatePipeline(new RipOptions { Title = "The Matrix" }, discFinished: () => seen.Add((_environment.Ejected.Count, _runner.Calls.Count)));
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+
+        Assert.Equal(new[] { (1, 1) }, seen); // ejected, and only MakeMKV has run
+        Assert.Equal(2, _runner.Calls.Count);
+    }
+
+    // Little Big Man, 2026-12-21: the Blu-ray box was ticked and every subtitle was burned in
+    [Theory]
+    [InlineData(true, 5, true)]
+    [InlineData(false, 101, true)] // box not ticked, too big for a DVD: asks, Yes by default
+    [InlineData(false, 5, false)]
+    public void BlurayNeverSelectsAllSubtitles(bool ticked, long size, bool blurayMode)
+    {
+        _runner.MkvFiles["title_t01.mkv"] = size;
+        var pipeline = CreatePipeline(new RipOptions { Title = "Little Big Man", Bluray = ticked });
+        pipeline.DvdTitleLimitBytes = 100;
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+
+        var encode = _runner.Calls[1].Arguments;
+        Assert.Equal(blurayMode, encode.Contains("--subtitle scan --subtitle-burned "));
+        Assert.Equal(!blurayMode, encode.Contains("--all-subtitles --subtitle-burned=none"));
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(1, true)]
+    public void UntickedBluray_GoesToTheBlurayFolder(int disc, bool saysNo)
+    {
+        _runner.MkvFiles["title_t01.mkv"] = 101;
+        if (saysNo)
+        {
+            _ui.ConfirmAnswers.Enqueue(true);  // start the rip
+            _ui.ConfirmAnswers.Enqueue(false); // not a Blu-ray
+        }
+        var pipeline = CreatePipeline(new RipOptions { Title = "Little Big Man", Disc = disc }, _temp.Combine("Out", "DVDs", "Little Big Man"));
+        pipeline.DvdTitleLimitBytes = 100;
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+
+        var expected = _temp.Combine("Out", saysNo ? "DVDs" : "Bluray", "Little Big Man");
+        var other = _temp.Combine("Out", saysNo ? "Bluray" : "DVDs", "Little Big Man");
+        Assert.Equal(expected, pipeline.FinalOutputDir);
+        Assert.Single(Directory.GetFiles(expected, "*.mp4", SearchOption.AllDirectories));
+        Assert.False(Directory.Exists(other), "no empty folder left in the other library");
+    }
+
+    [Fact]
+    public void QueuedRip_HasNoFolderToOpen()
+    {
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        var pipeline = CreatePipeline(new RipOptions { Title = "The Matrix", Queue = true });
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+
+        Assert.Null(pipeline.FolderToOpen);
     }
 
     [Fact]
@@ -175,7 +319,7 @@ public sealed class RipPipelineTests : IDisposable
         var handBrakeCalls = _runner.Calls.Where(c => c.FileName == "HandBrakeCLI.exe").ToList();
         Assert.Equal(2, handBrakeCalls.Count);
         Assert.Contains("--subtitle scan --subtitle-burned", handBrakeCalls[0].Arguments);
-        Assert.DoesNotContain("--subtitle", handBrakeCalls[1].Arguments);
+        Assert.Contains("--subtitle none", handBrakeCalls[1].Arguments);
     }
 
     [Fact]

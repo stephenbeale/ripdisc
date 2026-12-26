@@ -3,6 +3,10 @@ namespace RipDisc.Core;
 public class RipOptions
 {
     public string Title { get; set; } = string.Empty;
+
+    /// <summary>A film's year, for a "Title (Year)" folder. Empty means none given; not used for a series.</summary>
+    public string Year { get; set; } = string.Empty;
+
     public bool Series { get; set; }
     public int Season { get; set; }
 
@@ -26,6 +30,12 @@ public class RipOptions
 
     public bool Queue { get; set; }
     public bool Bluray { get; set; }
+
+    /// <summary>
+    /// Open the folder in Explorer when the run ends. The Windows app turns this off and
+    /// opens <see cref="RipPipeline.FolderToOpen"/> itself, so its tick box can be changed mid-rip.
+    /// </summary>
+    public bool OpenFolderWhenDone { get; set; } = true;
 }
 
 public static class DriveLetter

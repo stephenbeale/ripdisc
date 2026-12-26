@@ -1,117 +1,131 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace RipDisc.Core;
 
-/// <summary>A title found online, e.g. How Green Was My Valley (1941), Movie, tt0033729.</summary>
-public sealed record TitleSuggestion(string Title, string Year, string Kind, string ImdbId, string Cast)
+/// <summary>One suggested title. <see cref="Year"/> is empty when IMDb has none.</summary>
+public sealed record TitleCandidate(string Title, string Year, string Kind, bool IsSeries, bool IsFeatureFilm, string Cast, string ImdbId)
 {
-    public bool IsTv => Kind.StartsWith("TV series", StringComparison.Ordinal) || Kind.StartsWith("TV mini", StringComparison.Ordinal);
-
-    /// <summary>The folder-safe title with its year: "How Green Was My Valley (1941)".</summary>
-    public string FolderTitle => FolderName.Clean(Year.Length > 0 ? $"{Title} ({Year})" : Title);
-
     public override string ToString() =>
-        $"{Title}{(Year.Length > 0 ? $" ({Year})" : "")}{(Kind.Length > 0 ? $"  [{Kind}]" : "")}{(Cast.Length > 0 ? $"  with {Cast}" : "")}";
+        Title + (Year.Length > 0 ? $" ({Year})" : "") + (IsFeatureFilm || Kind.Length == 0 ? "" : $" [{Kind}]")
+        + (Cast.Length > 0 ? $" - {Cast}" : "");
 }
 
 /// <summary>
-/// Title suggestions from IMDb's search-box feed (v2.sg.media-imdb.com): no key, gives year,
-/// kind, IMDb id and cast. It is unofficial and undocumented, so every failure just means no
-/// suggestions. Same rules as rip-disc.ps1 (Get-ImdbTitleCandidates): music videos, games,
-/// podcasts and single episodes are dropped, and a search with no hits is tried once more with
-/// fewer words ("How Green Valley" from a disc label -> "How Green").
+/// Title and year suggestions from IMDb's search-box feed, the source rip-disc.ps1 uses
+/// (Get-ImdbTitleCandidates). No key needed, but unofficial: any failure means no suggestions.
 /// </summary>
-public static class TitleLookup
+public class TitleLookup
 {
-    private static readonly Dictionary<string, string> Kinds = new()
-    {
-        ["movie"] = "Movie", ["short"] = "Short", ["tvSeries"] = "TV series", ["tvMiniSeries"] = "TV mini-series",
-        ["tvMovie"] = "TV movie", ["tvSpecial"] = "TV special", ["tvShort"] = "TV short", ["video"] = "Direct-to-video"
-    };
-    private static readonly HashSet<string> Dropped = new() { "musicVideo", "videoGame", "podcastSeries", "podcastEpisode", "tvEpisode" };
+    private const int MaxResults = 12;
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private readonly Func<string, CancellationToken, Task<string>> _fetch;
 
-    public static string SearchUrl(string query)
+    public TitleLookup() : this((url, token) => Http.GetStringAsync(url, token)) { }
+
+    internal TitleLookup(Func<string, CancellationToken, Task<string>> fetch) => _fetch = fetch;
+
+    /// <summary>
+    /// Suggestions, same-name feature films first. Disc labels have no apostrophes and IMDb
+    /// does not match "new years eve" to "New Year's Eve", so without a same-name film the
+    /// search is repeated with one put in. Throws HttpRequestException when IMDb cannot be reached.
+    /// </summary>
+    public async Task<IReadOnlyList<TitleCandidate>> SearchAsync(string title, CancellationToken token = default)
     {
-        var q = Normalise(query);
-        var first = q.Length > 0 && char.IsLetterOrDigit(q[0]) && q[0] < 128 ? q[0] : 'x';
-        return $"https://v2.sg.media-imdb.com/suggestion/{first}/{Uri.EscapeDataString(q)}.json";
+        var query = Regex.Replace(title.ToLowerInvariant(), @"\s+", " ").Trim();
+        if (query.Length == 0)
+            return Array.Empty<TitleCandidate>();
+
+        var found = new List<TitleCandidate>(await FetchAsync(query, token));
+        if (!found.Any(c => IsSameFilm(c, title)))
+        {
+            foreach (var variant in ApostropheVariants(query))
+                found.AddRange(await FetchAsync(variant, token));
+        }
+        // Leftover label codes ("michael collins b 16x9lb pal 1") match nothing: try the leading words
+        if (found.Count == 0 && LeadingWords(query) is { } shorter)
+            found.AddRange(await FetchAsync(shorter, token));
+
+        return found.DistinctBy(c => c.ImdbId).OrderByDescending(c => IsSameFilm(c, title)).Take(MaxResults).ToList();
     }
 
-    public static async Task<IReadOnlyList<TitleSuggestion>> SearchAsync(HttpClient client, string query, int max = 8,
-        CancellationToken cancellationToken = default)
+    /// <summary>A feature film with a year and the same name, ignoring case, punctuation and a leading "the".</summary>
+    public static bool IsSameFilm(TitleCandidate candidate, string title) =>
+        candidate.IsFeatureFilm && candidate.Year.Length > 0 && Key(candidate.Title) == Key(title);
+
+    private static string Key(string title)
     {
-        var q = Normalise(query);
-        if (q.Length == 0)
-            return Array.Empty<TitleSuggestion>();
-        var hits = await FetchAsync(client, q, max, cancellationToken);
-        if (hits.Count == 0 && ShorterQuery(q) is { } shorter)
-            hits = await FetchAsync(client, shorter, max, cancellationToken);
-        return hits;
+        var words = Regex.Replace(title.ToLowerInvariant().Replace("&", " and "), @"['\u2019]", "");
+        words = Regex.Replace(words, @"[^\p{L}\p{Nd}]+", " ").Trim();
+        return Regex.Replace(words, @"^the\s+", "").Replace(" ", "");
     }
 
-    /// <summary>The leading words, up to the first lone letter or word with a digit (else all but the last), at least two.</summary>
-    public static string? ShorterQuery(string query)
+    private async Task<IReadOnlyList<TitleCandidate>> FetchAsync(string query, CancellationToken token)
     {
-        var words = Normalise(query).Split(' ');
+        var first = char.IsAsciiLetterOrDigit(query[0]) ? query[0] : 'x';
+        var json = await _fetch($"https://v2.sg.media-imdb.com/suggestion/{first}/{Uri.EscapeDataString(query)}.json", token);
+        return Parse(json);
+    }
+
+    internal static IEnumerable<string> ApostropheVariants(string query)
+    {
+        var words = query.Split(' ');
+        for (int i = 0, made = 0; i < words.Length - 1 && made < 2; i++)
+        {
+            if (!Regex.IsMatch(words[i], @"^\p{L}{2,}[^\W\d_s]s$"))
+                continue;
+            made++;
+            yield return string.Join(' ', words.Select((w, n) => n == i ? w[..^1] + "'s" : w));
+        }
+    }
+
+    internal static string? LeadingWords(string query)
+    {
+        var words = query.Split(' ');
         if (words.Length < 3)
             return null;
-        var keep = words.Length - 1;
-        for (var i = 2; i < words.Length; i++)
-        {
-            if (words[i].Length == 1 && char.IsLetter(words[i][0]) || words[i].Any(char.IsDigit))
-            {
-                keep = i;
-                break;
-            }
-        }
-        return string.Join(' ', words.Take(keep));
+        var stop = Array.FindIndex(words, 2, w => Regex.IsMatch(w, @"^[a-z]$|\d"));
+        return string.Join(' ', words.Take(stop > 0 ? stop : words.Length - 1));
     }
 
-    public static IReadOnlyList<TitleSuggestion> Parse(string json, int max = 8)
+    internal static IReadOnlyList<TitleCandidate> Parse(string json)
     {
-        var result = new List<TitleSuggestion>();
+        var result = new List<TitleCandidate>();
         try
         {
             using var doc = JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("d", out var d) || d.ValueKind != JsonValueKind.Array)
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("d", out var hits) || hits.ValueKind != JsonValueKind.Array)
                 return result;
-            foreach (var e in d.EnumerateArray())
+            foreach (var hit in hits.EnumerateArray().Where(h => h.ValueKind == JsonValueKind.Object))
             {
-                var id = Str(e, "id");
-                var title = Str(e, "l");
-                var qid = Str(e, "qid");
-                if (!id.StartsWith("tt") || title.Length == 0 || Dropped.Contains(qid))
+                string Text(string name) => hit.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+                var id = Text("id");
+                var name = Text("l");
+                var type = Text("qid");
+                if (!Regex.IsMatch(id, @"^tt\d+$") || name.Length == 0 ||
+                    type is "musicVideo" or "videoGame" or "podcastSeries" or "podcastEpisode" or "tvEpisode")
                     continue;
-                var year = e.TryGetProperty("y", out var y) && y.ValueKind == JsonValueKind.Number ? y.GetInt32().ToString() : "";
-                var kind = Kinds.TryGetValue(qid, out var k) ? k : Str(e, "q");
-                var cast = Str(e, "s");
-                if (cast.Length > 60)
-                    cast = cast[..57].TrimEnd(' ', ',') + "...";
-                result.Add(new TitleSuggestion(title, year, kind, id, cast));
-                if (result.Count >= max)
-                    break;
+                var year = hit.TryGetProperty("y", out var y) && y.TryGetInt32Safe(out var number) ? number.ToString() : "";
+                var kind = type switch
+                {
+                    "movie" => "Movie", "short" => "Short", "tvSeries" => "TV series", "tvMiniSeries" => "TV mini-series",
+                    "tvMovie" => "TV movie", "tvSpecial" => "TV special", "tvShort" => "TV short", "video" => "Direct-to-video",
+                    _ => Text("q")
+                };
+                result.Add(new TitleCandidate(name, year, kind, type is "tvSeries" or "tvMiniSeries", type == "movie", Text("s"), id));
             }
         }
         catch (JsonException) { }
         return result;
     }
+}
 
-    private static async Task<IReadOnlyList<TitleSuggestion>> FetchAsync(HttpClient client, string q, int max, CancellationToken token)
+internal static class JsonNumbers
+{
+    public static bool TryGetInt32Safe(this JsonElement element, out int value)
     {
-        try
-        {
-            var json = await client.GetStringAsync(SearchUrl(q), token);
-            return Parse(json, max);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !token.IsCancellationRequested)
-        {
-            return Array.Empty<TitleSuggestion>();
-        }
+        value = 0;
+        return element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out value);
     }
-
-    private static string Str(JsonElement e, string name) =>
-        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-
-    private static string Normalise(string? query) =>
-        string.Join(' ', (query ?? "").ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
 }

@@ -58,6 +58,19 @@ public class RunClaims
             _claims.Remove(owner);
     }
 
+    /// <summary>
+    /// Frees the drive once the disc is ripped and ejected, while the encode carries on. The
+    /// title stays claimed: its folders are still in use.
+    /// </summary>
+    public void ReleaseDrive(object owner)
+    {
+        lock (_lock)
+        {
+            if (_claims.TryGetValue(owner, out var claim))
+                _claims[owner] = claim with { Drive = null };
+        }
+    }
+
     /// <summary>Drives claimed by jobs other than <paramref name="except"/>.</summary>
     public IReadOnlyList<string> DrivesInUse(object? except = null)
     {

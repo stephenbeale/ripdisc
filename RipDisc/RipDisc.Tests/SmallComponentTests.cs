@@ -323,7 +323,7 @@ public class RipTimeHistoryTests
     }
 }
 
-public class SaveDefaultOutputDriveTests
+public class SaveSettingsTests
 {
     [Fact]
     public void ChangesOnlyThatSetting_AndLoadsBack()
@@ -335,7 +335,7 @@ public class SaveDefaultOutputDriveTests
         {
             File.WriteAllText(path, "{\n  \"tempRoot\": \"C:\\\\Video\",\n  \"DefaultOutputDrive\": \"E:\",\n  \"tmdbApiKey\": \"abc\",\n}");
             var config = RipConfig.Load(path);
-            config.SaveDefaultOutputDrive("F:");
+            Assert.True(config.SaveSettings(("defaultOutputDrive", "F:")));
 
             var reloaded = RipConfig.Load(path);
             Assert.Equal("F:", reloaded.DefaultOutputDrive);
@@ -345,6 +345,19 @@ public class SaveDefaultOutputDriveTests
             Assert.False(File.Exists(path + ".saving"));
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void NoConfigYet_StartsOne_AndABrokenOneIsLeftAlone()
+    {
+        using var temp = new TempDir();
+        var path = temp.Combine("RipTools", RipConfig.FileName);
+        Assert.True(new RipConfig().SaveSettings(path, ("tempRoot", @"E:\Temp")));
+        Assert.Equal(@"E:\Temp", RipConfig.Load(path).TempRoot);
+
+        File.WriteAllText(path, "{ broken");
+        Assert.False(new RipConfig().SaveSettings(path, ("tempRoot", "X")));
+        Assert.Equal("{ broken", File.ReadAllText(path));
     }
 }
 

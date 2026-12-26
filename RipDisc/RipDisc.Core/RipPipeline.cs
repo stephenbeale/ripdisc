@@ -19,6 +19,8 @@ public class RipPipeline
     // 4-hour safety-net timeout: generous enough to never interrupt any realistic rip (even
     // a large Blu-ray box set), but bounded enough to eventually recover from a genuinely
     // stuck MakeMKV process instead of hanging forever with no recourse.
+    // A dual-layer DVD holds 8.5 GB, so a bigger title came from a Blu-ray
+
     private static readonly TimeSpan MakeMkvTimeout = TimeSpan.FromHours(4);
 
     private readonly RipOptions _options;
@@ -44,8 +46,8 @@ public class RipPipeline
     internal long DvdTitleLimitBytes { get; set; } = 9_126_805_504;
 
     private string _makemkvOutputDir;
-    private readonly string _finalOutputDir;
-    private readonly string _extrasDir;
+    private string _finalOutputDir;
+    private string _extrasDir;
     private readonly string _driveLetter;
     private readonly string _outputDriveLetter;
     private readonly string _windowTitle;
@@ -91,6 +93,15 @@ public class RipPipeline
 
     public string MakeMkvOutputDir => _makemkvOutputDir;
     public string FinalOutputDir => _finalOutputDir;
+
+    /// <summary>Called on the pipeline's thread once the disc is ripped and ejected: the drive is free again.</summary>
+    public Action? DiscFinished { get; init; }
+
+    /// <summary>
+    /// The folder worth looking at once the run has ended: the finished files, or after a
+    /// failure the leftovers. Null when there is none (a queued rip, nothing made yet).
+    /// </summary>
+    public string? FolderToOpen { get; private set; }
     public string LogFilePath => _logger.LogFilePath;
 
     public RipResult Run(CancellationToken cancellationToken = default)
@@ -105,14 +116,14 @@ public class RipPipeline
             _ui.SetStatus(_windowTitle);
             ShowHeader();
 
-            // Ensure extras directory exists for non-main feature discs
-            EnsureExtrasDirectoryForNonMainDisc();
-
             if (!Step1_MakeMKVRip())
                 return RipResult.Cancelled;
 
             // Before the queue entry is written, so a queued job carries the corrected flag
             CheckForUnmarkedBluray();
+
+            if (!_options.Queue)
+                EnsureExtrasDirectoryForNonMainDisc();
 
             if (_options.Queue)
             {
@@ -206,6 +217,7 @@ public class RipPipeline
         var count = queue.Append(new QueueEntry
         {
             Title = _options.Title,
+            Year = _options.Year,
             Series = _options.Series,
             Season = _options.Season,
             SpecialsSeason = _options.SpecialsSeason,
@@ -491,6 +503,7 @@ public class RipPipeline
         _environment.EjectDrive(_driveLetter);
         _ui.Write("Disc ejected successfully", MessageKind.Success);
         _logger.Log($"Disc ejected from drive {_driveLetter}");
+        DiscFinished?.Invoke();
         return true;
     }
 
@@ -699,12 +712,30 @@ public class RipPipeline
             _options.Bluray = true;
             _ui.Write("Blu-ray handling switched on for this rip.", MessageKind.Success);
             _logger.Log("Switched to Blu-ray handling (size check)");
+            MoveTargetToBlurayLibrary();
         }
         else
         {
             _ui.Write("Carrying on in DVD mode - subtitles will be burned in.", MessageKind.Warning);
             _logger.Log("Stayed in DVD mode at the user's choice despite the size check");
         }
+    }
+
+    /// <summary>
+    /// The folder was worked out as a DVD's before the disc said otherwise: a film goes to
+    /// "Bluray" instead of "DVDs", under the same folder name. Nothing is encoded yet.
+    /// </summary>
+    private void MoveTargetToBlurayLibrary()
+    {
+        var library = Path.GetDirectoryName(_finalOutputDir);
+        if (_options.Series || library == null ||
+            !Path.GetFileName(library).Equals(MovieFolder.Library(bluray: false), StringComparison.OrdinalIgnoreCase))
+            return;
+        var extrasName = Path.GetFileName(_extrasDir);
+        _finalOutputDir = Path.Combine(Path.GetDirectoryName(library)!, MovieFolder.Library(bluray: true), Path.GetFileName(_finalOutputDir));
+        _extrasDir = Path.Combine(_finalOutputDir, extrasName);
+        _ui.Write($"The film goes to {_finalOutputDir}", MessageKind.Info);
+        _logger.Log($"Final Output changed to the Blu-ray folder: {_finalOutputDir}");
     }
 
     /// <summary>
@@ -813,7 +844,7 @@ public class RipPipeline
             _ui.Write("\nBluray subtitle encoding failed - retrying without subtitles...", MessageKind.Warning);
             _logger.Log($"Bluray subtitle encoding failed for {mkvName} - retrying without subtitles");
 
-            var argsNoSubs = baseArgs + "--verbose=1";
+            var argsNoSubs = baseArgs + "--subtitle none --verbose=1";
             (exitCode, _) = _runner.Run(_config.HandBrakePath, argsNoSubs, Step2Label,
                 _ui.WriteProcessOutput, cancellationToken: _cancellationToken);
         }
@@ -919,7 +950,7 @@ public class RipPipeline
     }
 
     // -Bluray rips get "-Feature-BluRay" so Jellyfin can tell the Blu-ray version apart.
-    private string FeatureSuffix => _options.Bluray ? "-Feature-BluRay" : "-Feature";
+    private string FeatureSuffix => LibraryNaming.FeatureSuffix(_config.PlexStyle, _options.Bluray);
 
     private static readonly string[] VideoExtensions = { ".mp4", ".m4v", ".avi", ".mkv", ".mov", ".wmv" };
 
@@ -986,10 +1017,19 @@ public class RipPipeline
     private void Step4_OpenDirectory()
     {
         _stepTracker.SetCurrentStep(4);
-        _logger.Log("STEP 4/4: Opening directory...");
-        _ui.Write("\n[STEP 4/4] Opening film directory...", MessageKind.Success);
-        _ui.Write($"Opening: {_finalOutputDir}", MessageKind.Warning);
-        _environment.OpenDirectory(_finalOutputDir);
+        FolderToOpen = _finalOutputDir;
+        if (_options.OpenFolderWhenDone)
+        {
+            _logger.Log("STEP 4/4: Opening directory...");
+            _ui.Write("\n[STEP 4/4] Opening film directory...", MessageKind.Success);
+            _ui.Write($"Opening: {_finalOutputDir}", MessageKind.Warning);
+            _environment.OpenDirectory(_finalOutputDir);
+        }
+        else
+        {
+            _logger.Log("STEP 4/4: Files ready (folder not opened by the pipeline)");
+            _ui.Write("\n[STEP 4/4] Files ready", MessageKind.Success);
+        }
         _stepTracker.CompleteCurrentStep();
     }
 
@@ -1118,10 +1158,12 @@ public class RipPipeline
         if (directoryToOpen != null)
         {
             _ui.Write("");
-            _ui.Write("--- OPENING DIRECTORY ---", MessageKind.Header);
-            _ui.Write($"Opening: {directoryToOpen}", MessageKind.Warning);
+            FolderToOpen = directoryToOpen;
+            _ui.Write(_options.OpenFolderWhenDone ? "--- OPENING DIRECTORY ---" : "--- LEFTOVER FILES ---", MessageKind.Header);
+            _ui.Write($"{(_options.OpenFolderWhenDone ? "Opening" : "Folder")}: {directoryToOpen}", MessageKind.Warning);
             _ui.Write("(This is where leftover/partial files may be located)", MessageKind.Detail);
-            _environment.OpenDirectory(directoryToOpen);
+            if (_options.OpenFolderWhenDone)
+                _environment.OpenDirectory(directoryToOpen);
         }
 
         _ui.Write($"\nLog file: {_logger.LogFilePath}", MessageKind.Warning);

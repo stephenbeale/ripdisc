@@ -5,6 +5,7 @@ namespace RipDisc.Core;
 public class QueueEntry
 {
     public string Title { get; set; } = string.Empty;
+    public string? Year { get; set; }
     public bool Series { get; set; }
     public int Season { get; set; }
     public bool SpecialsSeason { get; set; }

@@ -13,6 +13,8 @@ internal interface ITabSession
     event EventHandler? CaptionChanged;
     event EventHandler? RunningChanged;
     event EventHandler? AttentionNeeded;
+    /// <summary>The disc is done with, though the tab still works on its files.</summary>
+    event EventHandler? DriveFreed;
 }
 
 /// <summary>A DVD tab found a music CD and the user chose a Music tab for it.</summary>

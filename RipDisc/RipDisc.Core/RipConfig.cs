@@ -39,6 +39,28 @@ public class RipConfig
     public Dictionary<string, string> DriveLabels { get; set; } = new();
     public string TmdbApiKey { get; set; } = string.Empty;
 
+    /// <summary>"title" or "title-year": whether film folders carry the year (setup.ps1).</summary>
+    public string MovieFolderNaming { get; set; } = "title";
+
+    /// <summary>"jellyfin" (default) or "plex": how a film's files are named (<see cref="LibraryNaming"/>).</summary>
+    public string LibraryStyle { get; set; } = LibraryNaming.Jellyfin;
+
+    [JsonIgnore]
+    public bool PlexStyle => string.Equals(LibraryStyle, LibraryNaming.Plex, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Saves libraryStyle (the PowerShell scripts read the same setting). False when it cannot be written.</summary>
+    public bool SaveLibraryStyle(string style)
+    {
+        LibraryStyle = style;
+        return SaveSettings(("libraryStyle", style));
+    }
+
+    /// <summary>False when the user chose never to be asked for a year.</summary>
+    public bool? AskFolderYear { get; set; }
+
+    [JsonIgnore]
+    public bool AskForYear => AskFolderYear != false && string.Equals(MovieFolderNaming, "title-year", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The config file that was loaded, or null if defaults were used.</summary>
     [JsonIgnore]
     public string? SourcePath { get; private set; }
@@ -61,7 +83,7 @@ public class RipConfig
     /// </summary>
     public static RipConfig Load(string? explicitPath = null)
     {
-        var path = explicitPath ?? FindConfigFile(AppContext.BaseDirectory);
+        var path = explicitPath ?? FindConfigFile(AppContext.BaseDirectory) ?? UserConfigPath;
 
         RipConfig config;
         if (path != null && File.Exists(path))
@@ -92,26 +114,50 @@ public class RipConfig
     }
 
     /// <summary>
-    /// Saves a new default output drive into the config file this config came from (or a new
-    /// one beside the app), changing only that setting. Other settings keep their values.
+    /// Where a downloaded app keeps its config when there is none beside it: its own folder may
+    /// be read-only (Program Files) or temporary (Downloads).
     /// </summary>
-    public void SaveDefaultOutputDrive(string driveLetter)
+    public static string UserConfigPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RipTools", FileName);
+
+    /// <summary>
+    /// Changes some settings in the config file that was loaded, keeping every other key, or
+    /// starts one at <paramref name="newFile"/> (default <see cref="UserConfigPath"/>). False
+    /// when the file cannot be read or written; it is then left as it was.
+    /// </summary>
+    public bool SaveSettings(params (string Key, string Value)[] settings) => SaveSettings(UserConfigPath, settings);
+
+    internal bool SaveSettings(string newFile, params (string Key, string Value)[] settings)
     {
-        var path = SourcePath ?? Path.Combine(AppContext.BaseDirectory, FileName);
-        var root = File.Exists(path)
-            ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path), null,
-                new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as System.Text.Json.Nodes.JsonObject
-            : null;
-        root ??= new System.Text.Json.Nodes.JsonObject();
-        foreach (var key in root.Select(p => p.Key).Where(k => k.Equals("defaultOutputDrive", StringComparison.OrdinalIgnoreCase)).ToList())
-            root.Remove(key);
-        root["defaultOutputDrive"] = driveLetter;
-        // Write to a temp file first, so a failed write never leaves a half-written config
-        var temp = path + ".saving";
-        File.WriteAllText(temp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(temp, path, overwrite: true);
-        DefaultOutputDrive = driveLetter;
-        SourcePath = path;
+        var path = SourcePath ?? newFile;
+        try
+        {
+            var root = new System.Text.Json.Nodes.JsonObject();
+            if (File.Exists(path))
+            {
+                if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path), null,
+                        new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) is not System.Text.Json.Nodes.JsonObject existing)
+                    return false;
+                root = existing;
+            }
+            foreach (var (key, value) in settings)
+            {
+                foreach (var old in root.Select(p => p.Key).Where(k => k.Equals(key, StringComparison.OrdinalIgnoreCase)).ToList())
+                    root.Remove(old);
+                root[key] = value;
+            }
+            // Write to a temp file first, so a failed write never leaves a half-written config
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + ".saving";
+            File.WriteAllText(temp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, path, overwrite: true);
+            SourcePath = path;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
     }
 
     internal static RipConfig Parse(string json)

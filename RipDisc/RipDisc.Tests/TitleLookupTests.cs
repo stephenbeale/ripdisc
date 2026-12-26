@@ -1,71 +1,93 @@
-using System.Net;
 using RipDisc.Core;
-using Xunit;
 
 namespace RipDisc.Tests;
 
 public class TitleLookupTests
 {
-    private const string Valley = "{\"d\":[" +
-        "{\"id\":\"tt0033729\",\"l\":\"How Green Was My Valley\",\"q\":\"feature\",\"qid\":\"movie\",\"y\":1941,\"s\":\"Walter Pidgeon, Maureen O'Hara\"}," +
-        "{\"id\":\"tt0075520\",\"l\":\"How Green Was My Valley\",\"qid\":\"tvMiniSeries\",\"y\":1975,\"s\":\"Stanley Baker\"}," +
-        "{\"id\":\"tt9999999\",\"l\":\"Some Song\",\"qid\":\"musicVideo\",\"y\":2001}," +
-        "{\"id\":\"nm0000001\",\"l\":\"A Person\"}]}";
+    private static string Hit(string id, string title, string type, int year) =>
+        $"{{\"id\":\"{id}\",\"l\":\"{title}\",\"qid\":\"{type}\",\"y\":{year},\"s\":\"Someone\"}}";
+    private static string Reply(params string[] hits) => $"{{\"d\":[{string.Join(",", hits)}]}}";
 
-    private sealed class FakeHandler : HttpMessageHandler
+    [Fact]
+    public async Task LabelWithoutApostrophe_FindsTheFilm_AndPutsItFirst()
     {
-        public List<string> Urls { get; } = new();
-        public Func<string, string> Answer { get; init; } = _ => "{\"d\":[]}";
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        var urls = new List<string>();
+        var lookup = new TitleLookup((url, _) =>
         {
-            Urls.Add(request.RequestUri!.AbsoluteUri);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Answer(request.RequestUri!.AbsoluteUri)) });
-        }
+            urls.Add(url);
+            return Task.FromResult(url.Contains("%27")
+                ? Reply(Hit("tt1", "New Years Eve", "short", 2020), Hit("tt2", "New Year's Eve", "movie", 2011))
+                : Reply(Hit("tt1", "New Years Eve", "short", 2020)));
+        });
+
+        var found = await lookup.SearchAsync("New Years Eve");
+
+        Assert.Equal(2, urls.Count);
+        Assert.Equal("New Year's Eve (2011) - Someone", found[0].ToString());
+        Assert.True(TitleLookup.IsSameFilm(found[0], "New Years Eve"));
+        Assert.Equal(2, found.Count);
     }
 
     [Fact]
-    public void Parse_KeepsTitles_DropsMusicVideosAndPeople()
+    public async Task FilmFoundFirstTime_SearchesOnce()
     {
-        var hits = TitleLookup.Parse(Valley);
-        Assert.Equal(2, hits.Count);
-        Assert.Equal("How Green Was My Valley (1941)", hits[0].FolderTitle);
-        Assert.Equal("Movie", hits[0].Kind);
-        Assert.False(hits[0].IsTv);
-        Assert.True(hits[1].IsTv);
-        Assert.Contains("Walter Pidgeon", hits[0].ToString());
+        var calls = 0;
+        var lookup = new TitleLookup((_, _) => { calls++; return Task.FromResult(Reply(Hit("tt1", "Little Big Man", "movie", 1970))); });
+        Assert.Equal("1970", (await lookup.SearchAsync("Little Big Man"))[0].Year);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task SameNameShortOrSeries_IsNotTheSameFilm()
+    {
+        var lookup = new TitleLookup((_, _) => Task.FromResult(Reply(Hit("tt1", "Slow Dance", "tvSeries", 2005), Hit("tt2", "Slow Dance", "short", 2014))));
+        var found = await lookup.SearchAsync("Slow Dance");
+        Assert.DoesNotContain(found, c => TitleLookup.IsSameFilm(c, "Slow Dance"));
+        Assert.True(found[0].IsSeries);
     }
 
     [Theory]
-    [InlineData("how green valley", "how green")]
-    [InlineData("michael collins b 16x9lb pal 1", "michael collins")]
-    [InlineData("two words", null)]
-    public void ShorterQuery(string q, string? expected) => Assert.Equal(expected, TitleLookup.ShorterQuery(q));
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("{\"d\":[{\"id\":\"nm1\",\"l\":\"A Person\"},{\"id\":\"tt1\",\"l\":\"Game\",\"qid\":\"videoGame\"},7]}")]
+    public void Parse_IgnoresWhatIsNotATitle(string json) => Assert.Empty(TitleLookup.Parse(json));
 
     [Fact]
-    public async Task Search_NoHits_TriesFewerWords()
+    public void LeadingWords_StopsAtLabelCodes() =>
+        Assert.Equal("michael collins", TitleLookup.LeadingWords("michael collins b 16x9lb pal 1"));
+}
+
+public class MovieFolderTests
+{
+    [Theory]
+    [InlineData("Heat", "1995", "Heat (1995)")]
+    [InlineData("Heat", "", "Heat")]
+    [InlineData("Heat (1995)", "1995", "Heat (1995)")]
+    [InlineData("Michael Collins (1996)-extras", "1996", "Michael Collins (1996)-extras")]
+    public void Name_AddsTheYearOnce(string title, string year, string expected) => Assert.Equal(expected, MovieFolder.Name(title, year));
+
+    [Fact]
+    public void FindExisting_OnlyWhenThereIsExactlyOne()
     {
-        // The disc label lost "Was My": the full search finds nothing, the shorter one does
-        var handler = new FakeHandler { Answer = url => url.Contains("how%20green%20valley") ? "{\"d\":[]}" : Valley };
-        var hits = await TitleLookup.SearchAsync(new HttpClient(handler), "How Green Valley");
-        Assert.Equal(2, handler.Urls.Count);
-        Assert.EndsWith("/h/how%20green.json", handler.Urls[1]);
-        Assert.Equal("How Green Was My Valley", hits[0].Title);
+        using var temp = new TempDir();
+        Assert.Null(MovieFolder.FindExisting(temp.Path, "Scarface"));
+        Directory.CreateDirectory(temp.Combine("Scarface (1932)"));
+        Directory.CreateDirectory(temp.Combine("Scarface Returns (1999)"));
+        Assert.Equal("Scarface (1932)", MovieFolder.FindExisting(temp.Path, "Scarface"));
+        Directory.CreateDirectory(temp.Combine("Scarface (1983)"));
+        Assert.Null(MovieFolder.FindExisting(temp.Path, "Scarface"));
     }
 
     [Fact]
-    public async Task Search_Offline_GivesNothing()
+    public void Paths_FilmWithAYear()
     {
-        var client = new HttpClient(new ThrowingHandler());
-        Assert.Empty(await TitleLookup.SearchAsync(client, "Heat"));
+        var paths = RipPaths.Create(new RipOptions { Title = "Heat", Year = "1995", OutputDrive = "Q:" }, new RipConfig());
+        Assert.Equal(@"Q:\DVDs\Heat (1995)", paths.FinalOutputDir);
     }
 
-    private sealed class ThrowingHandler : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            throw new HttpRequestException("offline");
-    }
-
-    [Fact]
-    public void FolderTitle_DropsCharactersWindowsRefuses() =>
-        Assert.Equal("Star Wars Episode IV (1977)", new TitleSuggestion("Star Wars: Episode IV", "1977", "Movie", "tt0076759", "").FolderTitle);
+    [Theory]
+    [InlineData("{\"movieFolderNaming\":\"title-year\"}", true)]
+    [InlineData("{\"movieFolderNaming\":\"title-year\",\"askFolderYear\":false}", false)]
+    [InlineData("{}", false)]
+    public void Config_SaysWhetherToAsk(string json, bool expected) => Assert.Equal(expected, RipConfig.Parse(json).AskForYear);
 }

@@ -57,6 +57,8 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     public event EventHandler? CaptionChanged;
     public event EventHandler? RunningChanged;
     public event EventHandler? AttentionNeeded;
+    // A CD is read until the very end, so its drive is only free when the run is over
+    public event EventHandler? DriveFreed { add { } remove { } }
 
     public string TabName { get; set; } = "a Music tab";
     public bool IsRunning => _process != null;
