@@ -33,7 +33,7 @@ public class OutputPreviewTests
     public void Series_SeasonFolder()
     {
         var text = Preview(new RipOptions { Title = "Extras", Series = true, Season = 2, OutputDrive = "F:", Queue = true });
-        Assert.Contains(@"F:\Series\Extras\Season 2\", text);
+        Assert.Contains(@"F:\Series\Extras\Season 2\Disc1\", text);
         Assert.Contains("Extras-title_t00.mp4", text);
         Assert.Contains("Process queue", text);
     }

@@ -36,7 +36,7 @@ public static class OutputPreview
         if (options.Series)
         {
             Row(Branch + $"{title}-title_t00.mp4", "one file per title on the disc,");
-            Row(Last + $"{title}-title_t01.mp4 ...", "with MakeMKV's names after the title");
+            Row(Last + $"{title}-title_t01.mp4 ...", "until the episodes are named (offered after)");
         }
         else if (options.Disc == 1)
         {

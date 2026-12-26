@@ -1,0 +1,227 @@
+using RipDisc.Core;
+using RipDisc.WinForms.Ui;
+
+namespace RipDisc.WinForms;
+
+/// <summary>
+/// Shows what each file of a series disc would be called and renames them when asked. Every
+/// change (first episode, episode or extra) asks the rename script again, so the list is always
+/// exactly what Rename will do.
+/// </summary>
+internal sealed class RenameEpisodesDialog : Form
+{
+    private readonly SeriesRenamer _renamer;
+    private readonly string _folder;
+    private readonly Dictionary<string, string> _kinds = new(StringComparer.OrdinalIgnoreCase);
+    private int _start;
+    private bool _showing;
+    private bool _renaming;
+    private CancellationTokenSource? _preview;
+
+    private readonly NumericUpDown _first = new() { Minimum = 1, Maximum = 999, Width = 64 };
+    private readonly ListView _list = new()
+    {
+        View = View.Details, FullRowSelect = true, HideSelection = false, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle,
+        HeaderStyle = ColumnHeaderStyle.Nonclickable, AccessibleName = "Files and their new names"
+    };
+    private readonly Label _message = new() { AutoSize = true, ForeColor = Theme.Muted, UseMnemonic = false, Margin = new Padding(0, 8, 0, 4) };
+    private readonly FlatButton _rename = new() { Text = "Rename", Primary = true, MinimumSize = new Size(110, 32), Enabled = false };
+    private readonly FlatButton _keep = new() { Text = "Keep these names", DialogResult = DialogResult.Cancel, MinimumSize = new Size(110, 32) };
+    private readonly FlatButton[] _marks =
+    {
+        new() { Text = "Episode" }, new() { Text = "Extra" }, new() { Text = "Special" }
+    };
+    private readonly System.Windows.Forms.Timer _delay = new() { Interval = 500 };
+
+    /// <summary>What was done, or null when the names were kept.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public RenameReport? Done { get; private set; }
+
+    public RenameEpisodesDialog(SeriesRenamer renamer, string folder)
+    {
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        _renamer = renamer;
+        _folder = folder;
+        Text = "Name the episodes?";
+        Font = Theme.Body;
+        BackColor = Theme.Window;
+        StartPosition = FormStartPosition.CenterParent;
+        MinimizeBox = MaximizeBox = ShowInTaskbar = ShowIcon = false;
+        ClientSize = new Size(860, 480);
+        MinimumSize = new Size(640, 360);
+
+        foreach (var heading in new[] { "Now", "Length", "Becomes", "Note" })
+            _list.Columns.Add(heading);
+        _list.ClientSizeChanged += (_, _) => FitColumns();
+
+        var card = new Card("Name the episodes?") { AutoSize = false, Dock = DockStyle.Fill };
+        card.Add(new Label { Text = folder, AutoSize = true, Font = Theme.Small, ForeColor = Theme.Muted, UseMnemonic = false, Margin = new Padding(0, 0, 0, 4) });
+        card.Add(new Row((new Label { Text = "First episode number", AutoSize = true }, false), (_first, false),
+            (new Label { Text = "      Selected files are:", AutoSize = true }, false), (_marks[0], false), (_marks[1], false), (_marks[2], false)));
+        card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        card.Controls.Add(_list, 0, card.RowCount++);
+        card.Add(_message);
+
+        var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, Margin = Padding.Empty };
+        buttons.Controls.Add(_keep);
+        buttons.Controls.Add(_rename);
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(12) };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.Controls.Add(card);
+        grid.Controls.Add(buttons);
+        Controls.Add(grid);
+        AcceptButton = _rename;
+        CancelButton = _keep;
+
+        _delay.Tick += async (_, _) => { _delay.Stop(); await PreviewAsync(); };
+        _first.ValueChanged += (_, _) =>
+        {
+            if (_showing)
+                return;
+            _start = (int)_first.Value;
+            WaitForPreview();
+        };
+        foreach (var mark in _marks)
+            mark.Click += (_, _) => Mark(mark.Text);
+        _rename.Click += async (_, _) => await RenameAsync();
+        Shown += async (_, _) => await PreviewAsync();
+        FormClosing += (_, e) =>
+        {
+            // Half-way through a rename is no time to close; it takes a moment
+            if (_renaming)
+                e.Cancel = true;
+            else
+                _preview?.Cancel();
+        };
+        Disposed += (_, _) => _delay.Dispose();
+        ResumeLayout(false);
+        PerformLayout();
+    }
+
+    // Column widths are not scaled with the window, so they are shares of it
+    private void FitColumns()
+    {
+        var shares = new[] { 0.32, 0.08, 0.33, 0.26 };
+        for (var i = 0; i < shares.Length; i++)
+        {
+            var width = (int)(_list.ClientSize.Width * shares[i]);
+            if (_list.Columns[i].Width != width)
+                _list.Columns[i].Width = width;
+        }
+    }
+
+    private void Mark(string kind)
+    {
+        if (_list.SelectedItems.Count == 0)
+        {
+            Say("Click a file in the list first (Ctrl+click for several).", Theme.Bad);
+            return;
+        }
+        foreach (ListViewItem row in _list.SelectedItems)
+            _kinds[((RenameItem)row.Tag!).OriginalName] = kind;
+        WaitForPreview();
+    }
+
+    // The list no longer shows what Rename would do, until the new preview is in
+    private void WaitForPreview()
+    {
+        _rename.Enabled = false;
+        _preview?.Cancel();
+        _delay.Stop();
+        _delay.Start();
+    }
+
+    private async Task PreviewAsync()
+    {
+        _preview?.Cancel();
+        var mine = _preview = new CancellationTokenSource();
+        _rename.Enabled = false;
+        Say("Reading the files' lengths...", Theme.Muted);
+        try
+        {
+            var report = await _renamer.RunAsync(_folder, apply: false, _start, _kinds, mine.Token);
+            if (IsDisposed || mine.IsCancellationRequested)
+                return;
+            Show(report);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            if (!IsDisposed && !mine.IsCancellationRequested)
+                Say(ex.Message, Theme.Bad);
+        }
+    }
+
+    private void Show(RenameReport report)
+    {
+        var selected = _list.SelectedItems.Cast<ListViewItem>().Select(r => r.Text).ToHashSet();
+        _list.BeginUpdate();
+        _list.Items.Clear();
+        foreach (var item in report.Items)
+        {
+            var length = item.DurationSec is { } s and > 0 ? TimeSpan.FromSeconds(s).ToString(s >= 3600 ? @"h\:mm\:ss" : @"m\:ss") : "?";
+            _list.Items.Add(new ListViewItem(new[] { item.OriginalName, length, item.Skip ? "(not renamed)" : item.NewName, item.Note })
+            {
+                Tag = item, Selected = selected.Contains(item.OriginalName),
+                ForeColor = item.Skip ? Theme.Muted : item.Kind == "Episode" ? Theme.Ink : Theme.Link
+            });
+        }
+        _list.EndUpdate();
+
+        var episode = report.Items.Where(i => i.Kind == "Episode")
+            .Select(i => System.Text.RegularExpressions.Regex.Match(i.NewName, @"-E(\d+)\.")).FirstOrDefault(m => m.Success);
+        if (_start == 0 && episode != null)
+        {
+            _showing = true;
+            _first.Value = Math.Clamp(int.Parse(episode.Groups[1].Value), 1, 999);
+            _showing = false;
+        }
+        var count = report.Items.Count(i => !i.Skip);
+        _rename.Enabled = count > 0;
+        if (count == 0)
+            Say("There is nothing to rename here: the files already have their names.", Theme.Muted);
+        else
+            Say($"{count} file(s) will be renamed. Extras and specials go to the series' Season 0 folder. An undo script is put beside the files.", Theme.Muted);
+    }
+
+    private async Task RenameAsync()
+    {
+        _renaming = true;
+        _rename.Enabled = _keep.Enabled = _first.Enabled = _list.Enabled = false;
+        foreach (var mark in _marks)
+            mark.Enabled = false;
+        Say("Renaming...", Theme.Muted);
+        string? problem = null;
+        try
+        {
+            Done = await _renamer.RunAsync(_folder, apply: true, _start, _kinds);
+            if (Done.Failed > 0)
+                problem = "The files could not be renamed: the undo list could not be written there. They keep their names.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            problem = ex.Message;
+        }
+        _renaming = false;
+        if (problem == null)
+        {
+            DialogResult = DialogResult.OK;
+            Close();
+            return;
+        }
+        Say(problem, Theme.Bad);
+        _keep.Enabled = true;
+        _keep.Text = "Close";
+    }
+
+    private void Say(string text, Color colour)
+    {
+        _message.ForeColor = colour;
+        _message.MaximumSize = new Size(Math.Max(200, _list.Width), 0);
+        _message.Text = text;
+    }
+}

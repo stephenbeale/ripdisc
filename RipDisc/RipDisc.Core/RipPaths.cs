@@ -25,9 +25,14 @@ public class RipPaths
         if (options.Series)
         {
             var seriesBaseDir = $@"{outputDriveLetter}\Series\{options.Title}";
-            finalOutputDir = options.HasSeasonFolder
+            var seasonDir = options.HasSeasonFolder
                 ? Path.Combine(seriesBaseDir, $"Season {options.Season}")
                 : seriesBaseDir;
+            // A folder per disc, as rip-disc.ps1 does: discs ripped side by side stay apart, and the
+            // renamer carries on each disc's numbering from the one before. Specials share Season 0.
+            finalOutputDir = options.SpecialsSeason && options.Season == 0
+                ? seasonDir
+                : Path.Combine(seasonDir, $"Disc{options.Disc}");
         }
         else
         {

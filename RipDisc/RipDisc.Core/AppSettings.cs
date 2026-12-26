@@ -14,6 +14,9 @@ public class AppSettings
     /// <summary>Open the finished files straight away. Off: ask Yes / No when a rip ends.</summary>
     public bool OpenWithoutAsking { get; set; }
 
+    /// <summary>Offer to name the episodes when a series disc is done.</summary>
+    public bool OfferEpisodeNames { get; set; } = true;
+
     /// <summary>"D:", or null to use ripdisc-config.json's defaultInputDrive.</summary>
     public string? DiscDrive { get; set; }
 

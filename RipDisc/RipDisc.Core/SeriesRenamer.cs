@@ -1,0 +1,132 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace RipDisc.Core;
+
+/// <summary>One file in the rename script's plan.</summary>
+public sealed record RenameItem(string Folder, string OriginalName, string NewName, string Kind, double? DurationSec, string Note, bool Skip);
+
+/// <summary>What rename-series.ps1 would do, or did.</summary>
+public sealed record RenameReport(int Folders, int Renamed, int Skipped, int Failed, IReadOnlyList<RenameItem> Items);
+
+/// <summary>
+/// Names a series' episodes with the real rename-series.ps1 (carried inside this assembly), so
+/// the app and the scripts can never name them differently. A preview changes nothing; a rename
+/// writes rename-manifest.csv and undo-rename.ps1 beside the files first.
+/// </summary>
+public sealed class SeriesRenamer
+{
+    private const string Prefix = "scripts/";
+    private readonly string _scriptRoot;
+    private readonly RipConfig _config;
+
+    public SeriesRenamer(RipConfig config) : this(config, Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RipTools", "app-scripts")) { }
+
+    internal SeriesRenamer(RipConfig config, string scriptRoot)
+    {
+        _config = config;
+        _scriptRoot = scriptRoot;
+    }
+
+    /// <summary>A series folder made by the app or the scripts: X:\Series\...</summary>
+    public static bool IsSeriesFolder(string path) =>
+        path.Split('\\', StringSplitOptions.RemoveEmptyEntries) is { Length: >= 3 } parts &&
+        parts[1].Equals("Series", StringComparison.OrdinalIgnoreCase) &&
+        // The renamer leaves Season 0 (extras and specials) alone
+        !parts[^1].Equals("Season 0", StringComparison.OrdinalIgnoreCase);
+
+    /// <param name="startEpisode">First episode number, or 0 to carry on from the earlier discs.</param>
+    /// <param name="kinds">Files the user marked: original name to Episode, Extra or Special.</param>
+    /// <exception cref="InvalidOperationException">The script failed; the message says why.</exception>
+    public async Task<RenameReport> RunAsync(string folder, bool apply, int startEpisode = 0,
+        IReadOnlyDictionary<string, string>? kinds = null, CancellationToken token = default)
+    {
+        if (!Directory.Exists(folder))
+            throw new InvalidOperationException($"Folder not found: {folder}");
+        var script = WriteScripts();
+        var exchange = Path.Combine(Path.GetTempPath(), "ripdisc-rename-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(exchange);
+        try
+        {
+            var plan = Path.Combine(exchange, "plan.json");
+            var marks = Path.Combine(exchange, "marks.json");
+            var start = new ProcessStartInfo("powershell.exe")
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+                RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = Path.GetDirectoryName(script)!
+            };
+            foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Path", folder.TrimEnd('\\'), "-PlanJson", plan })
+                start.ArgumentList.Add(a);
+            if (startEpisode > 0)
+            {
+                start.ArgumentList.Add("-StartEpisode");
+                start.ArgumentList.Add(startEpisode.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            if (kinds is { Count: > 0 })
+            {
+                await File.WriteAllTextAsync(marks, JsonSerializer.Serialize(kinds), token);
+                start.ArgumentList.Add("-MarksJson");
+                start.ArgumentList.Add(marks);
+            }
+            if (apply)
+            {
+                start.ArgumentList.Add("-Apply");
+                start.ArgumentList.Add("-Yes");
+            }
+            // PowerShell 7 puts its own module folders here, which break Windows PowerShell's
+            start.Environment.Remove("PSModulePath");
+            if (_config.TmdbApiKey.Length > 0)
+                start.Environment["TMDB_API_KEY"] = _config.TmdbApiKey;
+
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("PowerShell did not start.");
+            process.StandardInput.Close();
+            var output = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+            var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
+            try
+            {
+                await process.WaitForExitAsync(token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Only a preview is ever cancelled (the dialog waits for a rename to finish)
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                throw;
+            }
+            var said = (await error).Trim();
+            if (!File.Exists(plan))
+                throw new InvalidOperationException(said.Length > 0 ? said : $"The rename script gave no answer (exit code {process.ExitCode}). {(await output).Trim()}");
+            return JsonSerializer.Deserialize<RenameReport>(await File.ReadAllTextAsync(plan, CancellationToken.None))
+                ?? throw new InvalidOperationException("The rename script's answer could not be read.");
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            throw new InvalidOperationException($"Windows PowerShell could not be started: {ex.Message}", ex);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"The rename script's answer could not be read: {ex.Message}", ex);
+        }
+        finally
+        {
+            try { Directory.Delete(exchange, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>Writes the scripts out, replacing any that differ, and returns rename-series.ps1's path.</summary>
+    internal string WriteScripts()
+    {
+        var assembly = typeof(SeriesRenamer).Assembly;
+        Directory.CreateDirectory(_scriptRoot);
+        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(Prefix, StringComparison.Ordinal)))
+        {
+            using var stream = assembly.GetManifestResourceStream(name)!;
+            using var memory = new MemoryStream();
+            stream.CopyTo(memory);
+            var path = Path.Combine(_scriptRoot, name[Prefix.Length..]);
+            if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(memory.ToArray()))
+                File.WriteAllBytes(path, memory.ToArray());
+        }
+        return Path.Combine(_scriptRoot, "rename-series.ps1");
+    }
+}

@@ -35,6 +35,9 @@ public class RipSessionControl : UserControl, ITabSession
     private readonly ComboBox _libraryStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
     private readonly CheckBox _openWhenDone = new() { Text = "Open the finished files without asking", AutoSize = true };
 
+    // Series only: name the episodes with rename-series.ps1, after a rip or for a folder ripped before
+    private readonly CheckBox _offerNames = new() { Text = "Name the episodes when done", AutoSize = true };
+    private readonly FlatButton _renameNow = new() { Text = "Rename ripped episodes..." };
     private readonly FlatButton _start = new() { Text = "Start rip", Primary = true, Font = Theme.Heading, MinimumSize = new Size(0, 40) };
     private readonly FlatButton _cancel = new() { Text = "Cancel", MinimumSize = new Size(84, 40), Enabled = false };
     private readonly FlatButton _processQueue = new() { Text = "Process queue" };
@@ -147,6 +150,7 @@ public class RipSessionControl : UserControl, ITabSession
         _processQueue.Click += async (_, _) => await ProcessQueueAsync();
         _cancel.Click += (_, _) => CancelRun();
         _openWhenDone.Checked = saved.OpenWithoutAsking;
+        _offerNames.Checked = saved.OfferEpisodeNames;
         _libraryStyle.Items.AddRange(new object[] { JellyfinChoice, PlexChoice });
         _libraryStyle.SelectedItem = _config.PlexStyle ? PlexChoice : JellyfinChoice;
         _tips.SetToolTip(_libraryStyle, "How a film's files are named. Plex does not recognise \"extras\" or \"-Feature\"; Jellyfin reads Plex's \"Other\" folder too. Series are named the same either way.");
@@ -165,6 +169,11 @@ public class RipSessionControl : UserControl, ITabSession
         _previewTimer.Start();
         _openWhenDone.CheckedChanged += (_, _) =>
             AppSettings.Update(AppSettings.DefaultPath, s => s.OpenWithoutAsking = _openWhenDone.Checked);
+        _offerNames.CheckedChanged += (_, _) =>
+            AppSettings.Update(AppSettings.DefaultPath, s => s.OfferEpisodeNames = _offerNames.Checked);
+        _tips.SetToolTip(_offerNames, "Shows the new names (Title-S01-E01) for you to check, then renames with rename-series.ps1");
+        _renameNow.Click += (_, _) => PickFolderToRename();
+        _tips.SetToolTip(_renameNow, "Name the episodes of a series, season or disc folder that is already ripped");
         _saveDefaults.Click += (_, _) => SaveDefaults();
         _tips.SetToolTip(_saveDefaults, "Start new tabs with this disc drive, output drive and queue choice");
         _tips.SetToolTip(_openWhenDone, "Off: asks Yes or No when the rip has finished");
@@ -227,6 +236,10 @@ public class RipSessionControl : UserControl, ITabSession
         title.AddField("Name and year", new Row((_title, true), (_year, false), (_lookUp, false)));
         title.AddField("Suggested", new Row((_suggested, true), (_useSuggestion, false)));
         title.Add(new Row((_series, false), (Card.Caption("Season"), false), (_season, true), (Card.Caption("Disc"), false), (_disc, false))).Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        var naming = title.Add(new Row((_offerNames, true), (_renameNow, false)));
+        naming.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        naming.Visible = _series.Checked;
+        _series.CheckedChanged += (_, _) => naming.Visible = _series.Checked;
 
         var output = new Card("Save to");
         output.AddField("Drive", new Row((_outputDrive, true), (_makeDefaultOutput, false)));
@@ -974,8 +987,43 @@ public class RipSessionControl : UserControl, ITabSession
         CaptionChanged?.Invoke(this, EventArgs.Empty);
 
         // After Cancel the tab or window may be closing: leave it alone, the log names the folder
-        if (!token.IsCancellationRequested && result != RipResult.Cancelled)
+        if (token.IsCancellationRequested || result == RipResult.Cancelled)
+            return;
+        if (result == RipResult.Success && _offerNames.Checked)
+            foreach (var folder in folders.Where(f => SeriesRenamer.IsSeriesFolder(f) && Directory.Exists(f)))
+                NameEpisodes(folder);
+        if (!IsDisposed)
             ShowFinishedFolders(result, folders);
+    }
+
+    /// <summary>Shows the names the episodes would get, and renames them when the user agrees.</summary>
+    private void NameEpisodes(string folder)
+    {
+        RequestAttention();
+        using var dialog = new RenameEpisodesDialog(new SeriesRenamer(_config), folder);
+        dialog.ShowDialog(this);
+        if (dialog.Done is { } done)
+        {
+            AppendLog($"Renamed {done.Renamed} file(s) in {folder}{(done.Skipped > 0 ? $", skipped {done.Skipped}" : "")}", MessageKind.Success);
+            AppendLog("To undo: run undo-rename.ps1 in that folder", MessageKind.Detail);
+        }
+        else
+        {
+            AppendLog($"Episodes not renamed: {folder}", MessageKind.Detail);
+        }
+    }
+
+    private void PickFolderToRename()
+    {
+        var root = $@"{(_outputDrive.SelectedItem as DriveItem)?.Letter}\Series";
+        var mine = Path.Combine(root, _title.Text.Trim());
+        using var picker = new FolderBrowserDialog
+        {
+            Description = "Pick the series, season or disc folder to name", UseDescriptionForTitle = true, ShowNewFolderButton = false,
+            InitialDirectory = _title.Text.Trim().Length > 0 && Directory.Exists(mine) ? mine : root
+        };
+        if (picker.ShowDialog(this) == DialogResult.OK)
+            NameEpisodes(picker.SelectedPath);
     }
 
     /// <summary>
@@ -1025,7 +1073,7 @@ public class RipSessionControl : UserControl, ITabSession
         _processQueue.Enabled = !running;
         _cancel.Enabled = running;
         _year.Enabled = !running && !_series.Checked;
-        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _queue, _bluray, _suggested })
+        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _queue, _bluray, _suggested, _renameNow })
             c.Enabled = !running;
         _useSuggestion.Enabled = !running && _suggested.SelectedItem is TitleCandidate;
         _season.Enabled = !running && _series.Checked;

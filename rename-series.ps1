@@ -68,6 +68,13 @@
 .PARAMETER Apply
     Actually rename. Without it, dry run only.
 
+.PARAMETER PlanJson
+    Also write the plan (or, with -Apply, what was done) to this JSON file. Used by RipDiscGui.exe.
+
+.PARAMETER MarksJson
+    JSON file of exact original file names and what each one is: {"title_t03.mp4": "Extra"}
+    (Episode, Extra or Special). Same as the -Mark parameters without wildcards. Used by RipDiscGui.exe.
+
 .PARAMETER Yes
     With -Apply: accept each folder's table without asking.
 
@@ -101,7 +108,9 @@ param(
     [string[]]$MarkSpecial = @(),
     [string[]]$MarkExtra = @(),
     [string[]]$MarkEpisode = @(),
-    [switch]$Renumber
+    [switch]$Renumber,
+    [string]$PlanJson = "",
+    [string]$MarksJson = ""
 )
 
 if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
@@ -131,9 +140,28 @@ $markKinds = @{}
 foreach ($m in $MarkEpisode) { $markKinds[$m] = 'Episode' }
 foreach ($m in $MarkExtra) { $markKinds[$m] = 'Extra' }
 foreach ($m in $MarkSpecial) { $markKinds[$m] = 'Special' }
+if ($MarksJson) {
+    # Exact names: [ ] in a file name must not act as wildcards
+    $marks = Get-Content -LiteralPath $MarksJson -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($m in $marks.PSObject.Properties) {
+        if ($m.Value -notin @('Episode', 'Extra', 'Special')) { Write-Error "Unknown kind in ${MarksJson}: $($m.Value)"; exit 1 }
+        $markKinds[[System.Management.Automation.WildcardPattern]::Escape($m.Name)] = $m.Value
+    }
+}
 
 $summary = Invoke-SeriesRetroRename -Root $Path -Title $Title -Season $Season -StartEpisode $StartEpisode `
     -Apply:$Apply -Yes:$Yes -NoTmdb:$NoTmdb -MarkKinds $markKinds -Renumber:$Renumber `
     -HandBrakePath $script:Config_HandBrakePath `
     -UndoScriptSource (Join-Path $PSScriptRoot "undo-rename.ps1")
+if ($PlanJson) {
+    $items = @(foreach ($r in $summary.Results) {
+        foreach ($p in $r.Result.Plan) {
+            [pscustomobject]@{ Folder = $r.Unit.Directory; OriginalName = $p.OriginalName; NewName = $p.FileName; Kind = $p.Kind
+                DurationSec = $p.DurationSec; Note = "$($p.Note)"; Skip = [bool]$p.Skip }
+        }
+    })
+    $report = [pscustomobject]@{ Folders = $summary.Units; Renamed = $summary.Renamed; Skipped = $summary.Skipped
+        Failed = @($summary.Results | Where-Object { $_.Result.Failed }).Count; Items = $items }
+    [System.IO.File]::WriteAllText($PlanJson, (ConvertTo-Json -InputObject $report -Depth 4))
+}
 if ($Apply -and $summary.Units -gt 0) { Write-Host "Log: $script:LogFile" -ForegroundColor Gray }

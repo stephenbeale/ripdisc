@@ -83,14 +83,14 @@ public class RipPathsTests
     public void Series_WithSeason()
     {
         var paths = RipPaths.Create(new RipOptions { Title = "Fargo", Series = true, Season = 1 }, Config);
-        Assert.Equal(@"F:\Series\Fargo\Season 1", paths.FinalOutputDir);
+        Assert.Equal(@"F:\Series\Fargo\Season 1\Disc1", paths.FinalOutputDir);
     }
 
     [Fact]
     public void Series_WithoutSeason()
     {
         var paths = RipPaths.Create(new RipOptions { Title = "Fargo", Series = true }, Config);
-        Assert.Equal(@"F:\Series\Fargo", paths.FinalOutputDir);
+        Assert.Equal(@"F:\Series\Fargo\Disc1", paths.FinalOutputDir);
     }
 
     [Fact]
@@ -106,7 +106,7 @@ public class RipPathsTests
     {
         Assert.False(new RipOptions { Title = "X", SpecialsSeason = true }.HasSeasonFolder);
         Assert.Equal(@"F:\DVDs\X", RipPaths.Create(new RipOptions { Title = "X", SpecialsSeason = true }, Config).FinalOutputDir);
-        Assert.Equal(@"F:\Series\Fargo\Season 2",
+        Assert.Equal(@"F:\Series\Fargo\Season 2\Disc1",
             RipPaths.Create(new RipOptions { Title = "Fargo", Series = true, Season = 2, SpecialsSeason = true }, Config).FinalOutputDir);
     }
 

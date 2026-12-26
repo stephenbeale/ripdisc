@@ -2,7 +2,7 @@
 
 This is a C# port of the PowerShell `rip-disc.ps1` script. It covers the core rip/encode/organize workflow for DVD and Blu-ray discs using MakeMKV and HandBrake; newer PowerShell-only features are listed in the Feature Parity table in the main README.
 
-> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no series episode naming, genre folders or resume).
+> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no genre folders or resume).
 
 ## Solution Layout
 
