@@ -47,8 +47,8 @@ internal sealed class OutputPreviewView : TableLayoutPanel
         var ready = preview.Message.Length == 0;
         _folder.Visible = ready;
         _folder.Text = preview.Folder;
-        _state.Text = !ready ? preview.Message : preview.FolderExists ? "Already there - new files are added to it" : "New folder";
-        _state.ForeColor = ready && preview.FolderExists ? Theme.Link : Theme.Muted;
+        _state.Text = !ready ? preview.Message : preview.Note.Length > 0 ? preview.Note : preview.FolderExists ? "Already there - new files are added to it" : "New folder";
+        _state.ForeColor = ready && (preview.FolderExists || preview.Note.Length > 0) ? Theme.Link : Theme.Muted;
         for (var i = 0; i < _what.Length; i++)
         {
             _what[i].Visible = _name[i].Visible = i < preview.Files.Count;

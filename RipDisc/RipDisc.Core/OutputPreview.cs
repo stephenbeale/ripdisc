@@ -10,6 +10,9 @@ namespace RipDisc.Core;
 /// <param name="Working">Where the files are while the disc is ripped.</param>
 public sealed record OutputPreview(string Message, string Folder, bool FolderExists, IReadOnlyList<(string What, string Name)> Files, string Working)
 {
+    /// <summary>Something to know about the folder, shown in place of "New folder".</summary>
+    public string Note { get; init; } = "";
+
     private static OutputPreview Missing(string message) => new(message, "", false, Array.Empty<(string, string)>(), "");
 
     public static OutputPreview Build(RipOptions options, RipConfig config, Func<string, bool>? folderExists = null)
@@ -29,7 +32,7 @@ public sealed record OutputPreview(string Message, string Folder, bool FolderExi
         var extras = ("Extras", $@"{paths.ExtrasFolderName}\{name}-Extra01.mp4, 02, 03...");
         var files = new List<(string, string)>();
         if (options.Series)
-            files.Add(("Episodes", $"{title}-title_t00.mp4, t01, t02... until you name them"));
+            files.Add(("Episodes", $"{options.SeriesName}-title_t00.mp4, t01, t02... until you name them"));
         else if (options.Disc == 1)
             files.AddRange(new[] { ("Film", $"{name}{LibraryNaming.FeatureSuffix(LibraryNaming.IsPlex(options, config), options.Bluray)}.mp4"), extras });
         else

@@ -66,6 +66,7 @@ public class QueueProcessor
             {
                 Title = entry.Title,
                 Year = entry.Year ?? string.Empty,
+                Folder = entry.Folder ?? string.Empty,
                 Series = entry.Series,
                 Season = entry.Season,
                 SpecialsSeason = entry.SpecialsSeason,

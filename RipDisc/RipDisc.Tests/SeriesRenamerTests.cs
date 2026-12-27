@@ -58,6 +58,16 @@ public sealed class SeriesRenamerTests : IDisposable
     }
 
     [Fact]
+    public async Task AnIdInTheFolderName_IsNotInTheFileNames()
+    {
+        var dir = _temp.Combine("Series", "World (1973) [imdbid-tt0071075]", "Season 1", "Disc1");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "World (1973)-title_t00.mp4"), "a");
+        Assert.Equal(1, (await _renamer.RunAsync(dir, apply: true)).Renamed);
+        Assert.True(File.Exists(Path.Combine(dir, "World (1973)-S01-E01.mp4")));
+    }
+
+    [Fact]
     public async Task MissingFolder_SaysSo()
     {
         var problem = await Assert.ThrowsAsync<InvalidOperationException>(() => _renamer.RunAsync(_temp.Combine("nowhere"), apply: false));

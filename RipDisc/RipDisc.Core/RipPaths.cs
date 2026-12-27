@@ -35,7 +35,7 @@ public class RipPaths
         string finalOutputDir;
         if (options.Series)
         {
-            var seriesBaseDir = Path.Combine(OutputLocation.LibraryFolder(output, series: true, options.Bluray), options.Title);
+            var seriesBaseDir = Path.Combine(OutputLocation.LibraryFolder(output, series: true, options.Bluray), options.Folder.Length > 0 ? options.Folder : options.Title);
             var seasonDir = options.HasSeasonFolder
                 ? Path.Combine(seriesBaseDir, $"Season {options.Season}")
                 : seriesBaseDir;
@@ -49,8 +49,9 @@ public class RipPaths
         {
             // Blu-rays go to their own library folder, as rip-disc.ps1 does
             var parentDir = OutputLocation.LibraryFolder(output, series: false, options.Bluray);
-            var folder = MovieFolder.IsYear(options.Year)
-                ? MovieFolder.Name(options.Title, options.Year)
+            var folder = options.Folder.Length > 0 ? options.Folder
+                : MovieFolder.IsYear(options.Year)
+                ? MovieFolder.FindExisting(parentDir, options.Title, options.Year) ?? MovieFolder.Name(options.Title, options.Year)
                 : MovieFolder.FindExisting(parentDir, options.Title) ?? options.Title;
             finalOutputDir = Path.Combine(parentDir, folder);
         }
