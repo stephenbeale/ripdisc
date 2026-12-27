@@ -21,6 +21,8 @@ public class TitleLookupDialog : Form
 
     public string PickedTitle => _title.Text.Trim();
     public string PickedYear => _year.Text.Trim();
+    /// <summary>The row picked in the list, if any.</summary>
+    public TitleCandidate? Picked => _list.SelectedItem as TitleCandidate;
     /// <summary>The last picked row, while the title box still says what it said.</summary>
     public bool PickedSeries => _list.SelectedItem is TitleCandidate { IsSeries: true } c && FolderName.Clean(c.Title) == PickedTitle;
 

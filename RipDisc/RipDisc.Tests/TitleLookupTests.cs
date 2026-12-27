@@ -4,6 +4,37 @@ namespace RipDisc.Tests;
 
 public class TitleLookupTests
 {
+    private static TitleCandidate WithPicture(string title, string year, bool series, string url) => new(title, year, series, !series, "tt1") { PosterUrl = url };
+
+    [Theory]
+    [InlineData("The Lion King", "", false, "1994")]
+    [InlineData("the lion king", "2019", false, "2019")] // the year decides between two of a name
+    [InlineData("The Lion King (2019)", "", false, "2019")]
+    [InlineData("The Lion King", "1950", false, null)]
+    [InlineData("The Lion King", "", true, "series")]
+    [InlineData("The Lion", "", false, null)]
+    [InlineData("", "", false, null)]
+    public void WithPoster_OnlyForTheSameTitle(string title, string year, bool series, string? expected)
+    {
+        var found = new[]
+        {
+            TitleCandidate.Plain("The Lion King"), WithPicture("The Lion King", "1994", false, "1994"),
+            WithPicture("The Lion King", "2019", false, "2019"), WithPicture("The Lion King", "2001", true, "series")
+        };
+        Assert.Equal(expected, TitleLookup.WithPoster(found, title, year, series)?.PosterUrl);
+        // The Suggested list also holds the first match without its year
+        Assert.Equal(expected, TitleLookup.WithPoster(TitleLookup.Choices("The Lion King", found.Skip(1).ToList()), title, year, series)?.PosterUrl);
+    }
+
+    [Fact]
+    public void Parse_KeepsASmallPoster_FromImdbsPictureServerOnly()
+    {
+        static string Url(string image) => TitleLookup.Parse($$"""{"d":[{"id":"tt1","l":"X","qid":"movie","y":1994{{image}}}]}""")[0].PosterUrl;
+        Assert.Equal("https://m.media-amazon.com/images/M/A@._V1_UX140_.jpg", Url(""","i":{"imageUrl":"https://m.media-amazon.com/images/M/A@._V1_.jpg"}"""));
+        Assert.Equal("", Url(""","i":{"imageUrl":"https://example.com/A@._V1_.jpg"}"""));
+        Assert.Equal("", Url(""));
+    }
+
     private static string Hit(string id, string title, string type, int year) =>
         $"{{\"id\":\"{id}\",\"l\":\"{title}\",\"qid\":\"{type}\",\"y\":{year},\"s\":\"Someone\"}}";
     private static string Reply(params string[] hits) => $"{{\"d\":[{string.Join(",", hits)}]}}";

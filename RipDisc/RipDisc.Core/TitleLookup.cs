@@ -6,6 +6,9 @@ namespace RipDisc.Core;
 /// <summary>One suggested title. <see cref="Year"/> is empty when IMDb has none.</summary>
 public sealed record TitleCandidate(string Title, string Year, bool IsSeries, bool IsFeatureFilm, string ImdbId)
 {
+    /// <summary>A small picture of the poster, or empty.</summary>
+    public string PosterUrl { get; init; } = "";
+
     /// <summary>The title on its own, with no year or IMDb id.</summary>
     public static TitleCandidate Plain(string title) => new(title, "", false, false, "");
 
@@ -49,6 +52,33 @@ public class TitleLookup
             found.AddRange(await FetchAsync(shorter, token));
 
         return found.DistinctBy(c => c.ImdbId).OrderByDescending(c => IsSameFilm(c, title)).Take(MaxResults).ToList();
+    }
+
+    /// <summary>
+    /// The one the form is about: same name, same kind (film or series) and the same year when
+    /// one is given. The first in the list wins. Null when none has a poster.
+    /// </summary>
+    public static TitleCandidate? WithPoster(IEnumerable<TitleCandidate> candidates, string title, string year, bool series)
+    {
+        var (name, inTitle) = (Regex.Replace(title, @"\s*\(\d{4}\)\s*$", ""), MovieFolder.YearInTitle(title));
+        var wanted = inTitle.Length > 0 ? inTitle : year;
+        return Key(name).Length == 0 ? null : candidates.FirstOrDefault(c => c.PosterUrl.Length > 0 && c.IsSeries == series &&
+            Key(c.Title) == Key(name) && (wanted.Length == 0 || series || c.Year == wanted));
+    }
+
+    /// <summary>The poster's picture file; null when it cannot be had. Never throws for that: it is only decoration.</summary>
+    public static async Task<byte[]?> FetchPosterAsync(string url, CancellationToken token = default)
+    {
+        try { return await Http.GetByteArrayAsync(url, token); }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException) { return null; }
+    }
+
+    // IMDb's picture server makes any size asked for in the name; only that server is ever used
+    internal static string Thumbnail(string url)
+    {
+        const string end = "._V1_.jpg";
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.Host == "m.media-amazon.com" && url.EndsWith(end, StringComparison.Ordinal)
+            ? url[..^end.Length] + "._V1_UX140_.jpg" : "";
     }
 
     /// <summary>What the Suggested list shows: the title as it is; the best match with its year, with its IMDb id and with both; then the other matches with both.</summary>
@@ -103,6 +133,10 @@ public class TitleLookup
         return string.Join(' ', words.Take(stop > 0 ? stop : words.Length - 1));
     }
 
+    private static string Poster(JsonElement hit) =>
+        hit.TryGetProperty("i", out var image) && image.ValueKind == JsonValueKind.Object &&
+        image.TryGetProperty("imageUrl", out var url) && url.ValueKind == JsonValueKind.String ? Thumbnail(url.GetString()!) : "";
+
     internal static IReadOnlyList<TitleCandidate> Parse(string json)
     {
         var result = new List<TitleCandidate>();
@@ -122,7 +156,7 @@ public class TitleLookup
                     type is "musicVideo" or "videoGame" or "podcastSeries" or "podcastEpisode" or "tvEpisode")
                     continue;
                 var year = hit.TryGetProperty("y", out var y) && y.TryGetInt32Safe(out var number) ? number.ToString() : "";
-                result.Add(new TitleCandidate(name, year, type is "tvSeries" or "tvMiniSeries", type == "movie", id));
+                result.Add(new TitleCandidate(name, year, type is "tvSeries" or "tvMiniSeries", type == "movie", id) { PosterUrl = Poster(hit) });
             }
         }
         catch (JsonException) { }
