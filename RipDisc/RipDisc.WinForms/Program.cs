@@ -5,7 +5,15 @@ static class Program
     [STAThread]
     static void Main()
     {
-        ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        // Windows PowerShell writes in the console code page (850 etc.), read by Music tabs
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        // A second start opens a new tab in the window already open
+        if (!SingleWindow.TryBecomeTheWindow(out var mutex))
+            return;
+        using (mutex)
+        {
+            ApplicationConfiguration.Initialize();
+            Application.Run(new MainForm());
+        }
     }
 }

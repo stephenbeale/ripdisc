@@ -93,5 +93,27 @@ foreach ($s in 'rip-disc.ps1', 'continue-rip.ps1') {
     Assert-Equal $true ($body.Contains('$featurePattern = Resolve-FeaturePattern')) "$s fills the folder name into the patterns"
 }
 
+# An .nfo or poster named after the film is not the film (Plex names both like the folder)
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("ripdisc-style-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+try {
+    foreach ($s in 'rip-disc.ps1', 'continue-rip.ps1') {
+        $line = [regex]::Match((Get-Content -LiteralPath (Join-Path $repoRoot $s) -Raw), '\$featureExists = (Get-ChildItem[^\r\n]+)').Groups[1].Value
+        $check = [scriptblock]::Create($line)
+        foreach ($style in 'plex', 'jellyfin') {
+            Get-ChildItem -LiteralPath $tmp -File | Remove-Item
+            $featurePattern = Resolve-FeaturePattern -Pattern (Get-FeatureNamePattern -Style $style) -FolderName $folder
+            $film = $folder + (Get-FeatureSuffix -Style $style)
+            foreach ($ext in '.nfo', '.jpg') { New-Item -ItemType File -Path (Join-Path $tmp "$film$ext") | Out-Null }
+            Push-Location $tmp
+            try {
+                Assert-Equal 0 @(& $check).Count "$s ($style): an .nfo and a poster are not the film"
+                New-Item -ItemType File -Path (Join-Path $tmp "$film.mp4") | Out-Null
+                Assert-Equal "$film.mp4" "$((& $check).Name)" "$s ($style): the film itself is found"
+            } finally { Pop-Location }
+        }
+    }
+} finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+
 Write-Host "`n$script:Passed passed, $script:Failed failed" -ForegroundColor $(if ($script:Failed) { 'Red' } else { 'Green' })
 if ($script:Failed) { exit 1 }

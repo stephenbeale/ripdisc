@@ -12,8 +12,314 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 - A special-features disc (Disc 3) in a folder holding a film's `-Part 1` / `-Part 2` files moved those parts into extras: Disc 2+ now keeps every main file, parts included, where it is.
+- An `.nfo` or artwork file named after the film no longer counts as the film itself in Step 3, which left the new rip unsorted.
 
 **Testing status:** new tests/Test-LibraryStyle.ps1 35/35 (Windows PowerShell and pwsh); Test-MovieFolderNaming 179/179, Test-DocumentaryPartNaming 44/44, Test-FilmPart 31/31 after updating them for the new helpers. Full suite: see the PR. **Not run on a real disc in either style.** Files already ripped are not renamed.
+
+## 2026-12-21 - Numbered Extras, Blu-ray Subtitles Kept
+
+### Changed
+- Extras get numbered names in disc order (`Million Dollar Baby (2004)-Extra01.mp4`) instead of MakeMKV's (`Million Dollar Baby (2004)-title_t01.mp4`), in rip-disc.ps1 and continue-rip.ps1, for Disc 1 extras, Disc 2+ and `-Extras` discs. Numbering carries on after the extras already in the folder (`Get-NextExtraFileName`); nothing is overwritten.
+
+### Added
+- Blu-ray films keep their subtitles. MP4 cannot hold Blu-ray picture subtitles (PGS), so they were lost with the MKVs. Before the MKVs are deleted, `ffmpeg` copies the feature's English and forced tracks (all tracks when there is no English) into `<film>.eng.sup` / `<film>.eng.forced.sup` beside it, in one pass, never overwriting (`Save-BluraySubtitles`); they are renamed with the film (`-Feature-BluRay.eng.sup`). Without ffmpeg nothing is saved and the rip carries on.
+- A SUBTITLES section on the end screen of a Blu-ray film: what was saved, Jellyfin's subtitle search (Open Subtitles plugin), an OpenSubtitles link straight to the film by its IMDb id (or a title search), and Subtitle Edit for turning a .sup into a text .srt.
+
+## 2026-12-21 - Warn When MakeMKV Stalls
+
+### Added
+- `rip-disc.ps1` warns when MakeMKV has done nothing for 5 minutes (no bytes written and no change in its percentage; repeated progress lines and read errors do not count). It beeps, shows a tray notification, puts STALLED in the window title and says what to do: replug the drive's USB lead (the rip carries on if the drive comes back) or press S to stop. Before copying starts it explains that MakeMKV checks every drive first, so a drive that stopped answering in another rip can hold this one up. When the data moves again it says "MakeMKV is working again". S stops the rip with an error saying a drive probably stopped answering.
+- MakeMKV's output is now read without blocking (`ReadLineAsync` plus a 2-second wait), so the watch runs even when MakeMKV prints nothing. Before, the script sat waiting for the next line for ever.
+- New helpers `Get-RipStallState`, `Get-RipStallMessage`, `Get-RipFolderBytes`; `RIPDISC_STALL_SECONDS` changes the 5 minutes (for tests).
+
+Trigger: 2026-12-21, Winstanley's Blu-ray drive G: stopped answering at about 18:00 and Oedipus Rex in D: waited behind it; both windows sat silent for over three hours until the drives were replugged.
+
+**Testing status:** new tests/Test-RipStallWatch.ps1 16/16 in Windows PowerShell and pwsh, including the non-blocking read against a child process that goes quiet. Test-MakeMkvProgress 33/33 in both (its loop locator updated). Full suite: 33 files pass; Test-OutputDriveAndGenre not run (real rips in progress). **Not seen on a real stalled drive.**
+
+## 2026-12-27 - Windows App 1.1.0-beta.3: Choice of Quality
+
+### Added
+- "Quality" under "Save to": Standard (HandBrake's Fast 1080p30, as before), High (HQ 1080p30 Surround) or Highest (Super HQ 1080p30 Surround). High and Highest keep more detail and surround sound, which Standard turns into stereo, but take longer and make bigger files. "Make default" keeps a pick for new tabs; a queued rip keeps its own. The scripts still use Fast 1080p30.
+
+## 2026-12-27 - Windows App 1.1.0-beta.3: Logs Window, Shorter Close-Tab Question
+
+### Added
+- "Logs", beside About: the 200 newest rips (films, series and music CDs) with when they started and whether they finished, failed or stopped part-way, and the log of the one you pick. It is a window of its own, with a box to find a title; click a heading to sort by date, title or result.
+
+### Changed
+- Closing a tab with nothing running says "Safe to close" and asks Yes or No (No is the default, for a click by mistake). "Show log" and where the log is are still there, in the small print.
+
+## 2026-12-27 - Windows App 1.1.0-beta.3: The Folder Is Named as Entered
+
+### Added
+- The year now counts for a TV series too: "The World at War (1973)". It used to be left out without saying so.
+- A title picked with its IMDb id gets a tick box, "Add [imdbid-tt0071075] to the folder's name" ({imdb-...} for Plex). The id used to disappear. It goes in the folder's name, not in a series' file names.
+- When the title is in the library already under another name, Start rip asks: rename that folder, keep using it, or make a second one. "Where the files go" says so beforehand.
+
+## 2026-12-27 - Windows App 1.1.0-beta.3: Rename Window Out of the Way, Progress Starts at 0
+
+### Changed
+- "Name the episodes?" is a window of its own: the tabs stay usable, so the next disc can start. It first reads the files' lengths and only then opens, without taking the keyboard. Nothing opens when there is nothing to rename.
+
+### Fixed
+- A rip no longer shows 100% at the start: that was MakeMKV's scan of the disc, now shown as "Reading the disc...".
+
+## 2026-12-27 - Windows App 1.1.0-beta.3: Poster Beside "Where the Files Go"
+
+### Added
+- A small poster at the right of "Where the files go" when the lookup has one for the title, so a wrong film or a remake is easy to spot. The name, the kind and any year must match; otherwise there is no picture. It is not saved with the files.
+
+## 2026-12-27 - Windows App 1.1.0-beta.3: Start Button Shows Overall Progress
+
+### Added
+- While a rip runs, the Start rip button fills up and says how far the whole job is, "Ripping - 22% overall". Ripping and encoding share it by how long each usually takes, from your past logs. The tab's percentage is the overall one too; the bar above the log is still for the current step.
+
+## 2026-12-27 - Windows App 1.1.0-beta.3: Offers to Look Up the Name
+
+### Added
+- Start rip offers to look up a name that has not been checked: "Look it up", "Use this name" or Cancel. It does not ask when the name was picked from a list or already used in the tab, when you typed a year, or when an earlier disc of it is there. A film without a year still goes straight to the lookup when the year question is on.
+
+## 2026-12-27 - Windows App 1.1.0-beta.3: Season Is a Counter
+
+### Changed
+- Season is an up/down counter like Disc, not a drop-down. Below 1 are "0 extras" (Season 0 folder) and "None" (no season folder).
+
+## 2026-12-27 - Windows App 1.1.0-beta.3: Season and Disc on Each Tab
+
+### Changed
+- A tab shows the season and disc as well as the name, "The World at War S2 D1", like the window title. A long name is shortened before its season and disc. Tabs are a little wider.
+- When a rip is done, its tab keeps that disc's name until you change the form or start the next one.
+
+## 2026-12-27 - Windows App 1.1.0-beta.3: Names for Drives
+
+### Added
+- "Name this drive" beside each drive list gives a drive your own name. It shows first in every list and message, "Films disk (F:)", and stays with the drive when its letter changes.
+- Drives without a name of yours show what they are: "Blu-ray drive (G:)", "DVD drive (D:)", or a disk's label, "Elements (F:)".
+
+## 2026-12-27 - Windows App 1.1.0-beta.2: Guesses the Next Disc of a Series
+
+### Added
+- For a TV series you already have some of, the app sets the season and disc that probably come next, says what it based that on, and offers the other likely answer as a link. It looks at finished discs, discs being ripped and the queue. Two discs of a first season, or as many as the season before, lead to disc 1 of the next season. Numbers on the disc's label, or set by you, are kept.
+
+## 2026-12-27 - Easier Set Up
+
+### Added
+- The Windows app's first-run box is two numbered steps. HandBrakeCLI has an Install button (Windows' own winget), and each program is ticked off by itself once it is found.
+- `HandBrakeCLI.exe` is also found when it is in the same folder as the app, or was installed with winget.
+
+### Changed
+- The README starts with a three-step guide for the Windows app and a short "Something not working?" table. The steps for the PowerShell scripts are shorter and have their own section.
+
+## 2026-12-27 - Windows App: Log Keeps Up, Clearer Close Question
+
+### Changed
+- Closing a tab asks more clearly: it says your files are not affected and shows where the log is, with a "Show log" button.
+
+### Fixed
+- The Activity log stays on the newest line. Only scrolling up yourself (wheel, scroll bar or keys) pauses it; a pointer resting on the log no longer can. Scrolling back to the end, or "Jump to latest", starts it again.
+- While you read or select text further up, new lines no longer move it.
+
+## 2026-12-27 - Windows App: Rip Several Discs of a Series at Once
+
+### Fixed
+- A second tab refused another disc or season of a series with "Two rips of one title would share its folders". Only the very same disc (title, season and disc number) is refused now, and the message says to check the disc number. A film's Disc 2 can run beside Disc 1 too.
+- Each disc of a series gets its own temporary folder (`C:\Video\Title\Season1\Disc1`), as `rip-disc.ps1` does. Disc 1 of every season used to share `C:\Video\Title`.
+
+## 2026-12-27 - Windows App: Clear Choices for Files Already There
+
+### Changed
+- When a film's folder already holds a video, the app and `RipDisc.exe` ask where the new rip goes: beside it (showing the exact name, such as `Film-Feature-2.mp4`), in a separate folder (`Film-2`), or cancel. It was a Yes / No question.
+- A series disc whose folder already holds episodes now asks too, before the rip: save it as the next free disc number, or keep both in the folder.
+- Files from an earlier rip in the temporary folder are kept unless you say otherwise: a new folder is the first choice, and deleting asks a second time. Delete used to be selected already.
+- A name that is taken gets `-2`, not `-1`. The scripts still use `-1`.
+- If a disc turns out to be a Blu-ray and its folder there already holds the film, the same question is asked before encoding.
+
+## 2026-12-27 - Windows App: Drive No Longer Stuck on "Busy" After a Cancel
+
+### Fixed
+- After a rip ended or was cancelled, its own tab could go on saying the drive was "busy - another rip is using it". This happened when a disc went in or out of any drive during the rip. The tab now reads the drives again when its rip ends, and "Start rip" looks again before it refuses a drive.
+
+## 2026-12-27 - Windows App: Picking a Suggestion Fills the Boxes
+
+### Changed
+- Picking a title in "Suggested" fills the name and year at once, with no need to press "Use". "Use" is still there for the match that is already selected when a search ends, or to put a title back after editing it.
+- Picking a film after a TV series unticks "TV series" when the earlier pick had ticked it.
+
+## 2026-12-27 - Windows App: Make Default for Jellyfin or Plex Names
+
+### Added
+- "Make default" beside "File names for", as the output drive has. "Save as defaults" includes the file naming too.
+
+### Changed
+- Picking Jellyfin or Plex now applies to that tab only. It used to change the default at once.
+- A queued rip keeps the naming picked for it, whichever tab processes the queue.
+
+### Fixed
+- The naming could be changed during a rip, which could mix the two styles in one folder. It is now locked while a rip runs.
+
+## 2026-12-27 - Windows App: Tidier "Where the files go"
+
+### Changed
+- The panel shows the folder, whether it is new, and one line each for the film and the extras (or the episodes). The tree drawing and the notes beside it are gone. The temporary folder is in the tooltip.
+
+## 2026-12-27 - Windows App: Save to a Folder
+
+### Added
+- "Folder..." beside the output drive saves rips into any folder, for example `F:\Films`. The title's own folder is made straight inside it, with no `DVDs`, `Bluray` or `Series` folder between. "Make default" and the encode queue keep the folder. `RipDisc.exe -outputDrive "F:\Films"` works too; the PowerShell scripts still take a drive letter only.
+
+## 2026-12-27 - Windows App: Suggestions Follow the Disc
+
+### Fixed
+- "Suggested" could still list titles for the disc before: after picking or editing a title, a new disc changed nothing, and ejecting did not clear the list. The list now always belongs to the disc in the drive.
+- A title picked with "Use" or "Look up..." is replaced when another disc goes in. A title typed by hand is still kept.
+- Reading the drives again with the same disc in no longer resets the season and disc number or searches again.
+
+## 2026-12-27 - Windows App: Shorter Title Suggestions
+
+### Changed
+- "Suggested" lists the cleaned disc title first, then the best match as `Title (Year)`, `Title [tt0000000]` and both, then the other IMDb matches as `Title (Year) [tt0000000]`. Actors and type tags are gone, in the "Look up..." window too. A match is only selected for you when it is a film of the same name; otherwise the cleaned title is.
+- "Suggested" is above the name and year boxes. "Use" fills those boxes, and they can still be edited.
+
+## 2026-12-26 - Windows App: Names the Episodes of a Series
+
+### Added
+- When a series disc is done, the Windows app shows what each file would be called (`Title-S01-E01.mp4`; extras and specials go to `Season 0`) and renames them when you agree. The first episode number can be changed, and files can be marked Episode, Extra or Special; the list updates each time. "Name the episodes when done" turns the offer off.
+- "Rename ripped episodes..." does the same for a series, season or disc folder ripped before.
+- The app runs the real `rename-series.ps1`, which is packed inside the exe, so the names, `rename-manifest.csv` and `undo-rename.ps1` are the same as from the scripts.
+- `rename-series.ps1 -PlanJson <file>` writes the plan as JSON; `-MarksJson <file>` takes exact file names to mark.
+
+### Changed
+- Series ripped by the C# app or `RipDisc.exe` go into a folder per disc (`Season 1\Disc1`), as `rip-disc.ps1` does. That keeps discs ripped side by side apart and lets episode numbers carry on from the disc before. A disc whose names were kept does not count towards the next disc: change the first episode number then.
+
+## 2026-12-26 - Windows App: Asks to Open the Finished Files
+
+### Changed
+- When a rip or the encode queue finishes, the Windows app asks "Open the finished files now?" (Yes / No). Before, it opened the folder without asking unless a box was unticked. Tick "Open the finished files without asking" to have them open straight away. The question is on for everyone after this update: the old setting is not read.
+
+## 2026-12-26 - Windows App 1.1.0-beta.1: One App, New Look, Licence Keys
+
+### Added
+- New look: the form on the left; where the files go, the progress and the log on the right; a dark tab bar with Settings and About. The app now scales properly on displays set above 100%.
+- The log is easier to read: a time on each line, steps as headings, errors in red. What MakeMKV and HandBrake print is hidden until "Show tool output" is ticked (errors in it always show). Scrolling back up is not interrupted by new lines. "Copy" copies all of it.
+- Settings: where MakeMKV, HandBrakeCLI and ffmpeg are, and the temporary folder. When a tool is missing the app says which, with buttons to its download page.
+- A downloaded app with no `ripdisc-config.json` beside it keeps its settings in `%LOCALAPPDATA%\RipTools`.
+- Licence keys, checked offline (`LicenceKey`, `LicenceStore`), entered in About. Nothing is locked: every feature works without one. `RipDisc.LicenceTool` makes the keys.
+- Music tabs (rip a CD with ripaudio inside the app), a finish time for the whole rip, one window however often the app is started, and suggested titles for the disc. These were only in a local build before.
+
+### Changed
+- The two separate lines of app work are one app now: tabs, busy drives, title lookup, saved defaults, output preview and Jellyfin/Plex naming (#240, #242, #244, #246, #247, #250) with the Blu-ray subtitle, never-touch-files and label fixes (#237, #241, #252).
+- "Make default" beside the output drive saves with the app's other defaults, no longer in `ripdisc-config.json`.
+
+### Fixed
+- A Blu-ray that was not ticked, but spotted by its size, was saved under `DVDs`; it now goes to `Bluray`.
+- After an encode that failed on subtitles, the retry now says `--subtitle none` rather than leaving it to the preset.
+
+**Testing status:** build 0 warnings, C# tests 252/252. An earlier build completed two real rips side by side on 2026-12-22 (a Blu-ray and a DVD). **This build has not ripped a real disc.** Its windows were checked by drawing them off-screen.
+
+## 2026-12-21 - RipDiscGui: Library Style (Jellyfin or Plex)
+
+### Added
+- A "Library:" choice in the app: Jellyfin (`Film (1970)-Feature.mp4`, `extras\`, the original naming) or Plex (`Film (1970).mp4`, Blu-ray `Film (1970) - BluRay.mp4`, extras in `Other\`). It is saved as `libraryStyle` in ripdisc-config.json, keeping every other key, so `rip-disc.ps1` uses the same choice (PR #249). The "Saved as:" preview follows it. New `LibraryNaming` in RipDisc.Core; `RipPaths.ExtrasFolderName`.
+
+### Fixed
+- A Blu-ray rip into a folder that already held the DVD's main file (or the other way round) was treated as "Feature already exists": the new film was not named and went into extras. Only this rip's own version now counts, and an existing main file is never prefixed, picked as the largest file or moved. In Plex style the prefix step would also have renamed `Film (1999).mp4`.
+
+**Testing status:** C# tests 194/194 (13 new: Plex and Jellyfin full runs incl. Blu-ray beside DVD, main-file matching, saving the style). Window drawn with Plex chosen. **Not run on a real disc;** saving into a real ripdisc-config.json not tried from the window (the test writes a temp copy).
+
+## 2026-12-21 - Windows App: Title and Year Lookup
+
+### Added
+- RipDiscGui.exe has a Year box and a "Look up..." button: it searches IMDb (the same keyless feed as `rip-disc.ps1`) and lists titles with year, kind and cast. A film of the same name is picked for you; otherwise you pick, search again, or type the title and year. Picking a TV series ticks "TV series".
+- With `movieFolderNaming: "title-year"` in the config, Start rip opens the lookup when a film has no year. An empty year is allowed. Not asked when the title already holds a year, when Disc 2+ finds Disc 1's folder, or when `askFolderYear` is false.
+- A "Saved as:" preview under the options shows the folder and file names the rip will make (film, extras, Disc 2, series, the temp folder), as a tree, and whether the folder is new or already there. It updates as you type (new `OutputPreview`). MakeMKV's own title names are only known after ripping, so `title_t01` stands in for them.
+- Defaults: "Save as defaults" stores the disc drive, output drive and queue choice for new tabs. Starting a rip to a drive that is not the default offers to make it so, once per drive. Kept in `ripdiscgui-settings.json`; `rip-disc.ps1` and `ripdisc-config.json` are unaffected.
+- Films with a year go to `DVDs\Title (Year)`, and the encode queue carries the year.
+- Disc labels have no apostrophes, and IMDb does not match "New Years Eve" to "New Year's Eve" (2011), so the search is repeated with one put in when no film of the same name is found.
+
+### Fixed
+- Blu-rays had every subtitle burned into the picture in the app and `RipDisc.exe`, even with the Blu-ray box ticked: MP4 cannot hold Blu-ray subtitles, so HandBrake burns them in despite `--subtitle-burned=none`. They now use `rip-disc.ps1`'s setting (`--subtitle scan --subtitle-burned`: only a short foreign-dialogue track is burned in). The Blu-ray box is set from the disc, and a title too big for a DVD switches Blu-ray mode on. Films already encoded need ripping again.
+- MakeMKV rips started by the app or `RipDisc.exe` (`mkv dev:D: ...`) were not seen as busy by other app windows, which then read the disc and offered the drive. If Windows cannot list the commands in time and a MakeMKV is running, no drive is read.
+- A drive Windows cannot see says "(not connected)" instead of "(default, not found)", the disc drive list moves to a connected drive, and Start rip says to check the leads instead of starting a rip that fails.
+- A tab frees its disc drive once the disc is ripped and ejected, so another tab can rip from it while the first still encodes. It used to hold the drive until the encode ended. The title stays reserved until then.
+- A tab in the background keeps its percentage in its title.
+
+### Changed
+- Closing a tab always asks first, also when nothing is running. Closing the window asks when it holds more than one tab.
+- The disc drive list no longer sits on a busy drive: it moves to the next free one, preferring a drive holding a DVD or Blu-ray (new `FreeDrive`). It stays put when every drive is busy, and in a tab that is ripping.
+- App and `RipDisc.exe`: with no year given, a film goes into the one existing `Title` or `Title (Year)` folder if there is one, as in `rip-disc.ps1`.
+
+### Not included
+- TheDiscDB and TMDb suggestions, near-miss folder names and the duplicate check are still PowerShell only.
+
+**Testing status:** build 0 warnings; C# tests 181/181 (39 new). The lookup was run against IMDb in the real window (New Years Eve gave "New Year's Eve" 2011, Little Big Man gave 1970), and a new window showed D: and G: busy during two real app rips. The close, defaults and background-tab changes were checked in the real window. Moving to the next free drive is unit-tested only (both real drives were busy). **No rip has been started with a year yet.**
+
+## 2026-12-21 - Windows App: Slow Drives No Longer Stuck
+
+### Fixed
+- A disc that took more than 3 seconds to answer (still spinning up) left its drive as "(busy, not answering)" until a disc was inserted or ejected. It now shows "(still reading the disc...)", and the disc name, type and title fill in when the drive answers. The drive is not read a second time. A typed title is still never replaced.
+
+**Testing status:** build 0 warnings; C# tests 142/142. Checked in the real window with a simulated slow answer. **Not seen with a real slow disc.**
+
+## 2026-12-21 - Windows App: Open the Folder When Finished
+
+### Added
+- RipDiscGui.exe has an "Open the folder when finished" tick box, on by default. Off: when a rip succeeds, a "finished" dialog names the folder and asks "Open the folder now?". The box can be changed while a rip runs (it is read at the end) and is remembered between runs in `%LOCALAPPDATA%\RipTools\ripdiscgui-settings.json` (new `AppSettings`; `ripdisc-config.json` is not touched).
+- Process queue opens (or asks about) all its folders once, at the end, instead of one after each job. "Queue the encode" rips have no finished files yet, so they neither open nor ask.
+
+### Changed
+- In the app, a cancelled rip no longer opens the leftovers folder; the log names it. A failed rip opens it only when the box is on. `RipDisc.exe` still opens the folder as before.
+
+### Fixed
+- The folder path is now quoted for Explorer (a comma in a title could open the wrong folder), and the app's log says so if Explorer cannot be started; the error used to be swallowed.
+
+**Testing status:** build 0 warnings; C# tests 142/142 (6 new). The box and the dialog were checked in the real window with a made-up finish. **Not seen at the end of a real rip; Explorer opening from the app was not run.**
+
+## 2026-12-20 - Windows App: Tabs, One Rip per Tab
+
+### Added
+- RipDiscGui.exe holds any number of rips in one window, one per tab. New tab: the "+" tab or Ctrl+T. Close a tab: its cross, a middle click, right-click > Close tab, or Ctrl+W (a running rip asks first, then stops cleanly). Ctrl+Tab moves between tabs. Each tab has its own title, drives, log and progress bar; the tab shows the title, the progress while it runs, and a tick, cross or square when it ends. A question from a tab in the background brings that tab to the front.
+- Tabs never clash (new `RunClaims` in RipDisc.Core): a drive another tab is ripping shows as busy, and Start rip refuses a drive or title another tab is using (two rips of one title would share its folders). Only one tab at a time can process the encode queue. Closing the window with rips running asks once, stops them all and closes when they have.
+- A typed title with characters a folder name cannot hold is no longer refused: the app offers a cleaned one ("AC/DC: Live" becomes "AC DC Live"; new `FolderName`).
+
+### Fixed
+- The app filled the title "<History Of David Copperfield>" from the disc label `<HISTORY_OF_DAVID_COPPERFIELD>`; `DiscLabel.Clean` now drops characters a folder name cannot hold (the PowerShell twin is #241).
+
+## 2026-12-20 - Windows App: MakeMKV-Busy Drives, Season Drop-Down
+
+### Added
+- RipDiscGui.exe finds drives a MakeMKV rip is using (`BusyDrives.MakeMkvRips`, `MakeMkvRipDrive`, `MakeMkvBusyDrives`, ports of the PowerShell `Get-MakeMkvRips` / `Get-MakeMkvBusyDrives`): the running `makemkvcon ... mkv disc:N all "folder"` command line is matched to the newest log (last 3 days) holding that command, and the log's `Drive: X:` line names the drive. Busy drives show "(busy - another rip is using it)" and are never read. If a rip's drive cannot be told (`Drive Index:` logs, no log), the other drives are not read either and show "(not read - a MakeMKV rip is running, drive not known)". Start rip checks busy drives again before starting (refuses a busy drive; asks Yes/No, default No, when a rip's drive is unknown). No volume-label fallback (unlike the PowerShell version), so no drive is touched.
+- Season is a drop-down: default 1, "0 (extras/specials)" writes to the series' `Season 0` folder (Jellyfin specials), "None (no season folder)". `RipOptions.SpecialsSeason` / `HasSeasonFolder`; the queue carries `SpecialsSeason`.
+
+### Not changed
+- PowerShell scripts: `rip-disc.ps1 -Series` without `-Season` still means no season folder.
+
+**Testing status:** build 0 warnings; C# tests 121/121 (8 new). Busy-drive detection checked live against real rips (Meru on D: and Million Dollar Baby on G: gave "D:, G:" in 70 ms; Everest on G: gave "G:") without touching a drive. **The app window was not seen showing a busy drive, and the Season drop-down has not been seen on screen.**
+## 2026-12-20 - A Rip Never Touches Files It Did Not Make
+
+### Fixed
+Windows app and `RipDisc.exe` (C#):
+- Every jpg, png, gif and bmp in the output folder was deleted, including a film's Jellyfin artwork. Nothing in the output folder is deleted any more.
+- HandBrake could overwrite an existing MP4 of the same name, and the Blu-ray subtitle retry deleted it first. Each encode now claims a free name (`-1`, `-2` ...) that no other rip can be given.
+- A movie's Disc 1 deleted its temp folder with everything in it, including Disc 2's MKVs (Disc 2 rips into a subfolder). Only the MKVs that were encoded are removed now, and the folder only if empty.
+- Files already in the output folder were renamed, picked as the Feature or moved to `extras`. Step 3 now handles only this run's files.
+- A movie whose folder already holds a video asks before ripping (default No), so two films with one title are not mixed up.
+- A failed or cancelled encode removes its own half-written file and keeps the MKVs; an empty output file counts as a failure.
+
+`rip-disc.ps1` and `continue-rip.ps1`:
+- Step 3 renamed and moved files that were there before the rip (`movie.nfo`, subtitles, other videos). It now handles only this run's files (`$script:OwnRipFiles`), including series naming (`-OnlyFiles`).
+- The image clean-up is gone. It spared artwork that was there before the rip, but not artwork Jellyfin saved during it.
+- `continue-rip.ps1` took any MP4 of the same name as a finished encode, then deleted the MKVs: a half-written one, or another rip's `title_t00.mp4`. It must now be complete (`Test-Mp4Complete`) and no older than the MKV (`Get-FinishedEncode`).
+- `-Force` overwrote the existing MP4; it is now kept and the new encode gets its own name.
+- The check that encodes worked before the MKVs are removed counted other films in the folder. It now needs every one of this run's encodes.
+- The temp folder is no longer removed recursively (`Remove-EncodedMkvs`).
+- `Get-UniqueFilePath` read `[` and `]` as wildcards, so a taken name such as `[REC]-t00.mp4` looked free.
+- A name clash while adding the title prefix gets a free name instead of failing after ten tries.
+
+**Testing status:** new tests/Test-NeverTouchExistingFiles.ps1 runs the real Step 2 clean-up and Step 3 of both scripts on folders already in use (45/45; the previous scripts fail it). C# tests 124/124 (11 new). Test-OutputDriveAndGenre not run (real rips in progress). **Not run on a real disc.**
+## 2026-12-20 - Disc Labels With Brackets
+
+### Fixed
+- A disc labelled `<HISTORY_OF_DAVID_COPPERFIELD>` was offered as the title "<History Of David Copperfield>". `Clean-DiscName` now drops characters a folder name cannot hold (`< > : " / \ | ? *`), giving "History Of David Copperfield".
 
 ## 2026-12-20 - Publish the Windows App for Other People
 
