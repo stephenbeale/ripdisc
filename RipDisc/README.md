@@ -102,7 +102,7 @@ RipDisc -title <title> [options]
 - `-disc <int>` - Disc number (default: 1)
 - `-drive <string>` - Drive letter (default: `defaultInputDrive` from config, else D:)
 - `-driveIndex <int>` - Drive index for MakeMKV (default: -1)
-- `-outputDrive <string>` - Output drive letter (default: `defaultOutputDrive` from config, else E:). `F`, `F:` and `F:\` all work.
+- `-outputDrive <string>` - Output drive letter (default: `defaultOutputDrive` from config, else E:). `F`, `F:` and `F:\` all work. A folder (`"F:\Films"`) works too: the title's folder goes straight into it, with no `DVDs`, `Bluray` or `Series` folder.
 - `-queue` - Rip now, add the encode to the shared queue
 - `-processQueue` - Encode every queued job, one at a time
 - `-bluray` - If an encode with subtitles fails, retry without them (Blu-ray PGS subtitles)

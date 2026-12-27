@@ -57,7 +57,7 @@ class Program
         Console.WriteLine("  -disc <int>            Disc number (default: 1)");
         Console.WriteLine("  -drive <string>        Drive letter (default: defaultInputDrive in ripdisc-config.json, else D:)");
         Console.WriteLine("  -driveIndex <int>      Drive index for MakeMKV (default: -1)");
-        Console.WriteLine("  -outputDrive <string>  Output drive letter (default: defaultOutputDrive in ripdisc-config.json, else E:)");
+        Console.WriteLine("  -outputDrive <string>  Output drive letter, or a folder like F:\\Films (default: defaultOutputDrive in ripdisc-config.json, else E:)");
         Console.WriteLine("  -queue                 Queue encoding instead of running inline");
         Console.WriteLine("  -bluray                Retry encodes without subtitles if Blu-ray PGS subtitles fail");
         Console.WriteLine();
