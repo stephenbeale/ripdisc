@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Picking a Suggestion Fills the Boxes
+
+### Changed
+- Picking a title in "Suggested" fills the name and year at once, with no need to press "Use". "Use" is still there for the match that is already selected when a search ends, or to put a title back after editing it.
+- Picking a film after a TV series unticks "TV series" when the earlier pick had ticked it.
+
 ## 2026-12-27 - Windows App: Make Default for Jellyfin or Plex Names
 
 ### Added

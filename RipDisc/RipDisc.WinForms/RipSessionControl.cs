@@ -104,6 +104,8 @@ public class RipSessionControl : UserControl, ITabSession
     private string? _suggestedDisc;
     // Year taken from a lookup: dropped when the title is edited afterwards, a typed year is kept
     private string? _lookedUpYear;
+    // TV series was ticked by a picked suggestion, so picking a film instead unticks it
+    private bool _seriesFromSuggestion;
     private bool _refreshingDrives;
     private bool _refreshAgain;
     private bool _suppressDriveChanged;
@@ -233,6 +235,8 @@ public class RipSessionControl : UserControl, ITabSession
         _suggested.DropDownWidth = 640;
         _progressText.Font = Theme.Strong;
         _useSuggestion.Click += (_, _) => UseSuggestion();
+        // Only a pick by the user: the list also selects a match by itself when a search ends
+        _suggested.SelectionChangeCommitted += (_, _) => UseSuggestion();
         _suggested.SelectedIndexChanged += (_, _) => _useSuggestion.Enabled = _suggested.SelectedItem is TitleCandidate && _cancellation == null;
         _tips.SetToolTip(_useSuggestion, "Put the suggested title and year in the boxes below, where you can change them");
         ShowSuggestionText("(fills in when a disc is read)");
@@ -699,8 +703,10 @@ public class RipSessionControl : UserControl, ITabSession
         _title.Text = FolderName.Clean(pick.Title);
         _year.Text = _lookedUpYear = pick.Year;
         TitlePicked();
-        if (pick.IsSeries)
-            _series.Checked = true;
+        if (pick.IsSeries && !_series.Checked)
+            _series.Checked = _seriesFromSuggestion = true;
+        else if (!pick.IsSeries && _seriesFromSuggestion)
+            _series.Checked = _seriesFromSuggestion = false;
         _statusLabel.Text = $"Title set to {pick.Title}{(pick.Year.Length > 0 ? $" ({pick.Year})" : "")}{(pick.IsSeries ? " - TV series ticked, check the season" : "")}";
     }
 
