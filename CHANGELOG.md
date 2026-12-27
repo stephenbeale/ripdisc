@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
-## 2026-12-27 - Windows App: Guesses the Next Disc of a Series
+## 2026-12-27 - Windows App 1.1.0-beta.2: Guesses the Next Disc of a Series
 
 ### Added
 - For a TV series you already have some of, the app sets the season and disc that probably come next, says what it based that on, and offers the other likely answer as a link. It looks at finished discs, discs being ripped and the queue. Two discs of a first season, or as many as the season before, lead to disc 1 of the next season. Numbers on the disc's label, or set by you, are kept.
