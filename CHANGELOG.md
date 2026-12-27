@@ -4,12 +4,12 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased - Windows App: Choice of Quality
+## 2026-12-27 - Windows App 1.1.0-beta.3: Choice of Quality
 
 ### Added
 - "Quality" under "Save to": Standard (HandBrake's Fast 1080p30, as before), High (HQ 1080p30 Surround) or Highest (Super HQ 1080p30 Surround). High and Highest keep more detail and surround sound, which Standard turns into stereo, but take longer and make bigger files. "Make default" keeps a pick for new tabs; a queued rip keeps its own. The scripts still use Fast 1080p30.
 
-## Unreleased - Windows App: Logs Window, Shorter Close-Tab Question
+## 2026-12-27 - Windows App 1.1.0-beta.3: Logs Window, Shorter Close-Tab Question
 
 ### Added
 - "Logs", beside About: the 200 newest rips (films, series and music CDs) with when they started and whether they finished, failed or stopped part-way, and the log of the one you pick. It is a window of its own, with a box to find a title; click a heading to sort by date, title or result.
@@ -17,14 +17,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Changed
 - Closing a tab with nothing running says "Safe to close" and asks Yes or No (No is the default, for a click by mistake). "Show log" and where the log is are still there, in the small print.
 
-## Unreleased - Windows App: The Folder Is Named as Entered
+## 2026-12-27 - Windows App 1.1.0-beta.3: The Folder Is Named as Entered
 
 ### Added
 - The year now counts for a TV series too: "The World at War (1973)". It used to be left out without saying so.
 - A title picked with its IMDb id gets a tick box, "Add [imdbid-tt0071075] to the folder's name" ({imdb-...} for Plex). The id used to disappear. It goes in the folder's name, not in a series' file names.
 - When the title is in the library already under another name, Start rip asks: rename that folder, keep using it, or make a second one. "Where the files go" says so beforehand.
 
-## Unreleased - Windows App: Rename Window Out of the Way, Progress Starts at 0
+## 2026-12-27 - Windows App 1.1.0-beta.3: Rename Window Out of the Way, Progress Starts at 0
 
 ### Changed
 - "Name the episodes?" is a window of its own: the tabs stay usable, so the next disc can start. It first reads the files' lengths and only then opens, without taking the keyboard. Nothing opens when there is nothing to rename.
@@ -32,33 +32,33 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - A rip no longer shows 100% at the start: that was MakeMKV's scan of the disc, now shown as "Reading the disc...".
 
-## Unreleased - Windows App: Poster Beside "Where the Files Go"
+## 2026-12-27 - Windows App 1.1.0-beta.3: Poster Beside "Where the Files Go"
 
 ### Added
 - A small poster at the right of "Where the files go" when the lookup has one for the title, so a wrong film or a remake is easy to spot. The name, the kind and any year must match; otherwise there is no picture. It is not saved with the files.
 
-## Unreleased - Windows App: Start Button Shows Overall Progress
+## 2026-12-27 - Windows App 1.1.0-beta.3: Start Button Shows Overall Progress
 
 ### Added
 - While a rip runs, the Start rip button fills up and says how far the whole job is, "Ripping - 22% overall". Ripping and encoding share it by how long each usually takes, from your past logs. The tab's percentage is the overall one too; the bar above the log is still for the current step.
 
-## Unreleased - Windows App: Offers to Look Up the Name
+## 2026-12-27 - Windows App 1.1.0-beta.3: Offers to Look Up the Name
 
 ### Added
 - Start rip offers to look up a name that has not been checked: "Look it up", "Use this name" or Cancel. It does not ask when the name was picked from a list or already used in the tab, when you typed a year, or when an earlier disc of it is there. A film without a year still goes straight to the lookup when the year question is on.
 
-## Unreleased - Windows App: Season Is a Counter
+## 2026-12-27 - Windows App 1.1.0-beta.3: Season Is a Counter
 
 ### Changed
 - Season is an up/down counter like Disc, not a drop-down. Below 1 are "0 extras" (Season 0 folder) and "None" (no season folder).
 
-## Unreleased - Windows App: Season and Disc on Each Tab
+## 2026-12-27 - Windows App 1.1.0-beta.3: Season and Disc on Each Tab
 
 ### Changed
 - A tab shows the season and disc as well as the name, "The World at War S2 D1", like the window title. A long name is shortened before its season and disc. Tabs are a little wider.
 - When a rip is done, its tab keeps that disc's name until you change the form or start the next one.
 
-## Unreleased - Windows App: Names for Drives
+## 2026-12-27 - Windows App 1.1.0-beta.3: Names for Drives
 
 ### Added
 - "Name this drive" beside each drive list gives a drive your own name. It shows first in every list and message, "Films disk (F:)", and stays with the drive when its letter changes.
