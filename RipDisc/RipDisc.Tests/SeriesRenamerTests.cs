@@ -68,6 +68,17 @@ public sealed class SeriesRenamerTests : IDisposable
     }
 
     [Fact]
+    public async Task EpisodeNames_TheAnswerFromTheScriptIsRead()
+    {
+        // Online or not, there is no such series: no names, and the numbers are given as always
+        var report = await _renamer.RunAsync(Disc(1, "t00.mp4"), apply: false, episodeNames: true);
+        Assert.EndsWith("-S02-E01.mp4", Assert.Single(report.Items).NewName);
+        Assert.Null(report.Names!.Show);
+        Assert.StartsWith("No episode names", report.Names.Message);
+        Assert.Null((await _renamer.RunAsync(Disc(1), apply: false)).Names);
+    }
+
+    [Fact]
     public async Task MissingFolder_SaysSo()
     {
         var problem = await Assert.ThrowsAsync<InvalidOperationException>(() => _renamer.RunAsync(_temp.Combine("nowhere"), apply: false));

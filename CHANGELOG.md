@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Episodes' Own Names
+
+### Added
+- TV episodes can get their own names: `The World at War-S01-E05 - Barbarossa.mp4`. The names come from TVmaze, free and with no key. In the Windows app, "Add the episodes' own names" in the rename window (on by default, remembered); in PowerShell, `rename-series.ps1 -EpisodeNames`. Episodes that already have their number get the name added. When several series share a title the user is asked which one it is; nothing is guessed. Extras and specials are not named.
+
 ## Unreleased - Windows App: Music CDs Built In
 
 ### Added

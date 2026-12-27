@@ -6,8 +6,14 @@ namespace RipDisc.Core;
 /// <summary>One file in the rename script's plan.</summary>
 public sealed record RenameItem(string Folder, string OriginalName, string NewName, string Kind, double? DurationSec, string Note, bool Skip);
 
+/// <summary>A series at TVmaze: "The Office (2001)".</summary>
+public sealed record NamedShow(int Id, string Text);
+
+/// <summary>Where the episodes' own names came from. No show: Message says why, Choices are the series sharing the title.</summary>
+public sealed record EpisodeNameSource(NamedShow? Show, IReadOnlyList<NamedShow>? Choices, string? Message);
+
 /// <summary>What rename-series.ps1 would do, or did.</summary>
-public sealed record RenameReport(int Folders, int Renamed, int Skipped, int Failed, IReadOnlyList<RenameItem> Items);
+public sealed record RenameReport(int Folders, int Renamed, int Skipped, int Failed, IReadOnlyList<RenameItem> Items, EpisodeNameSource? Names = null);
 
 /// <summary>
 /// Names a series' episodes with the real rename-series.ps1 (carried inside this assembly), so
@@ -37,9 +43,12 @@ public sealed class SeriesRenamer
 
     /// <param name="startEpisode">First episode number, or 0 to carry on from the earlier discs.</param>
     /// <param name="kinds">Files the user marked: original name to Episode, Extra or Special.</param>
+    /// <param name="episodeNames">Put the episodes' own names, looked up at TVmaze, in the file names.</param>
+    /// <param name="showId">The TVmaze series to take them from, or 0 to find it by title.</param>
     /// <exception cref="InvalidOperationException">The script failed; the message says why.</exception>
     public async Task<RenameReport> RunAsync(string folder, bool apply, int startEpisode = 0,
-        IReadOnlyDictionary<string, string>? kinds = null, CancellationToken token = default)
+        IReadOnlyDictionary<string, string>? kinds = null, CancellationToken token = default,
+        bool episodeNames = false, int showId = 0)
     {
         if (!Directory.Exists(folder))
             throw new InvalidOperationException($"Folder not found: {folder}");
@@ -67,6 +76,12 @@ public sealed class SeriesRenamer
             {
                 start.ArgumentList.Add("-StartEpisode");
                 start.ArgumentList.Add(startEpisode.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            if (episodeNames)
+            {
+                start.ArgumentList.Add("-EpisodeNames");
+                start.ArgumentList.Add("-TvMazeId");
+                start.ArgumentList.Add(showId.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             if (kinds is { Count: > 0 })
             {

@@ -26,8 +26,12 @@ internal sealed class RenameEpisodesDialog : ThemedForm
     private readonly ListView _list = new()
     {
         View = View.Details, FullRowSelect = true, HideSelection = false, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle,
-        HeaderStyle = ColumnHeaderStyle.Nonclickable, AccessibleName = "Files and their new names"
+        HeaderStyle = ColumnHeaderStyle.Nonclickable, ShowItemToolTips = true, AccessibleName = "Files and their new names"
     };
+    private readonly CheckBox _names = new() { Text = "Add the episodes' own names", AutoSize = true };
+    private readonly Label _whichLabel = new() { Text = "      Which series?", AutoSize = true, Visible = false };
+    private readonly ComboBox _which = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, Visible = false, DisplayMember = nameof(NamedShow.Text), AccessibleName = "Which series" };
+    private int _showId;
     private readonly Label _message = new() { AutoSize = true, ForeColor = Theme.Muted, UseMnemonic = false, Margin = new Padding(0, 8, 0, 4) };
     private readonly FlatButton _rename = new() { Text = "Rename", Primary = true, MinimumSize = new Size(110, 32), Enabled = false };
     private readonly FlatButton _keep = new() { Text = "Keep these names", MinimumSize = new Size(110, 32) };
@@ -36,6 +40,10 @@ internal sealed class RenameEpisodesDialog : ThemedForm
         new() { Text = "Episode" }, new() { Text = "Extra" }, new() { Text = "Special" }
     };
     private readonly System.Windows.Forms.Timer _delay = new() { Interval = 500 };
+
+    /// <summary>Told when the user ticks or unticks the episodes' own names.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Action<bool>? NamesChosen { get; init; }
 
     /// <summary>What was done, or null when the names were kept.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -53,8 +61,9 @@ internal sealed class RenameEpisodesDialog : ThemedForm
     public static RenameEpisodesDialog? For(string folder) =>
         Open.FirstOrDefault(d => d._folder.TrimEnd('\\').Equals(folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
 
-    public RenameEpisodesDialog(SeriesRenamer renamer, string folder)
+    public RenameEpisodesDialog(SeriesRenamer renamer, string folder, bool episodeNames)
     {
+        _names.Checked = episodeNames;
         SuspendLayout();
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -76,6 +85,7 @@ internal sealed class RenameEpisodesDialog : ThemedForm
         card.Add(new Label { Text = folder, AutoSize = true, Font = Theme.Small, ForeColor = Theme.Muted, UseMnemonic = false, Margin = new Padding(0, 0, 0, 4) });
         card.Add(new Row((new Label { Text = "First episode number", AutoSize = true }, false), (_first, false),
             (new Label { Text = "      Selected files are:", AutoSize = true }, false), (_marks[0], false), (_marks[1], false), (_marks[2], false)));
+        card.Add(new Row((_names, false), (_whichLabel, false), (_which, false)));
         card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         card.Controls.Add(_list, 0, card.RowCount++);
         card.Add(_message);
@@ -99,6 +109,18 @@ internal sealed class RenameEpisodesDialog : ThemedForm
             if (_showing)
                 return;
             _start = (int)_first.Value;
+            WaitForPreview();
+        };
+        _names.CheckedChanged += (_, _) =>
+        {
+            NamesChosen?.Invoke(_names.Checked);
+            WaitForPreview();
+        };
+        _which.SelectedIndexChanged += (_, _) =>
+        {
+            if (_showing || _which.SelectedItem is not NamedShow show)
+                return;
+            _showId = show.Id;
             WaitForPreview();
         };
         foreach (var mark in _marks)
@@ -160,7 +182,7 @@ internal sealed class RenameEpisodesDialog : ThemedForm
     // Column widths are not scaled with the window, so they are shares of it
     private void FitColumns()
     {
-        var shares = new[] { 0.32, 0.08, 0.33, 0.26 };
+        var shares = new[] { 0.21, 0.08, 0.53, 0.17 };
         for (var i = 0; i < shares.Length; i++)
         {
             var width = (int)(_list.ClientSize.Width * shares[i]);
@@ -198,7 +220,7 @@ internal sealed class RenameEpisodesDialog : ThemedForm
         Say("Reading the files' lengths...", Theme.Muted);
         try
         {
-            var report = await _renamer.RunAsync(_folder, apply: false, _start, _kinds, mine.Token);
+            var report = await _renamer.RunAsync(_folder, apply: false, _start, _kinds, mine.Token, _names.Checked, _showId);
             if (IsDisposed || mine.IsCancellationRequested)
                 return;
             _loaded = report;
@@ -222,6 +244,7 @@ internal sealed class RenameEpisodesDialog : ThemedForm
             var length = item.DurationSec is { } s and > 0 ? TimeSpan.FromSeconds(s).ToString(s >= 3600 ? @"h\:mm\:ss" : @"m\:ss") : "?";
             _list.Items.Add(new ListViewItem(new[] { item.OriginalName, length, item.Skip ? "(not renamed)" : item.NewName, item.Note })
             {
+                ToolTipText = item.Skip ? item.Note : $"{item.NewName}\n{item.Note}".TrimEnd(),
                 Tag = item, Selected = selected.Contains(item.OriginalName),
                 ForeColor = item.Skip ? Theme.Muted : item.Kind == "Episode" ? Theme.Ink : Theme.Link
             });
@@ -229,19 +252,33 @@ internal sealed class RenameEpisodesDialog : ThemedForm
         _list.EndUpdate();
 
         var episode = report.Items.Where(i => i.Kind == "Episode")
-            .Select(i => System.Text.RegularExpressions.Regex.Match(i.NewName, @"-E(\d+)\.")).FirstOrDefault(m => m.Success);
+            .Select(i => System.Text.RegularExpressions.Regex.Match(i.NewName, @"-E(\d+)(?: - .+)?\.[^.]+$")).FirstOrDefault(m => m.Success);
         if (_start == 0 && episode != null)
         {
             _showing = true;
             _first.Value = Math.Clamp(int.Parse(episode.Groups[1].Value), 1, 999);
             _showing = false;
         }
+        ShowSeries(report.Names);
+        var names = _names.Checked && report.Names?.Message is { Length: > 0 } said ? " " + said : "";
         var count = report.Items.Count(i => !i.Skip);
         _rename.Enabled = count > 0;
         if (count == 0)
-            Say("There is nothing to rename here: the files already have their names.", Theme.Muted);
+            Say("There is nothing to rename here: the files already have their names." + names, Theme.Muted);
         else
-            Say($"{count} file(s) will be renamed. Extras and specials go to the series' Season 0 folder. An undo script is put beside the files.", Theme.Muted);
+            Say($"{count} file(s) will be renamed. Extras and specials go to the series' Season 0 folder. An undo script is put beside the files.{names}", Theme.Muted);
+    }
+
+    // Asked only when several series share the title
+    private void ShowSeries(EpisodeNameSource? names)
+    {
+        _showing = true;
+        var choices = _names.Checked ? names?.Choices ?? Array.Empty<NamedShow>() : Array.Empty<NamedShow>();
+        _which.Visible = _whichLabel.Visible = choices.Count > 1;
+        _which.Items.Clear();
+        _which.Items.AddRange(choices.ToArray<object>());
+        _which.SelectedItem = choices.FirstOrDefault(c => c.Id == names?.Show?.Id);
+        _showing = false;
     }
 
     private async Task RenameAsync()
@@ -252,14 +289,14 @@ internal sealed class RenameEpisodesDialog : ThemedForm
             return;
         }
         _renaming = true;
-        _rename.Enabled = _keep.Enabled = _first.Enabled = _list.Enabled = false;
+        _rename.Enabled = _keep.Enabled = _first.Enabled = _list.Enabled = _names.Enabled = _which.Enabled = false;
         foreach (var mark in _marks)
             mark.Enabled = false;
         Say("Renaming...", Theme.Muted);
         string? problem = null;
         try
         {
-            Done = await _renamer.RunAsync(_folder, apply: true, _start, _kinds);
+            Done = await _renamer.RunAsync(_folder, apply: true, _start, _kinds, default, _names.Checked, _showId);
             if (Done.Failed > 0)
                 problem = "The files could not be renamed: the undo list could not be written there. They keep their names.";
         }

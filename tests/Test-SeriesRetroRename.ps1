@@ -551,6 +551,64 @@ try {
         & (Join-Path $fs "Disc$d\undo-rename.ps1") 6>$null 3>$null | Out-Null
     }
     Assert-Equal $before (Get-RelNames $fred) 'every folder''s undo restores the original (repeated) names, temporary names included'
+
+    # ---------------------------------------------------------------------------
+    Write-Host "`nEpisodes' own names (TVmaze, mocked)" -ForegroundColor Cyan
+
+    $script:Asked = @()
+    function Invoke-TvMazeRequest {
+        param([string]$Path)
+        $script:Asked += $Path
+        $show = { param($id, $name, $date) [pscustomobject]@{ id = $id; name = $name; premiered = $date } }
+        if ($Path -like '/lookup/shows*') { return (& $show 7 'World' '1973-10-31') }
+        if ($Path -like '*q=Offline*') { throw 'no connection' }
+        if ($Path -like '/search/*World*') { return @([pscustomobject]@{ show = (& $show 7 'The World' '1973-10-31') }, [pscustomobject]@{ show = (& $show 8 'World Cup' '1998-01-01') }) }
+        if ($Path -like '/search/*Office*') { return @([pscustomobject]@{ show = (& $show 526 'The Office' '2005-03-24') }, [pscustomobject]@{ show = (& $show 1292 'The Office' '2001-07-09') }) }
+        if ($Path -like '/search/*') { return @([pscustomobject]@{ show = (& $show 9 'Something Else' '2000-01-01') }) }
+        return @(
+            [pscustomobject]@{ season = 1; number = 1; name = 'A New: Germany? (1933 - 1939)' }
+            [pscustomobject]@{ season = 1; number = 2; name = 'Mr. E05. Two' }
+            [pscustomobject]@{ season = 1; number = 3; name = 'Episode 3' }
+            [pscustomobject]@{ season = 1; number = 4; name = 'Alone' }
+            [pscustomobject]@{ season = 1; number = $null; name = 'A special' }
+            [pscustomobject]@{ season = 2; number = 1; name = 'Wrong season' }
+        )
+    }
+    $world = Join-Path $tempRoot 'World (1973)'
+    New-DiscFolder (Join-Path $world 'Season 1\Disc1') @{ 'a_t00.mp4' = 50; 'a_t01.mp4' = 50 }
+    New-DiscFolder (Join-Path $world 'Season 1\Disc2') @{ 'a_t00.mp4' = 50; 'a_t01.mp4' = 50 }
+    $before = Get-RelNames $world
+    $r = Invoke-SeriesRetroRename -Root $world -NoTmdb -EpisodeNames -GetDuration $getDuration
+    Assert-Equal $before (Get-RelNames $world) "a preview with names changes nothing"
+    Assert-Equal 'Episode names: The World (1973), from TVmaze.' $r.Names.Message "says which series the names are from"
+
+    $null = Invoke-SeriesRetroRename -Root (Join-Path $world 'Season 1\Disc1') -NoTmdb -Apply -Yes -EpisodeNames -GetDuration $getDuration -UndoScriptSource $undoPath
+    Assert-Equal 'World (1973)-S01-E01 - A New Germany (1933 - 1939).mp4,World (1973)-S01-E02 - Mr. E05. Two.mp4' (Get-RelNames (Join-Path $world 'Season 1\Disc1')) "names go after the number, without forbidden characters"
+    $null = Invoke-SeriesRetroRename -Root (Join-Path $world 'Season 1\Disc2') -NoTmdb -Apply -Yes -GetDuration $getDuration -UndoScriptSource $undoPath
+    Assert-Equal 'World (1973)-S01-E03.mp4,World (1973)-S01-E04.mp4' (Get-RelNames (Join-Path $world 'Season 1\Disc2')) "the next disc counts on from named episodes"
+
+    foreach ($f in 'E03', 'E04') { $script:Durations[(Join-Path $world "Season 1\Disc2\World (1973)-S01-$f.mp4")] = 3000 }
+    $null = Invoke-SeriesRetroRename -Root $world -NoTmdb -Apply -Yes -EpisodeNames -GetDuration $getDuration -UndoScriptSource $undoPath
+    Assert-Equal 'World (1973)-S01-E03.mp4,World (1973)-S01-E04 - Alone.mp4' (Get-RelNames (Join-Path $world 'Season 1\Disc2')) "a numbered episode gets its name and keeps its number; 'Episode 3' is no name"
+    $named = Get-RelNames $world
+    $r = Invoke-SeriesRetroRename -Root $world -NoTmdb -Apply -Yes -EpisodeNames -GetDuration $getDuration
+    Assert-Equal 0 $r.Renamed "running it again renames nothing"
+    foreach ($f in @(Get-ChildItem $world -Recurse -Filter *.mp4)) { $script:Durations[$f.FullName] = 3000 }
+    $null = Invoke-SeriesRetroRename -Root $world -NoTmdb -Apply -Yes -Renumber -GetDuration $getDuration
+    Assert-Equal $named (Get-RelNames $world) "-Renumber without names keeps the names of episodes whose number stays"
+    & $undoPath -ManifestPath (Join-Path $world 'Season 1\Disc1\rename-manifest.csv') *> $null
+    Assert-Equal 'a_t00.mp4,a_t01.mp4' (Get-RelNames (Join-Path $world 'Season 1\Disc1')) "undo brings the first names back"
+
+    $x = Find-TvMazeShow -Title 'The Office'
+    Assert-True ($null -eq $x.Show -and $x.Choices.Count -eq 2) "a title two series share is not guessed"
+    Assert-Equal 1292 (Find-TvMazeShow -Title 'The Office (2001)').Show.Id "the year decides"
+    Assert-True ($null -eq (Find-TvMazeShow -Title 'The Office (1999)').Show) "a year that fits neither picks neither"
+    Assert-Equal 526 (Find-TvMazeShow -Title 'The Office' -ShowId 526).Show.Id "the chosen series is used"
+    Assert-True ($null -eq (Find-TvMazeShow -Title 'Nothing Like It').Show) "a different title is never used"
+    Assert-True ((Find-TvMazeShow -Title 'Offline').Message -like '*could not be asked*') "no connection: says so, does not stop"
+    $script:Asked = @()
+    $x = Find-TvMazeShow -Title 'Whatever' -ImdbId 'tt0071075'
+    Assert-Equal '/lookup/shows?imdb=tt0071075 7' "$($script:Asked -join ',') $($x.Show.Id)" "an IMDb id in the folder name finds the series"
 }
 finally {
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

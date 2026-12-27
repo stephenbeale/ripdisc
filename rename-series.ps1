@@ -65,6 +65,14 @@
     folder, files go through temporary names; both steps are in the manifest, so
     undo-rename.ps1 still restores every name. Extras are left alone.
 
+.PARAMETER EpisodeNames
+    Also put each episode's own name in its file name (<Title>-S01-E05 - Barbarossa.mp4). The
+    names come from TVmaze (free, no key), by season and episode number. Files that already have
+    their number get the name added. Check them: some DVD sets use another order.
+
+.PARAMETER TvMazeId
+    With -EpisodeNames: which series to use when several share the title. The ids are listed then.
+
 .PARAMETER Apply
     Actually rename. Without it, dry run only.
 
@@ -88,6 +96,9 @@
     .\rename-series.ps1 "F:\Series\Silicon Valley\Season 3" -Apply # rename Season 3, confirming each disc
 
 .EXAMPLE
+    .\rename-series.ps1 "F:\Series\The World at War" -EpisodeNames # preview with the episodes' own names
+
+.EXAMPLE
     .\rename-series.ps1 "F:\Series\Silicon Valley\Season 3\Disc2" -StartEpisode 6 -Apply
 
 .EXAMPLE
@@ -109,6 +120,8 @@ param(
     [string[]]$MarkExtra = @(),
     [string[]]$MarkEpisode = @(),
     [switch]$Renumber,
+    [switch]$EpisodeNames,
+    [int]$TvMazeId = 0,
     [string]$PlanJson = "",
     [string]$MarksJson = ""
 )
@@ -151,6 +164,7 @@ if ($MarksJson) {
 
 $summary = Invoke-SeriesRetroRename -Root $Path -Title $Title -Season $Season -StartEpisode $StartEpisode `
     -Apply:$Apply -Yes:$Yes -NoTmdb:$NoTmdb -MarkKinds $markKinds -Renumber:$Renumber `
+    -EpisodeNames:$EpisodeNames -TvMazeId $TvMazeId `
     -HandBrakePath $script:Config_HandBrakePath `
     -UndoScriptSource (Join-Path $PSScriptRoot "undo-rename.ps1")
 if ($PlanJson) {
@@ -161,7 +175,7 @@ if ($PlanJson) {
         }
     })
     $report = [pscustomobject]@{ Folders = $summary.Units; Renamed = $summary.Renamed; Skipped = $summary.Skipped
-        Failed = @($summary.Results | Where-Object { $_.Result.Failed }).Count; Items = $items }
-    [System.IO.File]::WriteAllText($PlanJson, (ConvertTo-Json -InputObject $report -Depth 4))
+        Failed = @($summary.Results | Where-Object { $_.Result.Failed }).Count; Items = $items; Names = $summary.Names }
+    [System.IO.File]::WriteAllText($PlanJson, (ConvertTo-Json -InputObject $report -Depth 6))
 }
 if ($Apply -and $summary.Units -gt 0) { Write-Host "Log: $script:LogFile" -ForegroundColor Gray }

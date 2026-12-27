@@ -1623,8 +1623,9 @@ public class RipSessionControl : UserControl, ITabSession
                 already.Activate();
             return;
         }
-        using var dialog = new RenameEpisodesDialog(new SeriesRenamer(_config), folder)
+        using var dialog = new RenameEpisodesDialog(new SeriesRenamer(_config), folder, AppSettings.Load(AppSettings.DefaultPath).AddEpisodeNames)
         {
+            NamesChosen = on => AppSettings.Update(AppSettings.DefaultPath, s => s.AddEpisodeNames = on),
             WhyNot = () => _claims.IsSavingInto(folder) ? "A rip is still saving into this folder. Rename when it has finished." : null
         };
         void CloseWithTab(object? s, EventArgs e) => dialog.Close();
