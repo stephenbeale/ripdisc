@@ -776,9 +776,28 @@ public class RipSessionControl : UserControl, ITabSession
         }
         if (_drive.SelectedItem is DriveItem { Busy: true } busy)
         {
-            MessageBox.Show(this, $"{busy.Letter} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
-                "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
+            // The list may be old: look again before saying no
+            var titleBefore = _title.Text;
+            _start.Enabled = false;
+            try { await RefreshOpticalDrivesAsync(); }
+            finally { _start.Enabled = !IsRunning; }
+            if (IsDisposed || IsRunning)
+                return;
+            if (_drive.Items.Cast<DriveItem>().Any(d => d.Letter == busy.Letter && !d.Busy))
+            {
+                // Never start with a title the user has not seen
+                if (_title.Text != titleBefore || (_drive.SelectedItem as DriveItem)?.Letter != busy.Letter)
+                {
+                    _statusLabel.Text = $"{busy.Letter} is free now - check the title, then press Start rip again.";
+                    return;
+                }
+            }
+            else
+            {
+                MessageBox.Show(this, $"{busy.Letter} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
+                    "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
         }
         // Check again: a rip may have started in another window since the list was read
         if (_drive.SelectedItem is DriveItem selectedDrive)
@@ -1085,6 +1104,8 @@ public class RipSessionControl : UserControl, ITabSession
         if (result == RipResult.Failed)
             System.Media.SystemSounds.Exclamation.Play();
         CaptionChanged?.Invoke(this, EventArgs.Empty);
+        // A disc change during the rip marked this tab's own drive as busy; it is not any more
+        _ = RefreshOpticalDrivesAsync();
 
         // After Cancel the tab or window may be closing: leave it alone, the log names the folder
         if (token.IsCancellationRequested || result == RipResult.Cancelled)

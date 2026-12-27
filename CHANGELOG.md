@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Drive No Longer Stuck on "Busy" After a Cancel
+
+### Fixed
+- After a rip ended or was cancelled, its own tab could go on saying the drive was "busy - another rip is using it". This happened when a disc went in or out of any drive during the rip. The tab now reads the drives again when its rip ends, and "Start rip" looks again before it refuses a drive.
+
 ## 2026-12-27 - Windows App: Picking a Suggestion Fills the Boxes
 
 ### Changed
