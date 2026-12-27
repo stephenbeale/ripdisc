@@ -5,6 +5,44 @@ namespace RipDisc.Tests;
 
 public class ToolProgressTests
 {
+    [Fact]
+    public void Reader_LeavesOutTheDiscScan()
+    {
+        var reader = new ToolProgressReader();
+        const string done = "Current progress - 100%  , Total progress - 100% ";
+        Assert.Equal((0, true), (reader.Read(done)!.Percent, reader.Read(done)!.Scanning));
+        Assert.Null(reader.Read("Saving 5 titles into directory file://C:/Video/X"));
+        var saving = reader.Read("Current progress - 9%  , Total progress - 2% ")!;
+        Assert.Equal((2, false), (saving.Percent, saving.Scanning));
+        // A queued encode has no MakeMKV before it
+        Assert.False(new ToolProgressReader().Read("Encoding: task 1 of 1, 45.67 %")!.Scanning);
+    }
+
+    [Theory]
+    [InlineData(@"F:\Series\X\Season 3\Disc2", true)]
+    [InlineData(@"F:\Series\X\Season 3", true)]
+    [InlineData(@"F:\Series\X\Season 3\Disc1", false)]
+    [InlineData(@"F:\Series\X\Season 3\Disc", false)]
+    public void Claims_KnowWhereARipIsSaving(string folder, bool saving)
+    {
+        var claims = new RunClaims();
+        var tab = new object();
+        claims.TryClaimRip(tab, "D:", "X", "tab 1", finalFolder: @"F:\Series\X\Season 3\Disc2");
+        Assert.Equal(saving, claims.IsSavingInto(folder));
+        claims.Release(tab);
+        Assert.False(claims.IsSavingInto(folder));
+    }
+
+    [Theory]
+    [InlineData(false, 50, 1, 25)]   // ripping and encoding take as long as each other
+    [InlineData(false, 100, 1, 50)]
+    [InlineData(true, 0, 1, 50)]     // the encode carries on where the rip stopped
+    [InlineData(true, 100, 1, 100)]
+    [InlineData(false, 100, 3, 25)]  // encoding takes three times as long
+    [InlineData(false, 40, 0, 40)]   // only ripping: the encode is queued
+    public void OverallPercent_JoinsRippingAndEncoding(bool encoding, double stage, double ratio, double expected) =>
+        Assert.Equal(expected, RipTimeHistory.OverallPercent(encoding, stage, ratio), 3);
+
     [Theory]
     [InlineData("Current progress - 42%  , Total progress - 17% ", 17)]
     [InlineData("Current progress - 100%  , Total progress - 100% ", 100)]

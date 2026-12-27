@@ -969,9 +969,13 @@ function Invoke-SeriesEpisodeRename {
         # numbered again in order from -StartEpisode (the caller carries numbering across
         # discs), instead of being left alone. Fixes discs that repeat each other's numbers
         # (Fred Dibnah, 2026-11-29). Extras are still left alone.
-        [switch]$Renumber
+        [switch]$Renumber,
+        # Live rips: the names this run made. Any other unnamed file in the folder is left
+        # alone. Not given (rename-series.ps1) = every file in the folder.
+        [AllowEmptyCollection()][string[]]$OnlyFiles
     )
 
+    $limitToOwn = $PSBoundParameters.ContainsKey('OnlyFiles')
     $pattern = Get-SeriesNamePattern -Title $Title -Season $Season
     $baseTitle = ("$Title" -replace '\s*\(\d{4}\)\s*$', '').Trim()
     $anyYearEpisode = '^' + [regex]::Escape($baseTitle) + '(?: \(\d{4}\))?-' + (Get-SeriesSeasonTag $Season) + '-E\d+\.(?:mp4|mkv)$'
@@ -989,7 +993,7 @@ function Invoke-SeriesEpisodeRename {
             $candidates += $f
         } elseif ($f.Name -match $pattern) {
             if ($Matches['ep']) { $takenEpisodes += [int]$Matches['ep'] } else { $takenExtras += [int]$Matches['extra'] }
-        } else {
+        } elseif (-not $limitToOwn -or $OnlyFiles -contains $f.Name) {
             $candidates += $f
         }
     }

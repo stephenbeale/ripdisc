@@ -261,7 +261,7 @@ try {
     # ---------------------------------------------------------------------------
     Write-Host "`nNever rip a film into another film's folder (Scarface 1932, 2026-10-28)" -ForegroundColor Cyan
 
-    foreach ($name in @('Get-ExistingFeatureFile', 'Get-FeatureNamePattern', 'Get-ImageFileNames')) {
+    foreach ($name in @('Get-ExistingFeatureFile', 'Get-FeatureNamePattern')) {
         . ([scriptblock]::Create((Import-FunctionFromScript $configPath $name)))
     }
     $script:AnyFeaturePattern = '-Feature(-BluRay)?\.[^.]+$'
@@ -373,15 +373,11 @@ try {
         }
     }
 
-    Write-Host "`nExisting artwork is never deleted" -ForegroundColor Cyan
-    Assert-Equal 'folder.jpg' ((Get-ImageFileNames -Dir (Join-Path $dvds 'Scarface')) -join ',') 'artwork snapshot lists images only'
-    Assert-Equal 0 @(Get-ImageFileNames -Dir (Join-Path $dvds 'Nope')).Count 'missing folder: empty snapshot'
+    Write-Host "`nNothing in the output folder is ever deleted" -ForegroundColor Cyan
     foreach ($path in @($ripDiscPath, $continuePath)) {
         $text = Get-Content -LiteralPath $path -Raw
         $leaf = Split-Path $path -Leaf
-        Assert-True ($text.Contains('$script:PreexistingImages = Get-ImageFileNames -Dir $finalOutputDir')) "$leaf`: snapshots artwork before the run"
-        Assert-True ($text.Contains('-and $script:PreexistingImages -notcontains $_.Name }')) "$leaf`: Step 3 deletes only images that are new"
-        Assert-True (([regex]::Matches($text, "Extension -match '\\.\(jpg\|jpeg\|png\|gif\|bmp\)\$' \}")).Count -eq 0) "$leaf`: no unfiltered image delete left"
+        Assert-True (-not $text.Contains('jpg|jpeg|png|gif|bmp')) "$leaf`: no image clean-up left (see Test-NeverTouchExistingFiles.ps1)"
     }
 
     Write-Host "`ncontinue-rip.ps1 never organizes into another film's folder" -ForegroundColor Cyan
@@ -397,16 +393,16 @@ try {
         function Read-Host { param($p) $script:ReadHostAnswer }
         $finalOutputDir = $Dir; $StartFromStepNumber = $Step; $featurePattern = $Pattern; $isMainFeatureDisc = $Main
         $script:FeatureIsOurs = $false
-        try { . $contBlock 6>$null; return "OK ours=$($script:FeatureIsOurs) images=$($script:PreexistingImages -join ',')" } catch { return "$($_.Exception.Message)" }
+        try { . $contBlock 6>$null; return "OK ours=$($script:FeatureIsOurs)" } catch { return "$($_.Exception.Message)" }
     }
     $scar = Join-Path $dvds 'Scarface'
     Assert-Equal 'REFUSED' (Invoke-ContinueCheck -Dir $scar -Step 2 -Pattern $dvdPat) 'from Step 2: an existing Feature is another film - stop'
     Assert-Equal 'REFUSED' (Invoke-ContinueCheck -Dir $scar -Step 3 -Pattern $dvdPat -Answer '') 'from Step 3, Enter: stop'
     Assert-Equal 'REFUSED' (Invoke-ContinueCheck -Dir $scar -Step 3 -Pattern $dvdPat -Answer $null) 'from Step 3, no input: stop'
-    Assert-Equal 'OK ours=True images=folder.jpg' (Invoke-ContinueCheck -Dir $scar -Step 3 -Pattern $dvdPat -Answer 'y') 'from Step 3, "y" (interrupted organize): carries on, artwork kept'
-    Assert-Equal 'OK ours=False images=folder.jpg' (Invoke-ContinueCheck -Dir $scar -Step 2 -Pattern (Get-FeatureNamePattern -Bluray)) 'Blu-ray continue beside a DVD Feature: no stop'
-    Assert-Equal 'OK ours=False images=folder.jpg' (Invoke-ContinueCheck -Dir $scar -Step 4 -Pattern $dvdPat) 'Step 4 only opens the folder: no check'
-    Assert-Equal 'OK ours=False images=folder.jpg' (Invoke-ContinueCheck -Dir $scar -Step 2 -Pattern $dvdPat -Main $false) 'Disc 2 / extras into the film folder: no stop'
+    Assert-Equal 'OK ours=True' (Invoke-ContinueCheck -Dir $scar -Step 3 -Pattern $dvdPat -Answer 'y') 'from Step 3, "y" (interrupted organize): carries on'
+    Assert-Equal 'OK ours=False' (Invoke-ContinueCheck -Dir $scar -Step 2 -Pattern (Get-FeatureNamePattern -Bluray)) 'Blu-ray continue beside a DVD Feature: no stop'
+    Assert-Equal 'OK ours=False' (Invoke-ContinueCheck -Dir $scar -Step 4 -Pattern $dvdPat) 'Step 4 only opens the folder: no check'
+    Assert-Equal 'OK ours=False' (Invoke-ContinueCheck -Dir $scar -Step 2 -Pattern $dvdPat -Main $false) 'Disc 2 / extras into the film folder: no stop'
     Assert-True ($contText.Contains('if ($script:ForeignFeature) {')) 'continue-rip.ps1 Step 3 never sweeps into extras beside a Feature it did not confirm'
 
     Write-Host "`nHandBrake output never overwrites" -ForegroundColor Cyan

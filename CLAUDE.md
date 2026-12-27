@@ -19,6 +19,73 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
+### 2026-12-27 - Windows app 1.1.0-beta.2 and beta.3 released (#257-#273 MERGED, main = 0bdc073)
+
+**Released:** GitHub pre-releases `v1.1.0-beta.2` (#257-#263) and `v1.1.0-beta.3` (#264-#273), each with RipDiscGui.exe (unsigned) and a sha256 file. C# tests 377/377.
+**No real disc has been ripped with beta.3.** Real rips on 2026-12-27 (The World at War) used an earlier build.
+
+**In beta.3:** names for drives (#264); season and disc on tabs (#265); season counter (#266); Start rip offers a look-up, its button fills as overall progress (#267); poster (#268); rename window no longer blocks the app, no 100% at the start (#269); folder named as entered, optional IMDb id, asks when the title exists under another name (#270); Logs window and Yes/No close question (#271); Quality dropdown (#272).
+
+**Quality (#272):** `EncodeQuality` in RipDisc.Core: Standard = HandBrake "Fast 1080p30" (default, **stereo only**), High = "HQ 1080p30 Surround", Highest = "Super HQ 1080p30 Surround" (both stereo + 5.1). Every encode before beta.3 is stereo only. The PowerShell scripts still use Fast 1080p30. The user puts quality before speed, so the graphics chip encoder (QSV, available on this PC) was turned down.
+**Slow encodes explained:** three HandBrake encodes shared the i5-10400T; disks were idle. Not a fault.
+
+**User's copy:** desktop `RipDisc.lnk` opens `%LOCALAPPDATA%\RipTools\app\RipDiscGui.exe` (the published beta.3). Earlier copy: `%LOCALAPPDATA%\RipTools\app-previous\RipDiscGui-20261227-1212.exe`. Never overwrite it while the app runs.
+
+**Working method:** stacked PRs are squash-merged in order without force-push: check that main's tree equals the previous PR's, push a merge commit that keeps the next branch's own tree, squash, check again. Run tests from a copy of the test output folder, and check the totals (a run cut short still says "Passed").
+
+### 2026-12-27 - NEXT SESSION items
+
+1. Rip a real disc with beta.3, on High: "Reading the disc..." then counting from 0, surround sound kept, time taken and file size, the Logs window, the rename window opening only when ready.
+2. The World at War with the year 1973 should ask about the existing folder. Season 5 and Season 0 files from 2026-12-27 still have MakeMKV names (`The World at War-B3_t00.mp4`): offer to rename them.
+3. Superseded PRs still OPEN, contained in #253: #237, #240, #241, #242, #244, #246, #247, #250, #252. Close them, then remove their worktrees (check for uncommitted work first).
+4. Decide on #238, #243, #248, #249 (not in main).
+5. Offered, not chosen: wait and retry when a drive drops out; notice a rip stuck on a damaged disc; warn when a later disc's episodes start at 1; encodes taking turns; quality choice in the PowerShell scripts; an execution policy answer for YouTube questions.
+6. Before selling: licence (MIT now), UK law on ripping tools, what is paid for, code signing.
+7. Carry forward the older NEXT SESSION lists.
+
+### 2026-12-26 - Windows app 1.1.0-beta.1 released (#253, #254, #255 MERGED, main = 04987ab)
+
+**#253 (4ae27c9):** joined the two lines of app work (local `integration/app-build` and the #244-#250 stack) into one, plus new look, Settings, readable log, offline licence keys. Contains #237, #240, #241, #242, #244, #246, #247, #250 and #252 (those PRs are still OPEN and can be closed). NOT in it: #238, #243, #248, #249.
+**#254 (0041f55):** Yes / No "Open the finished files now?" when a rip or the queue ends.
+**#255 (04987ab):** offers to name a series' episodes with the real `rename-series.ps1` (packed in the exe, written to `%LOCALAPPDATA%\RipTools\app-scripts`); C# series rips now go to `Season N\DiscN`.
+**Release:** GitHub pre-release `v1.1.0-beta.1` with RipDiscGui.exe (72 MB, unsigned).
+**Licences:** `RipDisc.LicenceTool` issues keys. The private key is outside the repo in `%LOCALAPPDATA%\RipTools\licensing`; never commit it. Nothing is locked.
+**Tests:** C# 260/260, 34 PowerShell files. End-to-end through the real window with a stand-in for MakeMKV and the real HandBrake. No disc drive was connected: **no real disc has been ripped with this build.**
+**Test traps:** a mapped Q: drive makes Test-RipTickets and Test-ContinuePathAndResume fail. A WinForms harness that uses DoEvents must install WindowsFormsSynchronizationContext itself, or code after an await runs on another thread.
+
+### 2026-12-26 - NEXT SESSION items
+
+1. Real DVD, Blu-ray (box unticked: must land in `Bluray\`), series disc and music CD with the released exe.
+2. Close the superseded PRs listed above; decide on #238, #243, #248, #249.
+3. Before selling: licence (MIT now), UK law on ripping tools, what is paid for, code signing.
+4. Carry forward the older NEXT SESSION lists.
+
+### 2026-12-20 (evening) - App detects MakeMKV-busy drives, Season drop-down (branch `feature/gui-makemkv-busy`, PR open, NOT merged)
+
+Worktree `ripdisc-gui-busy` (from origin/main 6b3c403). Done at the user's request; **nothing run on a real disc and the app window not seen with these changes.**
+
+**Busy drives (2026-12-16 NEXT SESSION item 5):** `BusyDrives.MakeMkvRips` / `MakeMkvRipDrive` / `MakeMkvBusyDrives` in RipDisc.Core; MainForm does one WMI query for cyanrip.exe and makemkvcon*. A drive named by a rip's log is "(busy ...)" and never read; if a rip's drive is unknown the other drives are not read ("not read - a MakeMKV rip is running, drive not known"); Start rip re-checks. Verified live against real rips (Meru D: + Million Dollar Baby G:, later Everest G:) in 70 ms. C# tests 121/121 (5 BusyDrivesTests use the real 2026-12-20 command lines and log lines).
+
+**Season drop-down (user request):** default 1; "0 (extras/specials)" goes to the series' `Season 0` folder; "None (no season folder)". The disc-label season hint still picks the season. Not seen on screen. PowerShell NOT changed: `rip-disc.ps1 -Series` without `-Season` still means no season folder; **user decision pending** whether it should default to Season 1 with `-Season 0` -> Season 0.
+
+**Other facts:**
+- User is considering renaming the app (ideas: "Jack the Ripper", "Slick Rip", "Rip Easy"); Slick Rip recommended (Jack the Ripper is a murderer's name and near the "John the Ripper" password cracker; Rip Easy reads like RIP). Availability NOT checked; undecided.
+- User wants the PowerShell console to look more like Windows. Options offered, none chosen: Windows Terminal RipDisc profile (recommended quick win), Windows pop-up dialogs for prompts, tidier console output, port more features into the app.
+- North Face (H:) rip at 19:37 hit "drive disconnected mid-rip" on attempt 1 (log `C:\Video\logs\North Face_disc1_20261220_193616.log`); outcome unknown.
+- Everest Beyond the Limit rip started 20:48 saving to `C:\Video\Everest Beyond the Limit\Season2\Disc1` while the screen earlier showed `-Season 1 -Disc 3 -StartEpisode 5`; user should confirm that was intended.
+- Two RipDiscGui.exe copies were running at 20:45/20:46 (origin of one unknown).
+- Worktrees: `ripdisc-gui-busy` (keep until the PR merges); `ripdisc-winforms` (branch fix/gui-audio-cd, remote gone, older build) still undecided. Remote branches from the 2026-12-20 cloud session still to delete: `feature/end-screen-share-with-friend`, `feature/publish-windows-app`, `docs/winforms-experimental`.
+
+### 2026-12-20 (evening) - NEXT SESSION items
+
+1. Real checks: open RipDiscGui.exe while a MakeMKV rip runs (its drive shows busy, not read; Start rip refuses it), and look at the Season drop-down (default 1, 0, None).
+2. Decide: should `rip-disc.ps1 -Series` default to Season 1 with `-Season 0` -> Season 0?
+3. Decide the app's name (Slick Rip recommended; check availability first).
+4. Console look: pick one of Windows Terminal profile / pop-up dialogs / tidier output / more features in the app.
+5. Confirm the Everest rip's Season 2 / Disc 1 folder was intended; check the North Face (H:) outcome.
+6. Decide on worktree `ripdisc-winforms` and the three leftover remote branches.
+7. Carry forward the 2026-12-16 and older NEXT SESSION lists unchanged (untracked `ripdisc-config.json.bak-20261029` still undecided: do not commit, delete or move).
+
 ### 2026-12-16 / 2026-12-20 - Share-with-a-friend email (#230), publish the Windows app (#234), app marked experimental (#235) (main = 54503c5)
 
 Cloud session (Linux container, no Windows, no drives). All three MERGED via sign-off comment + squash (REST API: `gh pr create`/`gh pr merge` are blocked there, GraphQL is refused). The remote branches `feature/end-screen-share-with-friend`, `feature/publish-windows-app` and `docs/winforms-experimental` could NOT be deleted from that session: delete them from GitHub.
@@ -37,6 +104,26 @@ Cloud session (Linux container, no Windows, no drives). All three MERGED via sig
 4. Tag v1.1.0 and create the GitHub release with RipDisc.exe, RipDiscGui.exe and ripdisc-config.sample.json attached (user uploads; the cloud session cannot). Then add a "Download the Windows app" README link (keep the experimental note) and consider pointing the share email at it.
 5. Optional: the same share section in ripaudio's end screens.
 6. Carry forward the 2026-12-16 and older NEXT SESSION lists unchanged; untracked `ripdisc-config.json.bak-20261029` still undecided (do not commit, delete or move).
+
+### 2026-12-21 (evening) - App stack to #250, stall warning (#248), library style (#249); NOTHING merged, none run on a real disc
+
+**Open PRs, none merged, none run on a real disc:**
+- **App stack (RipDiscGui.exe), merge in this order:** #240 -> #242 (tabs) -> #244 (open-folder toggle; dialog "Open the folder now?" when off) -> #246 (late drive answer used; "(still reading the disc...)") -> #247 (title/year lookup via the IMDb suggestion feed + TitleLookupDialog; FreeDrive picks the next free drive; tab close always asks; "Save as defaults" + once-per-drive output-drive offer; background-tab % in the caption; "(not connected)" drives; drive released after eject via DiscFinished; Blu-ray subtitle args fixed (`--subtitle scan --subtitle-burned`; HandBrake otherwise burns PGS into the MP4; retry uses `--subtitle none`); auto Blu-ray when an MKV is over 8.5 GB; the "Saved as:" output preview tree (OutputPreview, 3061e03); C# tests 181/181) -> #250 (`feature/gui-library-style`, d3f4d10: Library dropdown Jellyfin/Plex saved as `libraryStyle` in ripdisc-config.json; fixes a Blu-ray beside an existing DVD film being treated as "Feature already exists", and a Plex prefix-renaming bug; C# tests 194/194). **Retarget each next PR to main BEFORE its base branch is deleted.**
+- **#248 `fix/rip-stall-warning` (f9b5dab, base main):** rip-disc.ps1 reads MakeMKV output non-blocking (ReadLineAsync + 2 s wait). After 5 min with no MKV bytes written and no change in percentage it beeps, shows a tray notification, puts STALLED in the title and explains (before copying MakeMKV scans every drive, so a hung drive elsewhere blocks it); [S] stops; "working again" if data resumes. `RIPDISC_STALL_SECONDS` for tests. Test-RipStallWatch 16/16 in both shells; suite 33 files pass.
+- **#249 `feature/library-style` (055841a, base main):** `libraryStyle` setting: `jellyfin` (default, naming unchanged) or `plex` (`Film (Year).mp4`, " - BluRay", " - pt1", extras in `Other\`). setup.ps1 step 7 asks it. Helpers `Get-FeatureSuffix`, `Get-FeatureExcludePattern`, `Resolve-FeaturePattern` ({FOLDER} placeholder). Also fixes a Disc 3 extras disc moving -Part files into extras. Test-LibraryStyle 35/35; suite 33 files pass. Existing files are not renamed.
+
+**Incidents today:** Winstanley (G: Blu-ray, `F:\Bluray\Winstanley (1975)`) and Oedipus Rex (D:, `F:\DVDs\Oedipus Rex (1967)`) via rip-disc.ps1: G: stopped answering ~18:00 and Oedipus Rex hung at MakeMKV's all-drive scan; after replugging at 21:45 both were writing data (outcome NOT confirmed). Little Big Man Blu-ray had burned-in subtitles: `C:\DVDs\Little Big Man\Little Big Man-Feature-BluRay.mp4` (ffprobe: no subtitle streams); re-rip after #247 and keep the old file until the new one is checked. New Year's Eve rip failed twice when D: disconnected (08:51, 09:10); never ripped.
+
+**Worktrees (remove after the merges):** `ripdisc-gui-open` (feature/gui-open-folder / fix/gui-late-drive-answer; an old RipDiscGui runs from its bin), `ripdisc-gui-lookup` (now on feature/gui-library-style; newest build in its RipDisc bin Release), `ripdisc-stall` (#248), `ripdisc-style` (#249).
+
+### 2026-12-21 (evening) - NEXT SESSION items
+
+1. Check Winstanley and Oedipus Rex finished properly.
+2. Real checks: open the newest app build (ripdisc-gui-lookup bin), re-rip Little Big Man Blu-ray (no burned subs) and New Year's Eve; see the Saved as preview, the Library dropdown saving libraryStyle, and a Blu-ray beside an existing DVD film.
+3. Real checks for #248 (stall warning after 5 min, "working again", S stops) and #249 (setup step 7, a plex-style rip, jellyfin unchanged); run Test-OutputDriveAndGenre when no rip runs.
+4. Merge the app stack #240 -> #242 -> #244 -> #246 -> #247 -> #250 (retarget each first), then #248, #249.
+5. Offered, not done: hide MakeMKV 10%/finish-time milestones during the disc scan; app stall warning; rip-disc.ps1 `Get-MakeMkvRips` to see app "dev:X:" rips; app extras named Extra01.. like rip-disc (#243); app Blu-rays into the Bluray folder; rename the existing library to Plex style with undo (only if moving to Plex).
+6. Carry forward the 2026-12-16 and older NEXT SESSION lists; untracked `ripdisc-config.json.bak-20261029` still undecided (do not commit, delete or move).
 
 ### 2026-12-21 (local session, continued) - Label brackets (#241), app tabs (#242), Blu-ray extras and subtitles (#243); nothing merged
 

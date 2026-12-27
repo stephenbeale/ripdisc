@@ -124,6 +124,7 @@ try {
     & $mk 'Metal-Part 1.mp4' 9000
     & $mk 'Metal-t00.mp4' 5000
     & $mk 'Metal-t01.mp4' 100
+    $script:OwnRipFiles = @('Metal-t00.mp4', 'Metal-t01.mp4')   # what this run encoded
 
     $BoundFake = @{ Disc = 2 }
     $Documentary = $true; $Series = $false; $Extras = $false; $Bluray = $false; $Disc = 2

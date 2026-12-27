@@ -398,7 +398,7 @@ function Show-Usage {
     Write-Host "  -Bluray             Blu-ray (subtitle handling + Bluray folder)" -ForegroundColor White
     Write-Host "  -Documentary -Tutorial -Fitness -Music -Surf   Genre folders" -ForegroundColor White
     Write-Host "  -Genre <name>       Any other genre folder (<drive>\<name>\<Title>)" -ForegroundColor White
-    Write-Host "  -Force              Re-encode files that already have an MP4" -ForegroundColor White
+    Write-Host "  -Force              Re-encode files that already have an MP4 (the old one is kept)" -ForegroundColor White
     Write-Host "                      (by default those are skipped)" -ForegroundColor Gray
     Write-Host "  -DiscDbHash <hash>  TheDiscDB disc hash from the original rip (series naming)" -ForegroundColor White
     Write-Host "  -NoDiscDb           Skip the TheDiscDB lookup" -ForegroundColor White
@@ -666,7 +666,7 @@ function Get-UniqueFilePath {
     $extension = [System.IO.Path]::GetExtension($FileName)
     $targetPath = Join-Path $DestDir $FileName
 
-    if (!(Test-Path $targetPath)) {
+    if (!(Test-Path -LiteralPath $targetPath)) {
         return $targetPath
     }
 
@@ -675,7 +675,7 @@ function Get-UniqueFilePath {
         $newName = "$baseName-$counter$extension"
         $targetPath = Join-Path $DestDir $newName
         $counter++
-    } while (Test-Path $targetPath)
+    } while (Test-Path -LiteralPath $targetPath)
 
     return $targetPath
 }
@@ -1116,17 +1116,17 @@ function Test-StepPrerequisites {
             Write-Host "  - $($mkv.Name) ($([math]::Round($mkv.Length/1GB, 2)) GB)" -ForegroundColor Gray
         }
         # Say up front which files will be encoded and which are already done.
-        $alreadyEncoded = @($mkvFiles | Where-Object { (-not [string]::IsNullOrWhiteSpace($finalOutputDir)) -and (Test-Path (Join-Path $finalOutputDir ($_.BaseName + ".mp4"))) })
+        $alreadyEncoded = @($mkvFiles | Where-Object { (-not [string]::IsNullOrWhiteSpace($finalOutputDir)) -and (Get-FinishedEncode -Mkv $_ -Dir $finalOutputDir) })
         if ($alreadyEncoded.Count -gt 0) {
             if ($Force) {
                 Write-Host "`n-Force given: all $($mkvFiles.Count) file(s) will be encoded, including" -ForegroundColor Yellow
-                Write-Host "$($alreadyEncoded.Count) that already have an MP4 and will be overwritten:" -ForegroundColor Yellow
+                Write-Host "$($alreadyEncoded.Count) that already have a finished MP4 (kept; the new one gets its own name):" -ForegroundColor Yellow
             } else {
-                Write-Host "`n$($alreadyEncoded.Count) of these already have an MP4 and will be SKIPPED" -ForegroundColor Yellow
+                Write-Host "`n$($alreadyEncoded.Count) of these already have a finished MP4 and will be SKIPPED" -ForegroundColor Yellow
                 Write-Host "(run with -Force to re-encode them anyway):" -ForegroundColor Yellow
             }
             foreach ($done in $alreadyEncoded) {
-                Write-Host "  - $($done.BaseName).mp4" -ForegroundColor Yellow
+                Write-Host "  - $((Get-FinishedEncode -Mkv $done -Dir $finalOutputDir).Name)" -ForegroundColor Yellow
             }
             $toEncodeCount = if ($Force) { $mkvFiles.Count } else { $mkvFiles.Count - $alreadyEncoded.Count }
             Write-Host "Files to encode this run: $toEncodeCount" -ForegroundColor Green
@@ -1270,9 +1270,8 @@ if ($isMainFeatureDisc -and $StartFromStepNumber -le 3) {
     }
 }
 
-# Artwork already in the output folder (an existing film's Jellyfin images) - Step 3
-# keeps these and only deletes images that turn up from here on
-$script:PreexistingImages = Get-ImageFileNames -Dir $finalOutputDir
+# Files this run made (names in the output folder) - all Step 3 may rename or move
+$script:OwnRipFiles = @()
 
 # ========== SERIES EPISODE NUMBERING (plain -Series only) ==========
 # Same rule as rip-disc.ps1: asked up front (before any encode), only for Disc 2+ and
@@ -1347,7 +1346,8 @@ if ($StartFromStepNumber -le 2) {
         Write-Host "Directory already exists" -ForegroundColor Yellow
     }
 
-    $mkvFiles = Get-ChildItem -Path $makemkvOutputDir -Filter "*.mkv"
+    $mkvFiles = Get-ChildItem -LiteralPath $makemkvOutputDir -Filter "*.mkv"
+    $sourceMkvPaths = @($mkvFiles | ForEach-Object { $_.FullName })   # all that Step 2 may delete afterwards
 
     # ========== BLU-RAY MODE GUARD ==========
     # A single title cannot be bigger than the disc it came from, and DVD-9 (dual
@@ -1429,27 +1429,43 @@ if ($StartFromStepNumber -le 2) {
 
     # ========== SKIP ALREADY-ENCODED FILES ==========
     # Resuming usually means encoding stopped part way through, so files that
-    # already have an MP4 are left alone. -Force re-encodes everything.
+    # already have a finished MP4 are left alone. -Force re-encodes everything.
     $filesToEncode = @($mkvFiles)
+    $encodeTargets = @{}   # MKV path -> its MP4 (finished earlier, or to be made now)
     if ($Force) {
-        Write-Host "`n-Force given - re-encoding every file, including any that already have an MP4." -ForegroundColor Yellow
+        Write-Host "`n-Force given - re-encoding every file. Any MP4 already here is kept; the new one gets its own name." -ForegroundColor Yellow
         Write-Log "-Force given - re-encoding all $($filesToEncode.Count) file(s)"
     } else {
-        $alreadyDone = @($mkvFiles | Where-Object { Test-Path (Join-Path $finalOutputDir ($_.BaseName + ".mp4")) })
-        if ($alreadyDone.Count -gt 0) {
-            $filesToEncode = @($mkvFiles | Where-Object { -not (Test-Path (Join-Path $finalOutputDir ($_.BaseName + ".mp4"))) })
-            Write-Host "`nSkipping $($alreadyDone.Count) file(s) that already have an MP4:" -ForegroundColor Yellow
-            foreach ($done in $alreadyDone) {
-                $existingMp4 = Get-Item -LiteralPath (Join-Path $finalOutputDir ($done.BaseName + ".mp4"))
-                Write-Host ("  - {0}.mp4 ({1} GB)" -f $done.BaseName, [math]::Round($existingMp4.Length/1GB, 2)) -ForegroundColor Gray
-                Write-Log "Skipping (already encoded): $($done.Name) -> $($done.BaseName).mp4 ($([math]::Round($existingMp4.Length/1GB, 2)) GB)"
-            }
-            Write-Host "This assumes those MP4s are complete - run with -Force to re-encode them anyway." -ForegroundColor Gray
+        foreach ($mkv in $mkvFiles) {
+            $finished = Get-FinishedEncode -Mkv $mkv -Dir $finalOutputDir
+            if ($finished) { $encodeTargets[$mkv.FullName] = $finished.FullName }
         }
+        if ($encodeTargets.Count -gt 0) {
+            $filesToEncode = @($mkvFiles | Where-Object { -not $encodeTargets.ContainsKey($_.FullName) })
+            Write-Host "`nSkipping $($encodeTargets.Count) file(s) that already have a finished MP4:" -ForegroundColor Yellow
+            foreach ($done in @($mkvFiles | Where-Object { $encodeTargets.ContainsKey($_.FullName) })) {
+                $existingMp4 = Get-Item -LiteralPath $encodeTargets[$done.FullName]
+                Write-Host ("  - {0} ({1} GB)" -f $existingMp4.Name, [math]::Round($existingMp4.Length/1GB, 2)) -ForegroundColor Gray
+                Write-Log "Skipping (already encoded): $($done.Name) -> $($existingMp4.Name) ($([math]::Round($existingMp4.Length/1GB, 2)) GB)"
+            }
+        }
+    }
+    # HandBrake's -o silently overwrites, so never hand it a name that is taken (by another
+    # rip's file, or by a half-finished encode)
+    foreach ($mkv in $filesToEncode) {
+        $target = Get-UniqueFilePath -DestDir $finalOutputDir -FileName ($mkv.BaseName + ".mp4")
+        while ($encodeTargets.Values -contains $target) {
+            $target = Get-UniqueFilePath -DestDir $finalOutputDir -FileName ([System.IO.Path]::GetFileNameWithoutExtension($target) + "-1.mp4")
+        }
+        if ((Split-Path $target -Leaf) -ne ($mkv.BaseName + ".mp4")) {
+            Write-Host "$($mkv.BaseName).mp4 in the output folder is unfinished or not from this rip - keeping it and encoding to $(Split-Path $target -Leaf)" -ForegroundColor Yellow
+            Write-Log "Output name taken, not overwriting: $($mkv.BaseName).mp4 -> $(Split-Path $target -Leaf)"
+        }
+        $encodeTargets[$mkv.FullName] = $target
     }
 
     if ($filesToEncode.Count -eq 0) {
-        Write-Host "`nNothing to encode - every MKV already has an MP4." -ForegroundColor Green
+        Write-Host "`nNothing to encode - every MKV already has a finished MP4." -ForegroundColor Green
         Write-Log "STEP 2/4: Nothing to encode - all files already have an MP4"
     } else {
         Write-Host "`n$($filesToEncode.Count) file(s) to encode" -ForegroundColor Green
@@ -1475,9 +1491,9 @@ if ($StartFromStepNumber -le 2) {
         )
         foreach ($mkv in $filesToEncode) {
             $inputFile = $mkv.FullName
-            $outputFile = Join-Path $finalOutputDir ($mkv.BaseName + ".mp4")
+            $outputFile = $encodeTargets[$mkv.FullName]
             $recoveryLines += "# --- $($mkv.Name) ($([math]::Round($mkv.Length/1GB, 2)) GB) ---"
-            $recoveryLines += "if (!(Test-Path `"$outputFile`")) {"
+            $recoveryLines += "if (!(Test-Path -LiteralPath `"$outputFile`")) {"
             $recoveryLines += "    Write-Host `"Encoding: $($mkv.Name)`" -ForegroundColor Cyan"
             if ($Bluray) {
                 # Blu-ray: scan for forced/foreign-language subs only, burn them in
@@ -1500,11 +1516,11 @@ if ($StartFromStepNumber -le 2) {
     foreach ($mkv in $filesToEncode) {
         $fileCount++
         $inputFile = $mkv.FullName
-        $outputFile = Join-Path $finalOutputDir ($mkv.BaseName + ".mp4")
+        $outputFile = $encodeTargets[$mkv.FullName]
 
         Write-Host "`n--- Encoding file $fileCount of $($filesToEncode.Count) ---" -ForegroundColor Cyan
         Write-Host "Input:  $($mkv.Name)" -ForegroundColor White
-        Write-Host "Output: $($mkv.BaseName).mp4" -ForegroundColor White
+        Write-Host "Output: $(Split-Path $outputFile -Leaf)" -ForegroundColor White
         Write-Host "Size:   $([math]::Round($mkv.Length/1GB, 2)) GB" -ForegroundColor White
         Write-Log "Encoding file $fileCount of $($filesToEncode.Count): $($mkv.Name) ($([math]::Round($mkv.Length/1GB, 2)) GB)"
 
@@ -1541,11 +1557,11 @@ if ($StartFromStepNumber -le 2) {
             Stop-WithError -Step "STEP 2/4: HandBrake encoding" -Message "HandBrake exited with code $handbrakeExitCode while encoding $($mkv.Name)"
         }
 
-        if (Test-Path $outputFile) {
-            $encodedSize = (Get-Item $outputFile).Length
+        if (Test-Path -LiteralPath $outputFile) {
+            $encodedSize = (Get-Item -LiteralPath $outputFile).Length
             Write-Host "`nEncoding complete: $($mkv.Name)" -ForegroundColor Green
             Write-Host "Output size: $([math]::Round($encodedSize/1GB, 2)) GB" -ForegroundColor White
-            Write-Log "Encoded: $($mkv.Name) -> $($mkv.BaseName).mp4 ($([math]::Round($encodedSize/1GB, 2)) GB)"
+            Write-Log "Encoded: $($mkv.Name) -> $(Split-Path $outputFile -Leaf) ($([math]::Round($encodedSize/1GB, 2)) GB)"
         } else {
             Stop-WithError -Step "STEP 2/4: HandBrake encoding" -Message "Output file not created for $($mkv.Name)"
         }
@@ -1568,9 +1584,11 @@ if ($StartFromStepNumber -le 2) {
 
     # Delete MakeMKV temp directory after successful encode
     Write-Host "`nChecking for successful encodes..." -ForegroundColor Yellow
-    $encodedFiles = Get-ChildItem -Path $finalOutputDir -Filter "*.mp4"
+    # Only this run's own encodes count: a film already in the folder must not vouch for them
+    $encodedFiles = @($encodeTargets.Values | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-Item -LiteralPath $_ } | Where-Object { $_.Length -gt 0 })
+    $script:OwnRipFiles = @($encodedFiles | ForEach-Object { $_.Name })
     $script:EncodedFilesTooSmall = $false
-    if ($encodedFiles.Count -gt 0) {
+    if ($encodedFiles.Count -gt 0 -and $encodedFiles.Count -eq $encodeTargets.Count) {
         $largestEncoded = $encodedFiles | Sort-Object Length -Descending | Select-Object -First 1
         $largestSizeMB = [math]::Round($largestEncoded.Length / 1MB, 2)
         $minSizeMB = 10
@@ -1586,10 +1604,14 @@ if ($StartFromStepNumber -le 2) {
             Write-Host "Opened Recycle Bin for review" -ForegroundColor Yellow
         } else {
             Write-Host "Found $($encodedFiles.Count) encoded file(s) (largest: $largestSizeMB MB)" -ForegroundColor Green
-            Write-Host "Removing temporary MakeMKV directory: $makemkvOutputDir" -ForegroundColor Yellow
-            Remove-Item -Path $makemkvOutputDir -Recurse -Force
-            Write-Host "Temporary files removed successfully" -ForegroundColor Green
-            Write-Log "Temporary MKV directory removed: $makemkvOutputDir"
+            Write-Host "Removing $($sourceMkvPaths.Count) encoded MKV file(s): $makemkvOutputDir" -ForegroundColor Yellow
+            if (Remove-EncodedMkvs -Paths $sourceMkvPaths -Dir $makemkvOutputDir) {
+                Write-Host "Temporary files removed successfully" -ForegroundColor Green
+                Write-Log "Temporary MKV directory removed: $makemkvOutputDir"
+            } else {
+                Write-Host "Folder kept, it holds other files: $makemkvOutputDir" -ForegroundColor Yellow
+                Write-Log "Encoded MKVs removed; folder kept (holds other files): $makemkvOutputDir"
+            }
 
             # Clean up empty parent directories left behind (stop at temp root)
             $parentDir = Split-Path $makemkvOutputDir -Parent
@@ -1606,8 +1628,8 @@ if ($StartFromStepNumber -le 2) {
             }
         }
     } else {
-        Write-Host "WARNING: No encoded files found. Keeping MakeMKV directory." -ForegroundColor Red
-        Write-Log "WARNING: No encoded files found - keeping MakeMKV directory"
+        Write-Host "WARNING: Not every title has an encoded file. Keeping MakeMKV directory." -ForegroundColor Red
+        Write-Log "WARNING: Only $($encodedFiles.Count) of $($encodeTargets.Count) encoded files found - keeping MakeMKV directory"
     }
 }
 
@@ -1633,19 +1655,11 @@ if ($StartFromStepNumber -le 3) {
 
     Write-Host "Current directory: $finalOutputDir" -ForegroundColor Yellow
 
-    # Delete image files that appeared since this run started; artwork already here is kept
-    Write-Host "`nDeleting image files..." -ForegroundColor Yellow
-    $imageFiles = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(jpg|jpeg|png|gif|bmp)$' -and $script:PreexistingImages -notcontains $_.Name }
-    if ($script:PreexistingImages.Count -gt 0) {
-        Write-Host "Keeping $($script:PreexistingImages.Count) existing artwork file(s)" -ForegroundColor Gray
-    }
-    if ($imageFiles) {
-        Write-Host "Image files to delete: $($imageFiles.Count)" -ForegroundColor White
-        $imageFiles | ForEach-Object { Write-Host "  - $($_.Name)" -ForegroundColor Gray }
-        $imageFiles | Remove-Item -ErrorAction SilentlyContinue
-        Write-Host "Image files deleted" -ForegroundColor Green
-    } else {
-        Write-Host "No image files found" -ForegroundColor Gray
+    if ($StartFromStepNumber -eq 3) { $script:OwnRipFiles = @(Get-RawRipFileNames -Dir $finalOutputDir) }
+    $otherFiles = @(Get-ChildItem -File | Where-Object { $script:OwnRipFiles -notcontains $_.Name })
+    if ($otherFiles.Count -gt 0) {
+        Write-Host "Leaving $($otherFiles.Count) file(s) that are not from this rip as they are:" -ForegroundColor Gray
+        $otherFiles | ForEach-Object { Write-Host "  - $($_.Name)" -ForegroundColor Gray }
     }
 
     if ($script:IsGenreSeries) {
@@ -1683,7 +1697,7 @@ if ($StartFromStepNumber -le 3) {
         }
         $firstEpisodeThisDisc = $nextEpisode
 
-        $episodeFiles = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(mp4|mkv)$' } | Sort-Object Name
+        $episodeFiles = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Extension -match '\.(mp4|mkv)$' } | Sort-Object Name
 
         if (!(Test-Path $genreSeriesTargetDir)) {
             New-Item -ItemType Directory -Path $genreSeriesTargetDir -Force | Out-Null
@@ -1754,7 +1768,7 @@ if ($StartFromStepNumber -le 3) {
         $null = Invoke-SeriesEpisodeRename -Directory $finalOutputDir -Title $dirName -Season $Season `
             -StartEpisode $StartEpisode -TmdbSeason $script:TmdbSeason -AllExtras:$Extras `
             -DiscDbDisc $(if ($script:DiscDbLookup) { $script:DiscDbLookup.Disc } else { $null }) `
-            -UndoScriptSource (Join-Path $PSScriptRoot 'undo-rename.ps1') -HandBrakePath $handbrakePath -AutoAccept:$Yes
+            -OnlyFiles $script:OwnRipFiles -UndoScriptSource (Join-Path $PSScriptRoot 'undo-rename.ps1') -HandBrakePath $handbrakePath -AutoAccept:$Yes
 
         # Keep files in disc subdirectory (Jellyfin scans recursively)
         Write-Host "Episodes kept in disc directory: $finalOutputDir" -ForegroundColor Green
@@ -1764,7 +1778,7 @@ if ($StartFromStepNumber -le 3) {
         if ($isMainFeatureDisc) {
             Write-Host "`nPrefixing files with directory name..." -ForegroundColor Yellow
             $dirName = (Get-Item $finalOutputDir).Name
-            $filesToPrefix = Get-ChildItem -File | Where-Object { $_.Name -notlike ($dirName + "-*") }
+            $filesToPrefix = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Name -notlike ($dirName + "-*") }
             if ($filesToPrefix) {
                 Write-Host "Files to prefix: $($filesToPrefix.Count)" -ForegroundColor White
                 $filesToPrefix | ForEach-Object { Write-Host "  - $($_.Name)" -ForegroundColor Gray }
@@ -1775,11 +1789,13 @@ if ($StartFromStepNumber -le 3) {
                     } else {
                         $newName = $dirName + "-" + $file.Name
                     }
+                    $newName = Split-Path (Get-UniqueFilePath -DestDir $finalOutputDir -FileName $newName) -Leaf
                     $maxRetries = 10
                     $retryDelay = 5
                     for ($attempt = 1; $attempt -le $maxRetries; $attempt++) {
                         try {
                             Rename-Item -LiteralPath $file.FullName -NewName $newName -ErrorAction Stop
+                            $script:OwnRipFiles += $newName
                             break
                         } catch [System.IO.IOException] {
                             if ($attempt -eq $maxRetries) {
@@ -1804,7 +1820,7 @@ if ($StartFromStepNumber -le 3) {
             # since $finalOutputDir here IS "<title>\extras") rather than trusting $safeTitle
             # as text - same self-correcting pattern as the Movie-mode branches above/below.
             $dirName = (Get-Item $finalOutputDir).Parent.Name
-            $filesToPrefix = Get-ChildItem -File | Where-Object { $_.Name -notlike ("$dirName-*") }
+            $filesToPrefix = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Name -notlike ("$dirName-*") }
             if ($filesToPrefix) {
                 Write-Host "Files to prefix: $($filesToPrefix.Count)" -ForegroundColor White
                 $filesToPrefix | ForEach-Object {
@@ -1815,11 +1831,13 @@ if ($StartFromStepNumber -le 3) {
                         $newName = "$dirName-" + $file.Name
                     }
                     Write-Host "  - $($file.Name) -> $newName" -ForegroundColor Gray
+                    $newName = Split-Path (Get-UniqueFilePath -DestDir $finalOutputDir -FileName $newName) -Leaf
                     $maxRetries = 10
                     $retryDelay = 5
                     for ($attempt = 1; $attempt -le $maxRetries; $attempt++) {
                         try {
                             Rename-Item -LiteralPath $file.FullName -NewName $newName -ErrorAction Stop
+                            $script:OwnRipFiles += $newName
                             break
                         } catch [System.IO.IOException] {
                             if ($attempt -eq $maxRetries) {
@@ -1841,7 +1859,7 @@ if ($StartFromStepNumber -le 3) {
             # Disc 2+: prefix with "MovieName-Special Features-originalfilename"
             Write-Host "`nPrefixing special features files..." -ForegroundColor Yellow
             $dirName = (Get-Item $finalOutputDir).Name
-            $filesToPrefix = Get-ChildItem -File | Where-Object { $_.Name -notlike ($dirName + "-*") }
+            $filesToPrefix = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Name -notlike ($dirName + "-*") }
             if ($filesToPrefix) {
                 Write-Host "Files to prefix: $($filesToPrefix.Count)" -ForegroundColor White
                 $filesToPrefix | ForEach-Object {
@@ -1852,11 +1870,13 @@ if ($StartFromStepNumber -le 3) {
                         $newName = $dirName + "-Special Features-" + $file.Name
                     }
                     Write-Host "  - $($file.Name) -> $newName" -ForegroundColor Gray
+                    $newName = Split-Path (Get-UniqueFilePath -DestDir $finalOutputDir -FileName $newName) -Leaf
                     $maxRetries = 10
                     $retryDelay = 5
                     for ($attempt = 1; $attempt -le $maxRetries; $attempt++) {
                         try {
                             Rename-Item -LiteralPath $file.FullName -NewName $newName -ErrorAction Stop
+                            $script:OwnRipFiles += $newName
                             break
                         } catch [System.IO.IOException] {
                             if ($attempt -eq $maxRetries) {
@@ -1881,7 +1901,7 @@ if ($StartFromStepNumber -le 3) {
             Write-Host "`nChecking for Feature file..." -ForegroundColor Yellow
             $featureExists = Get-ChildItem -File | Where-Object { $_.Name -match $featurePattern }
             if (!$featureExists) {
-                $largestFile = Get-ChildItem -File | Where-Object { $_.Name -notmatch $featureExcludePattern } | Sort-Object Length -Descending | Select-Object -First 1
+                $largestFile = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Name -notmatch $featureExcludePattern } | Sort-Object Length -Descending | Select-Object -First 1
                 if ($largestFile) {
                     Write-Host "Largest file: $($largestFile.Name) ($([math]::Round($largestFile.Length/1GB, 2)) GB)" -ForegroundColor White
                     # -Bluray rips get "-Feature-BluRay" so Jellyfin can tell the Blu-ray version
@@ -1938,7 +1958,7 @@ if ($StartFromStepNumber -le 3) {
             Write-Host "`nSkipping the move to extras (see WARNING above)" -ForegroundColor Yellow
         } elseif ($isMainFeatureDisc) {
             Write-Host "`nChecking for non-feature videos..." -ForegroundColor Yellow
-            $nonFeatureVideos = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notlike "*Feature*" -and $_.Name -notmatch $featureExcludePattern }
+            $nonFeatureVideos = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notlike "*Feature*" -and $_.Name -notmatch $featureExcludePattern }
             if ($nonFeatureVideos) {
                 Write-Host "Non-feature videos found: $($nonFeatureVideos.Count)" -ForegroundColor White
                 $nonFeatureVideos | ForEach-Object { Write-Host "  - $($_.Name)" -ForegroundColor Gray }
@@ -1960,7 +1980,7 @@ if ($StartFromStepNumber -le 3) {
                     } else {
                         Write-Host "  - $($video.Name)" -ForegroundColor Gray
                     }
-                    Move-Item -Path $video.FullName -Destination $uniquePath
+                    Move-Item -LiteralPath $video.FullName -Destination $uniquePath -ErrorAction Stop
                 }
                 Write-Host "Files moved to extras" -ForegroundColor Green
                 Write-Log "Moved $($nonFeatureVideos.Count) non-feature file(s) to extras"
@@ -1982,7 +2002,7 @@ if ($StartFromStepNumber -le 3) {
                 Write-Host "Extras directory already exists" -ForegroundColor Gray
             }
 
-            $videoFiles = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notmatch '-Feature(-BluRay)?\.[^.]+$' }
+            $videoFiles = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notmatch '-Feature(-BluRay)?\.[^.]+$' }
             if ($videoFiles) {
                 Write-Host "Videos to move: $($videoFiles.Count)" -ForegroundColor White
                 foreach ($video in $videoFiles) {
@@ -1993,7 +2013,7 @@ if ($StartFromStepNumber -le 3) {
                     } else {
                         Write-Host "  - $($video.Name)" -ForegroundColor Gray
                     }
-                    Move-Item -Path $video.FullName -Destination $uniquePath
+                    Move-Item -LiteralPath $video.FullName -Destination $uniquePath -ErrorAction Stop
                 }
                 Write-Host "Files moved to extras" -ForegroundColor Green
                 Write-Log "Moved $($videoFiles.Count) special features file(s) to extras"

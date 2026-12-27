@@ -97,6 +97,7 @@ public class ProcessRunner : IProcessRunner
 
     private static void KillTree(Process process)
     {
-        try { process.Kill(entireProcessTree: true); } catch { /* best effort - already stuck, not worth failing over */ }
+        // Wait for it to go, so the caller can remove the partial file it was writing
+        try { process.Kill(entireProcessTree: true); process.WaitForExit(10_000); } catch { /* best effort - already stuck, not worth failing over */ }
     }
 }
