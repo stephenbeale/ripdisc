@@ -7,6 +7,7 @@ namespace RipDisc.WinForms;
 /// Shows what each file of a series disc would be called and renames them when asked. Every
 /// change (first episode, episode or extra) asks the rename script again, so the list is always
 /// exactly what Rename will do.
+/// A window of its own, so the tabs stay usable. It reads the files first and only then appears.
 /// </summary>
 internal sealed class RenameEpisodesDialog : Form
 {
@@ -16,7 +17,10 @@ internal sealed class RenameEpisodesDialog : Form
     private int _start;
     private bool _showing;
     private bool _renaming;
+    private bool _quiet;
+    private static readonly List<RenameEpisodesDialog> Open = new(); // also those still reading
     private CancellationTokenSource? _preview;
+    private RenameReport? _loaded;
 
     private readonly NumericUpDown _first = new() { Minimum = 1, Maximum = 999, Width = 64 };
     private readonly ListView _list = new()
@@ -26,7 +30,7 @@ internal sealed class RenameEpisodesDialog : Form
     };
     private readonly Label _message = new() { AutoSize = true, ForeColor = Theme.Muted, UseMnemonic = false, Margin = new Padding(0, 8, 0, 4) };
     private readonly FlatButton _rename = new() { Text = "Rename", Primary = true, MinimumSize = new Size(110, 32), Enabled = false };
-    private readonly FlatButton _keep = new() { Text = "Keep these names", DialogResult = DialogResult.Cancel, MinimumSize = new Size(110, 32) };
+    private readonly FlatButton _keep = new() { Text = "Keep these names", MinimumSize = new Size(110, 32) };
     private readonly FlatButton[] _marks =
     {
         new() { Text = "Episode" }, new() { Text = "Extra" }, new() { Text = "Special" }
@@ -37,6 +41,16 @@ internal sealed class RenameEpisodesDialog : Form
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public RenameReport? Done { get; private set; }
 
+    /// <summary>Says why the folder cannot be renamed just now, or null.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Func<string?>? WhyNot { get; init; }
+
+    public static bool AnyRenaming => Open.Any(d => d._renaming);
+
+    /// <summary>The window for this folder, when there is one already.</summary>
+    public static RenameEpisodesDialog? For(string folder) =>
+        Open.FirstOrDefault(d => d._folder.TrimEnd('\\').Equals(folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+
     public RenameEpisodesDialog(SeriesRenamer renamer, string folder)
     {
         SuspendLayout();
@@ -44,11 +58,11 @@ internal sealed class RenameEpisodesDialog : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         _renamer = renamer;
         _folder = folder;
-        Text = "Name the episodes?";
+        // "The World at War - Season 3 - Disc2": says which one, as several can be open
+        Text = "Name the episodes? - " + string.Join(" - ", folder.Split('\\', StringSplitOptions.RemoveEmptyEntries).Skip(2));
         Font = Theme.Body;
         BackColor = Theme.Window;
-        StartPosition = FormStartPosition.CenterParent;
-        MinimizeBox = MaximizeBox = ShowInTaskbar = ShowIcon = false;
+        StartPosition = FormStartPosition.Manual;
         ClientSize = new Size(860, 480);
         MinimumSize = new Size(640, 360);
 
@@ -88,7 +102,9 @@ internal sealed class RenameEpisodesDialog : Form
         foreach (var mark in _marks)
             mark.Click += (_, _) => Mark(mark.Text);
         _rename.Click += async (_, _) => await RenameAsync();
-        Shown += async (_, _) => await PreviewAsync();
+        _keep.Click += (_, _) => Close();
+        Shown += (_, _) => Say(_message.Text, _message.ForeColor); // wrapped to the real width
+        Open.Add(this);
         FormClosing += (_, e) =>
         {
             // Half-way through a rename is no time to close; it takes a moment
@@ -97,10 +113,47 @@ internal sealed class RenameEpisodesDialog : Form
             else
                 _preview?.Cancel();
         };
-        Disposed += (_, _) => _delay.Dispose();
+        Disposed += (_, _) => { _preview?.Cancel(); _delay.Dispose(); Open.Remove(this); };
         ResumeLayout(false);
         PerformLayout();
     }
+
+    /// <summary>Reads the files and works out their names. The number to rename; null when that failed.</summary>
+    public async Task<int?> LoadAsync()
+    {
+        await PreviewAsync();
+        return IsDisposed || _loaded == null ? null : _loaded.Items.Count(i => !i.Skip);
+    }
+
+    /// <summary>What went wrong, or that there is nothing to rename.</summary>
+    public string Message => _message.Text;
+
+    /// <summary>
+    /// Shows the window over <paramref name="over"/> and returns when it is closed. Quiet: it
+    /// does not take the keyboard from what the user is doing; its taskbar button flashes.
+    /// </summary>
+    public async Task ShowAsync(Form over, bool quiet)
+    {
+        _quiet = quiet;
+        Icon = over.Icon;
+        var area = Screen.FromControl(over).WorkingArea;
+        var step = LogicalToDeviceUnits(28) * Open.Count(d => d != this && d.Visible);
+        var at = over.WindowState == FormWindowState.Minimized ? area : over.Bounds;
+        Location = new Point(
+            Math.Clamp(at.X + (at.Width - Width) / 2 + step, area.X, Math.Max(area.X, area.Right - Width)),
+            Math.Clamp(at.Y + (at.Height - Height) / 2 + step, area.Y, Math.Max(area.Y, area.Bottom - Height)));
+        var closed = new TaskCompletionSource();
+        Disposed += (_, _) => closed.TrySetResult();
+        Show();
+        if (quiet)
+            FlashWindow(Handle, true);
+        await closed.Task;
+    }
+
+    protected override bool ShowWithoutActivation => _quiet;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool FlashWindow(IntPtr window, bool invert);
 
     // Column widths are not scaled with the window, so they are shares of it
     private void FitColumns()
@@ -146,6 +199,7 @@ internal sealed class RenameEpisodesDialog : Form
             var report = await _renamer.RunAsync(_folder, apply: false, _start, _kinds, mine.Token);
             if (IsDisposed || mine.IsCancellationRequested)
                 return;
+            _loaded = report;
             Show(report);
         }
         catch (OperationCanceledException) { }
@@ -190,6 +244,11 @@ internal sealed class RenameEpisodesDialog : Form
 
     private async Task RenameAsync()
     {
+        if (WhyNot?.Invoke() is { } busy)
+        {
+            Say(busy, Theme.Bad);
+            return;
+        }
         _renaming = true;
         _rename.Enabled = _keep.Enabled = _first.Enabled = _list.Enabled = false;
         foreach (var mark in _marks)
@@ -209,8 +268,10 @@ internal sealed class RenameEpisodesDialog : Form
         _renaming = false;
         if (problem == null)
         {
-            DialogResult = DialogResult.OK;
             Close();
+            // Later discs count on from the names just given
+            foreach (var other in Open.Where(d => d != this && !d._renaming).ToList())
+                other.WaitForPreview();
             return;
         }
         Say(problem, Theme.Bad);

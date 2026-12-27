@@ -273,6 +273,13 @@ public class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (RenameEpisodesDialog.AnyRenaming)
+        {
+            e.Cancel = true;
+            _closeWhenFinished = false;
+            MessageBox.Show(this, "Episodes are being renamed. That takes a moment; close RipDisc when it is done.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         var running = Sessions.Where(s => s.IsRunning).ToList();
         if (running.Count > 0)
         {

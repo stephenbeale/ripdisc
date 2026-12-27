@@ -10,6 +10,7 @@ namespace RipDisc.WinForms;
 /// </summary>
 internal static class SingleWindow
 {
+    private static readonly IntPtr Broadcast = 0xFFFF;
     private const string MutexName = @"Local\RipDiscGui-OneWindow";
     internal static readonly int NewTabMessage = RegisterWindowMessage("RipDiscGui.NewTab");
 
@@ -31,7 +32,8 @@ internal static class SingleWindow
             var handle = FindOtherWindow();
             if (handle != IntPtr.Zero)
             {
-                PostMessage(handle, NewTabMessage, IntPtr.Zero, IntPtr.Zero);
+                // To all windows, as the one found may be a "Name the episodes?" window; only the main one listens
+                PostMessage(Broadcast, NewTabMessage, IntPtr.Zero, IntPtr.Zero);
                 AllowSetForegroundWindow(-1);
                 return false;
             }

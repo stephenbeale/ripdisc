@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Rename Window Out of the Way, Progress Starts at 0
+
+### Changed
+- "Name the episodes?" is a window of its own: the tabs stay usable, so the next disc can start. It first reads the files' lengths and only then opens, without taking the keyboard. Nothing opens when there is nothing to rename.
+
+### Fixed
+- A rip no longer shows 100% at the start: that was MakeMKV's scan of the disc, now shown as "Reading the disc...".
+
 ## Unreleased - Windows App: Poster Beside "Where the Files Go"
 
 ### Added

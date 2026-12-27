@@ -80,6 +80,14 @@ public class RunClaims
             return _claims.Any(kv => !ReferenceEquals(kv.Key, owner) && string.Equals(kv.Value.FinalFolder, folder, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>Whether any job will save its finished files in this folder or below it.</summary>
+    public bool IsSavingInto(string folder)
+    {
+        var below = folder.TrimEnd('\\') + "\\";
+        lock (_lock)
+            return _claims.Values.Any(c => c.FinalFolder != null && (c.FinalFolder.TrimEnd('\\') + "\\").StartsWith(below, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>The user chose another folder for the finished files.</summary>
     public void ChangeFinalFolder(object owner, string folder)
     {

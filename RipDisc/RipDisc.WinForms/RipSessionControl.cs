@@ -1351,19 +1351,61 @@ public class RipSessionControl : UserControl, ITabSession
         // After Cancel the tab or window may be closing: leave it alone, the log names the folder
         if (token.IsCancellationRequested || result == RipResult.Cancelled)
             return;
-        if (result == RipResult.Success && _offerNames.Checked)
-            foreach (var folder in folders.Where(f => SeriesRenamer.IsSeriesFolder(f) && Directory.Exists(f)))
-                NameEpisodes(folder);
-        if (!IsDisposed)
-            ShowFinishedFolders(result, folders);
+        var what = _queueRun ? "The encode queue has finished." : $"\"{_title.Text.Trim()}\" has finished.";
+        var toName = result == RipResult.Success && _offerNames.Checked
+            ? folders.Where(f => SeriesRenamer.IsSeriesFolder(f) && Directory.Exists(f)).ToList() : new List<string>();
+        if (toName.Count > 0)
+            _ = NameThenShowAsync(toName, result, folders, what);
+        else
+            ShowFinishedFolders(result, folders, what);
+    }
+
+    // The tab is free for the next disc meanwhile
+    private async Task NameThenShowAsync(IReadOnlyList<string> toName, RipResult result, IReadOnlyList<string> folders, string what)
+    {
+        foreach (var folder in toName)
+            await NameEpisodesAsync(folder, asked: false);
+        // Not in the middle of the next rip
+        if (!IsDisposed && !IsRunning)
+            ShowFinishedFolders(result, folders, what);
     }
 
     /// <summary>Shows the names the episodes would get, and renames them when the user agrees.</summary>
-    private void NameEpisodes(string folder)
+    /// <param name="asked">The user pressed the button; otherwise it is offered after a rip, and only when there is something to rename.</param>
+    private async Task NameEpisodesAsync(string folder, bool asked)
     {
-        RequestAttention();
-        using var dialog = new RenameEpisodesDialog(new SeriesRenamer(_config), folder);
-        dialog.ShowDialog(this);
+        if (RenameEpisodesDialog.For(folder) is { } already)
+        {
+            if (already.Visible)
+                already.Activate();
+            return;
+        }
+        using var dialog = new RenameEpisodesDialog(new SeriesRenamer(_config), folder)
+        {
+            WhyNot = () => _claims.IsSavingInto(folder) ? "A rip is still saving into this folder. Rename when it has finished." : null
+        };
+        void CloseWithTab(object? s, EventArgs e) => dialog.Close();
+        Disposed += CloseWithTab;
+        const string reading = "Reading the episodes' lengths - their new names open in a window when ready";
+        var before = _statusLabel.Text;
+        _statusLabel.Text = reading;
+        var count = await dialog.LoadAsync();
+        if (IsDisposed || dialog.IsDisposed)
+            return;
+        if (_statusLabel.Text == reading)
+            _statusLabel.Text = before;
+        if (!asked && count is null or 0)
+        {
+            AppendLog($"Episodes not renamed: {dialog.Message}", count == null ? MessageKind.Warning : MessageKind.Detail);
+            Disposed -= CloseWithTab;
+            return;
+        }
+        if (FindForm() is not { } window)
+            return;
+        await dialog.ShowAsync(window, quiet: !asked);
+        if (IsDisposed)
+            return;
+        Disposed -= CloseWithTab;
         if (dialog.Done is { } done)
         {
             AppendLog($"Renamed {done.Renamed} file(s) in {folder}{(done.Skipped > 0 ? $", skipped {done.Skipped}" : "")}", MessageKind.Success);
@@ -1385,14 +1427,14 @@ public class RipSessionControl : UserControl, ITabSession
             InitialDirectory = _title.Text.Trim().Length > 0 && Directory.Exists(mine) ? mine : root
         };
         if (picker.ShowDialog(this) == DialogResult.OK)
-            NameEpisodes(picker.SelectedPath);
+            _ = NameEpisodesAsync(picker.SelectedPath, asked: true);
     }
 
     /// <summary>
     /// Opens the finished files' folder, or asks when the tick box is off. A failed rip opens
     /// its leftovers only when the box is on; it never asks, as the log already says where they are.
     /// </summary>
-    private void ShowFinishedFolders(RipResult result, IReadOnlyList<string> folders)
+    private void ShowFinishedFolders(RipResult result, IReadOnlyList<string> folders, string what)
     {
         var existing = folders.Where(Directory.Exists).ToList();
         if (existing.Count == 0)
@@ -1403,7 +1445,6 @@ public class RipSessionControl : UserControl, ITabSession
             if (result != RipResult.Success)
                 return;
             RequestAttention();
-            var what = _queueRun ? "The encode queue has finished." : $"\"{_title.Text.Trim()}\" has finished.";
             var question = existing.Count == 1 ? "Open the finished files now?" : $"Open the {existing.Count} folders of finished files now?";
             var answer = MessageBox.Show(this,
                 string.Join(Environment.NewLine, new[] { what, "" }.Concat(existing).Concat(new[] { "", question })),
@@ -1564,6 +1605,13 @@ public class RipSessionControl : UserControl, ITabSession
     /// </summary>
     internal void ShowToolProgress(ToolProgressUpdate update)
     {
+        if (update.Scanning)
+        {
+            _start.Text = "Reading the disc...";
+            _progressText.Text = "Reading the disc (MakeMKV) - ripping starts after this";
+            _progressPanel.Visible = true;
+            return;
+        }
         if (_progressTool != update.Tool)
         {
             _progressTool = update.Tool;
