@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Music CDs Built In
+
+### Added
+- The Music tab works without downloading ripaudio: its scripts are carried in the app (your own copy is used when it is there and new enough). Until they are found, a box with Install buttons fetches the two programs a CD needs, cyanrip and FLAC, with Windows' own installer.
+
+### Fixed
+- The Music tab said ripaudio was missing or too old with every released ripaudio, because the no-questions mode it needs was never in one.
+
 ## Unreleased - Windows App: Scrolling and Extra Tabs
 
 ### Fixed

@@ -26,6 +26,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     private readonly RunClaims _claims;
     private readonly RipConfig _config;
     private readonly string? _script;
+    private readonly MusicSetupCard _setup = new() { Dock = DockStyle.Fill, Margin = Padding.Empty, Visible = false };
 
     private readonly ComboBox _drive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly ComboBox _outputDrive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
@@ -69,7 +70,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     {
         _claims = claims;
         _config = RipConfig.Load();
-        _script = RipAudioLauncher.FindScript(_config.RipAudioPath, AppContext.BaseDirectory, _config.SourcePath);
+        _script = RipAudioLauncher.ScriptToRun(_config.RipAudioPath, AppContext.BaseDirectory, _config.SourcePath);
         SuspendLayout(); // scaled once, when everything below is in place
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -128,11 +129,10 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_processQueue, "Rip every queued album. Opens in its own PowerShell window, because it asks for each disc");
 
         if (_script == null)
-            AppendLog("Music CDs need ripaudio, a separate free tool: github.com/stephenbeale/ripaudio. Put its folder beside ripdisc, or set ripAudioPath in ripdisc-config.json.", MessageKind.Error);
-        else if (!RipAudioLauncher.SupportsUnattended(_script))
-            AppendLog($"This copy of ripaudio is too old for Music tabs (no -Unattended): {_script}. Update ripaudio.", MessageKind.Error);
+            AppendLog("The CD scripts could not be written to %LOCALAPPDATA%\\RipTools\\app-scripts, so CDs cannot be ripped.", MessageKind.Error);
         else
             AppendLog($"ripaudio: {_script}", MessageKind.Detail);
+        _setup.Look();
         AppendLog("Rips with no questions: best MusicBrainz match; stops (never overwrites) if the album folder already exists; skips unreadable parts. Fill in Album to name it yourself.", MessageKind.Detail);
         ResumeLayout(false);
         PerformLayout();
@@ -212,7 +212,14 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         body.Controls.Add(left, 0, 0);
-        body.Controls.Add(_log, 1, 0);
+        var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty, BackColor = Theme.Window };
+        right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        right.Controls.Add(_setup, 0, 0);
+        right.Controls.Add(_log, 0, 1);
+        right.SizeChanged += (_, _) => _setup.FitTo(right.ClientSize.Width - LogicalToDeviceUnits(32));
+        body.Controls.Add(right, 1, 0);
 
         var status = new StatusStrip { BackColor = Theme.Window, SizingGrip = false, RenderMode = ToolStripRenderMode.System };
         _statusLabel.ForeColor = Theme.Muted;
@@ -242,12 +249,18 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     {
         if (IsRunning)
             return;
-        if (_script == null || !RipAudioLauncher.SupportsUnattended(_script))
+        if (_script == null)
         {
-            MessageBox.Show(this, "ripaudio was not found, or is too old for Music tabs. See the message in this tab.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "The CD scripts could not be written. See the message in this tab.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         var options = ReadOptions();
+        var tools = _setup.Look();
+        if (!options.Queue && tools.CyanRip == null)
+        {
+            MessageBox.Show(this, "cyanrip, which reads the CD, is not installed yet. Press Install in the box at the top right.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         if (options.Queue && options.Album.Length == 0)
         {
             MessageBox.Show(this, "Queue only needs the Album name.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -277,6 +290,9 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
             StandardOutputEncoding = oem, StandardErrorEncoding = oem
         };
+        // Programs installed since this app was started are not on its own PATH
+        psi.Environment["PATH"] = tools.PathFor(Environment.GetEnvironmentVariable("PATH") ?? "");
+        psi.Environment.Remove("PSModulePath"); // PowerShell 7's breaks Windows PowerShell's
         AppendLog("");
         AppendLog($"> rip-audio.ps1 {args[(args.IndexOf(".ps1\"", StringComparison.Ordinal) + 6)..]}", MessageKind.Header);
         try

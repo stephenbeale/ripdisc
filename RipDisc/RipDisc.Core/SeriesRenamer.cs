@@ -20,8 +20,7 @@ public sealed class SeriesRenamer
     private readonly string _scriptRoot;
     private readonly RipConfig _config;
 
-    public SeriesRenamer(RipConfig config) : this(config, Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RipTools", "app-scripts")) { }
+    public SeriesRenamer(RipConfig config) : this(config, PackedScripts.DefaultRoot) { }
 
     internal SeriesRenamer(RipConfig config, string scriptRoot)
     {
@@ -122,17 +121,7 @@ public sealed class SeriesRenamer
     /// <summary>Writes the scripts out, replacing any that differ, and returns rename-series.ps1's path.</summary>
     internal string WriteScripts()
     {
-        var assembly = typeof(SeriesRenamer).Assembly;
-        Directory.CreateDirectory(_scriptRoot);
-        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(Prefix, StringComparison.Ordinal)))
-        {
-            using var stream = assembly.GetManifestResourceStream(name)!;
-            using var memory = new MemoryStream();
-            stream.CopyTo(memory);
-            var path = Path.Combine(_scriptRoot, name[Prefix.Length..]);
-            if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(memory.ToArray()))
-                File.WriteAllBytes(path, memory.ToArray());
-        }
+        PackedScripts.Write(Prefix, _scriptRoot);
         return Path.Combine(_scriptRoot, "rename-series.ps1");
     }
 }
