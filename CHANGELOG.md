@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Rip Several Discs of a Series at Once
+
+### Fixed
+- A second tab refused another disc or season of a series with "Two rips of one title would share its folders". Only the very same disc (title, season and disc number) is refused now, and the message says to check the disc number. A film's Disc 2 can run beside Disc 1 too.
+- Each disc of a series gets its own temporary folder (`C:\Video\Title\Season1\Disc1`), as `rip-disc.ps1` does. Disc 1 of every season used to share `C:\Video\Title`.
+
 ## 2026-12-27 - Windows App: Clear Choices for Files Already There
 
 ### Changed

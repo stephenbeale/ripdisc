@@ -113,6 +113,13 @@ public class RipPathsTests
         Assert.Equal(@"F:\Series\Fargo\Season 1\Disc1", paths.FinalOutputDir);
     }
 
+    [Theory]
+    [InlineData(1, 1, @"C:\Video\Fargo\Season1\Disc1")]
+    [InlineData(2, 3, @"C:\Video\Fargo\Season2\Disc3")]
+    [InlineData(0, 1, @"C:\Video\Fargo\Disc1")]
+    public void Series_EachDiscHasItsOwnWorkFolder(int season, int disc, string expected) =>
+        Assert.Equal(expected, RipPaths.WorkFolder(new RipOptions { Title = "Fargo", Series = true, Season = season, Disc = disc }, Config));
+
     [Fact]
     public void Series_WithoutSeason()
     {

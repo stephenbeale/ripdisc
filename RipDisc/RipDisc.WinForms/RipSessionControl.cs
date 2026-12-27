@@ -903,8 +903,9 @@ public class RipSessionControl : UserControl, ITabSession
 
         OfferOutputDefault(options.OutputDrive);
 
-        // Claimed before the run starts, so a second tab cannot take the same drive or title
-        var clash = _claims.TryClaimRip(this, options.Drive, title, TabName);
+        // Claimed before the run starts, so a second tab cannot take the same drive or the same disc of a title
+        var clash = _claims.TryClaimRip(this, options.Drive, DescribeRip(options), TabName, RipPaths.WorkFolder(options, _config),
+            options.Series ? RipPaths.Create(options, _config).FinalOutputDir : null);
         if (clash != null)
         {
             MessageBox.Show(this, clash, "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -916,11 +917,19 @@ public class RipSessionControl : UserControl, ITabSession
         ReadEncodeRatio();
         await RunAsync($"Ripping {title}", (ui, token) =>
         {
-            var pipeline = new RipPipeline(options, _config, ui) { DiscFinished = FreeDrive };
+            var pipeline = new RipPipeline(options, _config, ui)
+            {
+                DiscFinished = FreeDrive,
+                FolderInUse = folder => _claims.IsFinalFolderInUse(this, folder),
+                FinalFolderChanged = folder => _claims.ChangeFinalFolder(this, folder)
+            };
             var result = pipeline.Run(token);
             return (result, pipeline.FolderToOpen is { } folder ? new[] { folder } : Array.Empty<string>());
         });
     }
+
+    private static string DescribeRip(RipOptions options) =>
+        $"\"{options.Title}\"{(options.HasSeasonFolder ? $" Season {options.Season}" : "")} Disc {options.Disc}";
 
     // From the pipeline's thread. The other tabs may use the drive while this one encodes
     private void FreeDrive()

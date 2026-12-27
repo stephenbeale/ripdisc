@@ -484,6 +484,28 @@ public sealed class RipPipelineTests : IDisposable
         Assert.Equal(savedIn, added.Count == 0 ? null : Path.GetFileName(Path.GetDirectoryName(Assert.Single(added))));
     }
 
+    [Fact]
+    public void NextFreeDisc_SkipsOneAnotherTabIsRipping()
+    {
+        var show = _temp.Combine("Out", "Extras");
+        Directory.CreateDirectory(Path.Combine(show, "Disc1"));
+        File.WriteAllText(Path.Combine(show, "Disc1", "a.mp4"), "original");
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _ui.ChooseAnswers.Enqueue(0);
+        string? told = null;
+        var options = new RipOptions { Title = "Extras", Series = true };
+        var paths = new RipPaths { DriveLetter = "D:", OutputDriveLetter = "X:", MakeMkvOutputDir = _temp.Combine("Video", "Extras"), FinalOutputDir = Path.Combine(show, "Disc1") };
+        var pipeline = new RipPipeline(options, _config, _ui, paths, _runner, _environment)
+        {
+            FolderInUse = f => f.EndsWith("Disc2"),
+            FinalFolderChanged = f => told = f
+        };
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.Equal(Path.Combine(show, "Disc3"), told);
+        Assert.Single(Directory.GetFiles(told!));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

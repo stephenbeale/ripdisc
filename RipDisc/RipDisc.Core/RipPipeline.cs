@@ -99,6 +99,12 @@ public class RipPipeline
     /// <summary>Called on the pipeline's thread once the disc is ripped and ejected: the drive is free again.</summary>
     public Action? DiscFinished { get; init; }
 
+    /// <summary>Whether another running rip will save in this folder, so it is not offered as free.</summary>
+    public Func<string, bool>? FolderInUse { get; init; }
+
+    /// <summary>Called when the user picks another disc number, with the new folder.</summary>
+    public Action<string>? FinalFolderChanged { get; init; }
+
     /// <summary>
     /// The folder worth looking at once the run has ended: the finished files, or after a
     /// failure the leftovers. Null when there is none (a queued rip, nothing made yet).
@@ -402,7 +408,7 @@ public class RipPipeline
         // The usual cause is a disc number left as it was. Only a "DiscN" name is one the renamer reads
         var parent = Path.GetDirectoryName(_finalOutputDir)!;
         var disc = _options.Disc + 1;
-        while (Directory.Exists(Path.Combine(parent, $"Disc{disc}")))
+        while (Path.Combine(parent, $"Disc{disc}") is var next && (Directory.Exists(next) || FolderInUse?.Invoke(next) == true))
             disc++;
         var choice = _ui.Choose($"{about}\n\nIs the disc number right? Where should this rip go?", new[]
         {
@@ -415,6 +421,7 @@ public class RipPipeline
         _logger.Log($"User chose to save this as Disc {disc} instead of Disc {_options.Disc}");
         _options.Disc = disc;
         SetFinalOutputDir(Path.Combine(parent, $"Disc{disc}"));
+        FinalFolderChanged?.Invoke(_finalOutputDir);
         _windowTitle = $"{_options.Title}{(_options.HasSeasonFolder ? $" S{_options.Season}" : "")} Disc {disc}";
         _ui.Write($"This rip is now Disc {disc}: {_finalOutputDir}", MessageKind.Success);
         return true;
