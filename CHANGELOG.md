@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Dark Mode
+
+### Added
+- "Dark" at the top of the window switches the app to dark colours, and "Light" switches back. It works at once in every tab and open window, also while a rip runs, and is remembered. Windows' own message boxes stay light.
+- The quality choices say how much bigger the files get beside Standard: about 70% on High, 2 to 3 times the size on Highest (measured on samples of two DVDs; it depends on the disc).
+
+### Fixed
+- The boxes on the left keep their width when they are opened and closed. They used to grow when the scroll bar went away.
+- Start rip opens the closed box that needs something: "Disc" when no drive is picked or it is busy or not connected, "Title" for the title, year, season or disc, and "Save to" when the drive for the files is missing. A missing drive for the files is now said before the rip starts.
+
 ## Unreleased - Windows App: Boxes That Open and Close
 
 ### Added

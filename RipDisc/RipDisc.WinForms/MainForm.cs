@@ -8,7 +8,7 @@ namespace RipDisc.WinForms;
 /// New tab: the "+" tab or Ctrl+T. Close a tab: its X, a middle click, or Ctrl+W.
 /// Tabs never share a disc drive, a title or the encode queue (<see cref="RunClaims"/>).
 /// </summary>
-public class MainForm : Form
+public class MainForm : ThemedForm
 {
     private readonly RunClaims _claims = new();
     private readonly TabStrip _tabs = new();
@@ -41,6 +41,7 @@ public class MainForm : Form
         _tabs.NewTabRequested += AddTab;
         _tabs.SettingsRequested += OpenSettings;
         _tabs.LogsRequested += OpenLogs;
+        _tabs.LookRequested += Looks.Toggle;
         _tabs.AboutRequested += () => { using var about = new AboutDialog(); about.ShowDialog(this); };
         _tabs.MenuRequested += (tab, at) =>
         {

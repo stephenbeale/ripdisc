@@ -1,5 +1,15 @@
 # RipDisc Project Roadmap
 
+## Feature - Music CDs without a second download (added 2026-12-27)
+The Windows app's Music tab runs ripaudio's `rip-audio.ps1`, which must be on the PC already, with cyanrip. A new user has neither, and the setup steps do not mention them. A copy of the app outside the repositories only finds ripaudio through `ripAudioPath` in ripdisc-config.json.
+- First: a "Music CDs" step in the setup box and a ripaudio folder in Settings.
+- Then: pack the ripaudio scripts in the exe (as `rename-series.ps1` is) and fetch cyanrip during setup.
+
+## Feature - Mac and Linux versions (added 2026-12-27; people have asked for a Mac one)
+MakeMKV and HandBrake exist for both. WinForms does not, so the window has to be written again (Avalonia would cover Windows, Mac and Linux with one window). RipDisc.Core can mostly stay; what needs a version per system: finding and ejecting drives, reading labels, busy drives, tool paths, the episode renaming (PowerShell). A Mac app must also be signed and notarised (paid Apple developer account) to open without warnings, and needs a Mac with a disc drive for testing.
+- First step: RipDisc.Core and the command line version on Linux and Mac, to see what breaks.
+- Linux comes nearly free with the Mac work; on its own it is a smaller audience that already has Automatic Ripping Machine.
+
 ## Feature - -extras suffixed on title should just put all those files in the existing film's title
 e.g. Fame-extras should look for an existing Fame dir and, if extras dir exists within, use that as output dir, else make that dir e.g. Fame/extras and place all final files there, only rename with title prefix BUT leave file names as they are after that.
 

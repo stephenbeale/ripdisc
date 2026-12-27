@@ -9,7 +9,7 @@ namespace RipDisc.WinForms;
 /// exactly what Rename will do.
 /// A window of its own, so the tabs stay usable. It reads the files first and only then appears.
 /// </summary>
-internal sealed class RenameEpisodesDialog : Form
+internal sealed class RenameEpisodesDialog : ThemedForm
 {
     private readonly SeriesRenamer _renamer;
     private readonly string _folder;

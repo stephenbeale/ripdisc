@@ -4,7 +4,7 @@ using RipDisc.WinForms.Ui;
 namespace RipDisc.WinForms;
 
 /// <summary>Gives a drive a name of the user's own.</summary>
-internal sealed class NameDriveDialog : Form
+internal sealed class NameDriveDialog : ThemedForm
 {
     /// <summary>The names every tab uses.</summary>
     public static DriveNames Names { get; } = new(AppSettings.DefaultPath);

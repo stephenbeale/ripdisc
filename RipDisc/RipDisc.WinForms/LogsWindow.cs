@@ -5,7 +5,7 @@ using RipDisc.WinForms.Ui;
 namespace RipDisc.WinForms;
 
 /// <summary>Recent rips on the left, the log of the picked one on the right. A window of its own, so the tabs stay usable.</summary>
-internal sealed class LogsWindow : Form
+internal sealed class LogsWindow : ThemedForm
 {
     private readonly Func<IReadOnlyList<string>> _folders;
     private readonly Func<IReadOnlyCollection<string>> _running;

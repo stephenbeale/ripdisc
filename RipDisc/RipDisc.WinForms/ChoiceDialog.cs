@@ -3,7 +3,7 @@ using RipDisc.WinForms.Ui;
 namespace RipDisc.WinForms;
 
 /// <summary>A question with one option to pick; used for <see cref="RipDisc.Core.IRipUI.Choose"/>. The first, safest option starts selected.</summary>
-public class ChoiceDialog : Form
+public class ChoiceDialog : ThemedForm
 {
     private readonly List<RadioButton> _options = new();
 

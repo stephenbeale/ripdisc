@@ -260,9 +260,9 @@ internal sealed class FlatButton : Button
         var g = e.Graphics;
         g.Clear(Parent is { } p && p.BackColor.A == 255 ? p.BackColor : SolidBehind());
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var back = !Enabled ? Color.FromArgb(236, 236, 232)
+        var back = !Enabled ? Theme.Now.ButtonOff
             : Primary ? (_down ? Theme.AccentDown : _hover ? Theme.AccentHover : Theme.Accent)
-            : _down ? Color.FromArgb(222, 221, 216) : _hover ? Color.FromArgb(244, 243, 239) : Color.White;
+            : _down ? Theme.Now.ButtonDown : _hover ? Theme.Now.ButtonHover : Theme.Now.Button;
         using var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), LogicalToDeviceUnits(5));
         using (var fill = new SolidBrush(back))
             g.FillPath(fill, path);
@@ -277,11 +277,21 @@ internal sealed class FlatButton : Button
         }
         if (!Primary || !Enabled)
         {
-            using var pen = new Pen(Enabled ? Color.FromArgb(196, 195, 188) : Theme.Border);
+            using var pen = new Pen(Enabled ? Theme.Now.ButtonEdge : Theme.Border);
             g.DrawPath(pen, path);
         }
-        TextRenderer.DrawText(g, Text, Font, ClientRectangle, Enabled || _progress != null ? Theme.Ink : Color.FromArgb(150, 149, 144),
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        const TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping;
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle, Primary && Enabled ? Theme.OnAccent : Enabled || _progress != null ? Theme.Ink : Theme.Now.TextOff, flags);
+        if (_progress is > 0 and var filled && Theme.Dark)
+        {
+            // Dark text where the yellow has come
+            var state = g.Save();
+            g.SetClip(new RectangleF(0, 0, Width * Math.Min(filled, 1000) / 1000f, Height));
+            using (var bar = new SolidBrush(Theme.Accent))
+                g.FillPath(bar, path);
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, Theme.OnAccent, flags);
+            g.Restore(state);
+        }
         if (Focused && ShowFocusCues)
         {
             using var focus = new Pen(Theme.Ink, LogicalToDeviceUnits(1)) { DashStyle = DashStyle.Dot };
@@ -331,7 +341,7 @@ internal sealed class SlimProgress : Control
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var full = new RectangleF(0, 0, Width - 1, Height - 1);
         using (var track = Theme.Rounded(full, full.Height / 2))
-        using (var brush = new SolidBrush(Color.FromArgb(230, 229, 223)))
+        using (var brush = new SolidBrush(Theme.Now.Track))
             e.Graphics.FillPath(brush, track);
         if (_value == 0)
             return;

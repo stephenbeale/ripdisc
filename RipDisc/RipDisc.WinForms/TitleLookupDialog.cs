@@ -1,3 +1,4 @@
+using RipDisc.WinForms.Ui;
 using RipDisc.Core;
 
 namespace RipDisc.WinForms;
@@ -6,17 +7,17 @@ namespace RipDisc.WinForms;
 /// Searches IMDb for the title and lets the user pick a match, or correct the title and year
 /// by hand. OK always uses what the two boxes say; picking a row fills them.
 /// </summary>
-public class TitleLookupDialog : Form
+public class TitleLookupDialog : ThemedForm
 {
     private readonly TitleLookup _lookup;
     private readonly string _originalTitle;
     private readonly TextBox _search = new() { Width = 390 };
-    private readonly Button _searchButton = new() { Text = "Search", AutoSize = true };
+    private readonly FlatButton _searchButton = new() { Text = "Search", AutoSize = true };
     private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true };
     private readonly Label _message = new() { AutoSize = true, Margin = new Padding(3, 4, 3, 4) };
     private readonly TextBox _title = new() { Width = 390 };
     private readonly TextBox _year = new() { Width = 60, MaxLength = 4 };
-    private readonly Button _ok = new() { Text = "OK", AutoSize = true, MinimumSize = new Size(90, 28) };
+    private readonly FlatButton _ok = new() { Text = "OK", AutoSize = true, MinimumSize = new Size(90, 28) };
     private CancellationTokenSource? _searching;
 
     public string PickedTitle => _title.Text.Trim();
@@ -32,6 +33,7 @@ public class TitleLookupDialog : Form
     {
         _lookup = lookup;
         _originalTitle = title;
+        BackColor = Theme.Window;
         Text = "RipDisc - which title and year?";
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = MaximizeBox = false;
@@ -43,7 +45,7 @@ public class TitleLookupDialog : Form
         _title.Text = title;
         _year.Text = year;
 
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true, MinimumSize = new Size(90, 28) };
+        var cancel = new FlatButton { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true, MinimumSize = new Size(90, 28) };
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(10) };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (var row = 0; row < 5; row++)
@@ -52,7 +54,7 @@ public class TitleLookupDialog : Form
         grid.Controls.Add(_message);
         grid.Controls.Add(_list);
         grid.Controls.Add(Row("Title:", _title, new Label { Text = "Year:", AutoSize = true, Margin = new Padding(10, 7, 3, 0) }, _year));
-        grid.Controls.Add(Row("", _ok, cancel, new Label { Text = "The year goes in the folder's name. Empty: no year.", AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(10, 9, 3, 0) }));
+        grid.Controls.Add(Row("", _ok, cancel, new Label { Text = "The year goes in the folder's name. Empty: no year.", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(10, 9, 3, 0) }));
         Controls.Add(grid);
         CancelButton = cancel;
         AcceptButton = _ok;
@@ -77,7 +79,7 @@ public class TitleLookupDialog : Form
     private static FlowLayoutPanel Row(string label, params Control[] controls)
     {
         var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
-        row.Controls.Add(new Label { Text = label, AutoSize = false, Width = 55, Margin = new Padding(3, 7, 3, 0) });
+        row.Controls.Add(new Label { Text = label, AutoSize = true, MinimumSize = new Size(55, 0), Margin = new Padding(3, 7, 3, 0) });
         row.Controls.AddRange(controls);
         return row;
     }
@@ -87,7 +89,7 @@ public class TitleLookupDialog : Form
         if (PickedTitle.Length == 0 || (PickedYear.Length > 0 && !MovieFolder.IsYear(PickedYear)))
         {
             _message.Text = PickedTitle.Length == 0 ? "Type a title." : "The year needs four digits, like 2011, or leave it empty.";
-            _message.ForeColor = Color.Firebrick;
+            _message.ForeColor = Theme.Bad;
             return;
         }
         DialogResult = DialogResult.OK;
@@ -102,7 +104,7 @@ public class TitleLookupDialog : Form
         _searching?.Cancel();
         var searching = _searching = new CancellationTokenSource();
         _list.Items.Clear();
-        _message.ForeColor = SystemColors.ControlText;
+        _message.ForeColor = Theme.Ink;
         _message.Text = "Searching IMDb...";
         try
         {
