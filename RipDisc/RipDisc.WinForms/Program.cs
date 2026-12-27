@@ -14,6 +14,7 @@ static class Program
         {
             ApplicationConfiguration.Initialize();
             Ui.Looks.Set(Core.AppSettings.Load(Core.AppSettings.DefaultPath).DarkMode);
+            Application.AddMessageFilter(new Ui.WheelGuard());
             Application.Run(new MainForm());
         }
     }

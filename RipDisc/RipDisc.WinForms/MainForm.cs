@@ -61,6 +61,14 @@ public class MainForm : ThemedForm
         AddTab();
     }
 
+    private long _shownAt;
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        _shownAt = Environment.TickCount64;
+    }
+
     // On a small or scaled-up screen the usual size does not fit
     protected override void OnLoad(EventArgs e)
     {
@@ -278,11 +286,13 @@ public class MainForm : ThemedForm
         // The app was started again: open a new tab here and come to the front
         if (m.Msg == SingleWindow.NewTabMessage)
         {
+            var newTab = ShortcutClick.WantsNewTab(m.WParam.ToInt64(), _shownAt);
             BeginInvoke(() =>
             {
                 if (WindowState == FormWindowState.Minimized)
                     WindowState = FormWindowState.Normal;
-                AddTab();
+                if (newTab)
+                    AddTab();
                 Activate();
             });
             return;
