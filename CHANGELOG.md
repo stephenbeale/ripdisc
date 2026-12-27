@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Poster Beside "Where the Files Go"
+
+### Added
+- A small poster at the right of "Where the files go" when the lookup has one for the title, so a wrong film or a remake is easy to spot. The name, the kind and any year must match; otherwise there is no picture. It is not saved with the files.
+
 ## Unreleased - Windows App: Start Button Shows Overall Progress
 
 ### Added

@@ -57,6 +57,11 @@ public class RipSessionControl : UserControl, ITabSession
     private readonly ToolTip _tips = new();
     // Where the files will go, redrawn as the form changes (OutputPreview)
     private readonly OutputPreviewView _preview = new();
+    // The film's or series' poster, when the lookup has one: a check at a glance
+    private readonly PictureBox _poster = new() { SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(64, 94), Visible = false, Margin = new Padding(10, 0, 0, 0), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+    private static readonly Dictionary<string, Image?> Posters = new(); // by address; small, kept while the app runs
+    private TitleCandidate? _pickedTitle;
+    private string _posterUrl = "";
     private readonly System.Windows.Forms.Timer _previewTimer = new() { Interval = 300 };
     private int _previewRequest;
 
@@ -331,6 +336,12 @@ public class RipSessionControl : UserControl, ITabSession
 
         var preview = new Card("Where the files go") { Dock = DockStyle.Fill };
         preview.Add(_preview).Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        // At the far right, beside the heading too, so the box hardly grows
+        preview.ColumnCount = 2;
+        preview.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        preview.Controls.Add(_poster, 1, 0);
+        preview.SetRowSpan(_poster, 2);
+        Disposed += (_, _) => _poster.Image = null; // shared with other tabs
         _progressPanel.Add(_progressText);
         _progressPanel.Add(_progressBar);
 
@@ -710,6 +721,7 @@ public class RipSessionControl : UserControl, ITabSession
         _suggested.Items.AddRange(TitleLookup.Choices(query, found).ToArray<object>());
         // Only a film of the same name is picked for the user; otherwise the title as it is
         _suggested.SelectedIndex = TitleLookup.IsSameFilm(found[0], query) ? 1 : 0;
+        await ShowPosterAsync();
     }
 
     private void ShowSuggestionText(string text)
@@ -724,6 +736,7 @@ public class RipSessionControl : UserControl, ITabSession
     {
         if (_suggested.SelectedItem is not TitleCandidate pick || _cancellation != null)
             return;
+        _pickedTitle = pick;
         _title.Text = FolderName.Clean(pick.Title);
         _year.Text = _lookedUpYear = pick.Year;
         _settledTitle = _title.Text.Trim();
@@ -1101,6 +1114,47 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         _preview.Display(preview);
         _preview.SetTip(_tips, preview.Working);
+        await ShowPosterAsync();
+    }
+
+    /// <summary>Shows the poster of the title in the boxes; none when the lookup found none for it.</summary>
+    private async Task ShowPosterAsync()
+    {
+        var candidates = (_pickedTitle is { } picked ? new[] { picked } : Array.Empty<TitleCandidate>()).Concat(_suggested.Items.OfType<TitleCandidate>());
+        var match = TitleLookup.WithPoster(candidates, _title.Text.Trim(), _year.Text.Trim(), _series.Checked);
+        var url = match?.PosterUrl ?? "";
+        if (url == _posterUrl)
+            return;
+        _posterUrl = url;
+        _poster.Visible = false;
+        if (match == null)
+            return;
+        if (!Posters.TryGetValue(url, out var image))
+        {
+            var file = await TitleLookup.FetchPosterAsync(url);
+            // Not kept when it failed, so the next change tries again
+            if (file == null)
+            {
+                if (_posterUrl == url)
+                    _posterUrl = "";
+                return;
+            }
+            try
+            {
+                using var stream = new MemoryStream(file);
+                using var read = Image.FromStream(stream);
+                image = new Bitmap(read);
+            }
+            catch (Exception ex) when (ex is ArgumentException or System.Runtime.InteropServices.ExternalException) { image = null; }
+            Posters[url] = image;
+        }
+        if (IsDisposed || _posterUrl != url || image == null)
+            return;
+        _poster.Image = image;
+        _poster.AccessibleName = $"Poster: {match.Title}";
+        _tips.SetToolTip(_poster, $"{match.Title}{(match.Year.Length > 0 ? $" ({match.Year})" : "")}. Only a picture to check by; it is not saved with the files");
+        _poster.Visible = true;
+        _poster.Parent?.PerformLayout(); // in its place at once, not over the heading for a moment
     }
 
     private const string JellyfinChoice = "Jellyfin (Film-Feature.mp4, extras folder)";
@@ -1203,6 +1257,7 @@ public class RipSessionControl : UserControl, ITabSession
         using var dialog = new TitleLookupDialog(_title.Text.Trim(), _year.Text.Trim(), new TitleLookup());
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return false;
+        _pickedTitle = dialog.Picked ?? _pickedTitle;
         _title.Text = dialog.PickedTitle;
         _year.Text = _lookedUpYear = dialog.PickedYear;
         _settledTitle = _title.Text.Trim();
