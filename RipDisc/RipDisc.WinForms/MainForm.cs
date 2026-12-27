@@ -40,6 +40,7 @@ public class MainForm : Form
         _tabs.CloseRequested += CloseTab;
         _tabs.NewTabRequested += AddTab;
         _tabs.SettingsRequested += OpenSettings;
+        _tabs.LogsRequested += OpenLogs;
         _tabs.AboutRequested += () => { using var about = new AboutDialog(); about.ShowDialog(this); };
         _tabs.MenuRequested += (tab, at) =>
         {
@@ -87,6 +88,24 @@ public class MainForm : Form
         foreach (var other in _tabs.Tabs.Where(t => t != tab))
             other.Content.Visible = false;
         UpdateWindow();
+    }
+
+    private LogsWindow? _logs;
+
+    /// <summary>One window for the logs; asked for again, it comes to the front with the newest.</summary>
+    private void OpenLogs()
+    {
+        if (_logs is { IsDisposed: false })
+        {
+            if (_logs.WindowState == FormWindowState.Minimized)
+                _logs.WindowState = FormWindowState.Normal;
+            _logs.Activate();
+            _ = _logs.LoadAsync();
+            return;
+        }
+        _logs = new LogsWindow(() => new[] { RipConfig.Load().LogDirectory, RipLogs.MusicFolder },
+            () => Sessions.Where(s => s.IsRunning).Select(s => s.LogLocation).OfType<string>().ToList()) { Icon = Icon, StartPosition = FormStartPosition.CenterScreen };
+        _logs.Show();
     }
 
     private void OpenSettings()
@@ -170,13 +189,14 @@ public class MainForm : Form
 
     internal static TaskDialogPage CloseTabQuestion(string caption, string? log)
     {
-        var close = new TaskDialogButton("Close tab") { Tag = true };
-        var keep = new TaskDialogButton("Keep open");
+        // Only asked when nothing runs in the tab, so it is just a guard against a slip of the mouse
+        var close = new TaskDialogButton("Yes") { Tag = true };
+        var keep = new TaskDialogButton("No");
         var page = new TaskDialogPage
         {
             Caption = "RipDisc",
-            Heading = $"Close \"{caption}\"?",
-            Text = "Closing this tab does not affect your files.",
+            Heading = "Safe to close",
+            Text = $"Nothing is running in \"{caption}\". Close the tab?",
             AllowCancel = true,
             Buttons = { close, keep },
             DefaultButton = keep
@@ -184,7 +204,7 @@ public class MainForm : Form
         if (log == null)
             return page;
         var folder = log.EndsWith(".log", StringComparison.OrdinalIgnoreCase) ? "log" : "logs";
-        page.Text += $"\n\nThe {folder} of this rip stay{(folder == "log" ? "s" : "")} here:\n{log}";
+        page.Footnote = new TaskDialogFootnote($"The {folder} stay{(folder == "log" ? "s" : "")} here: {log}");
         var show = new TaskDialogButton($"Show {folder}") { AllowCloseDialog = false };
         show.Click += (_, _) =>
         {

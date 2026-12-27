@@ -10,7 +10,7 @@ internal sealed class SessionTab
 }
 
 /// <summary>
-/// The dark bar along the top: a tab per rip, "+" for a new one, and Settings / About at the
+/// The dark bar along the top: a tab per rip, "+" for a new one, and Settings / Logs / About at the
 /// right. Tabs shrink to fit, so any number stays reachable (the tooltip has the full name).
 /// </summary>
 internal sealed class TabStrip : Control
@@ -21,12 +21,13 @@ internal sealed class TabStrip : Control
     private (int Index, bool Close) _hover = (-1, false);
     private string _tipText = "";
 
-    private const int Plus = -2, Settings = -3, About = -4;
+    private const int Plus = -2, Settings = -3, About = -4, Logs = -5;
 
     public event Action<SessionTab?>? SelectedChanged;
     public event Action<SessionTab>? CloseRequested;
     public event Action? NewTabRequested;
     public event Action? SettingsRequested;
+    public event Action? LogsRequested;
     public event Action? AboutRequested;
     public event Action<SessionTab, Point>? MenuRequested;
 
@@ -86,7 +87,7 @@ internal sealed class TabStrip : Control
     public bool CanClose => _tabs.Count > 1;
 
     private int S(int logical) => LogicalToDeviceUnits(logical);
-    private int RightButtons => S(150);
+    private int RightButtons => S(206);
 
     private int TabWidth => _tabs.Count == 0 ? 0
         : Math.Clamp((Width - S(10) - S(40) - RightButtons) / _tabs.Count, S(30), S(260));
@@ -94,6 +95,7 @@ internal sealed class TabStrip : Control
     private Rectangle TabRect(int i) => new(S(10) + i * TabWidth, S(7), TabWidth - S(2), Height - S(7));
     private Rectangle PlusRect => new(S(14) + _tabs.Count * TabWidth, S(11), S(26), S(26));
     private Rectangle SettingsRect => new(Width - RightButtons, S(9), S(80), S(26));
+    private Rectangle LogsRect => new(Width - S(124), S(9), S(54), S(26));
     private Rectangle AboutRect => new(Width - S(68), S(9), S(60), S(26));
     private Rectangle CloseRect(Rectangle tab) => new(tab.Right - S(24), tab.Top + (tab.Height - S(18)) / 2, S(18), S(18));
     // A very narrow tab has no room for a cross beside its name
@@ -107,7 +109,7 @@ internal sealed class TabStrip : Control
             if (rect.Contains(p))
                 return (i, ShowsClose(rect) && CloseRect(rect).Contains(p));
         }
-        return PlusRect.Contains(p) ? (Plus, false) : SettingsRect.Contains(p) ? (Settings, false) : AboutRect.Contains(p) ? (About, false) : (-1, false);
+        return PlusRect.Contains(p) ? (Plus, false) : SettingsRect.Contains(p) ? (Settings, false) : LogsRect.Contains(p) ? (Logs, false) : AboutRect.Contains(p) ? (About, false) : (-1, false);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -120,6 +122,7 @@ internal sealed class TabStrip : Control
         var text = hit.Index switch
         {
             Plus => "New tab (Ctrl+T)",
+            Logs => "Logs of recent rips",
             >= 0 when hit.Close => "Close tab (Ctrl+W)",
             >= 0 => $"{_tabs[hit.Index].Session.Caption}\n{_tabs[hit.Index].Session.Status}",
             _ => ""
@@ -153,6 +156,7 @@ internal sealed class TabStrip : Control
             return;
         if (index == Plus) NewTabRequested?.Invoke();
         else if (index == Settings) SettingsRequested?.Invoke();
+        else if (index == Logs) LogsRequested?.Invoke();
         else if (index == About) AboutRequested?.Invoke();
     }
 
@@ -173,6 +177,7 @@ internal sealed class TabStrip : Control
             DrawTab(g, i);
 
         DrawButton(g, SettingsRect, "Settings", _hover.Index == Settings);
+        DrawButton(g, LogsRect, "Logs", _hover.Index == Logs);
         DrawButton(g, AboutRect, "About", _hover.Index == About);
         var plus = PlusRect;
         DrawButton(g, plus, "", _hover.Index == Plus);

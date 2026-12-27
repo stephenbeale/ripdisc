@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Logs Window, Shorter Close-Tab Question
+
+### Added
+- "Logs", beside About: the 200 newest rips (films, series and music CDs) with when they started and whether they finished, failed or stopped part-way, and the log of the one you pick. It is a window of its own, with a box to find a title; click a heading to sort by date, title or result.
+
+### Changed
+- Closing a tab with nothing running says "Safe to close" and asks Yes or No (No is the default, for a click by mistake). "Show log" and where the log is are still there, in the small print.
+
 ## Unreleased - Windows App: The Folder Is Named as Entered
 
 ### Added
