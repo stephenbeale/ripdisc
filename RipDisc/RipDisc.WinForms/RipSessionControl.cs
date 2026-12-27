@@ -75,6 +75,8 @@ public class RipSessionControl : UserControl, ITabSession
     private int _encodeFile = 1;
     // Encode time as a multiple of rip time, from past logs (RipTimeHistory); null until read
     private double? _encodeRatio;
+    private bool _ripOnly;   // the encode is queued for later, so ripping is the whole job
+    private double _overall; // 0-100, of the rip and the encode together
     private bool _ripIsBluray;
     private DateTime _encodingStarted;
     private int _encodeFiles = 1;
@@ -111,6 +113,8 @@ public class RipSessionControl : UserControl, ITabSession
     private string? _suggestedDisc;
     // Year taken from a lookup: dropped when the title is edited afterwards, a typed year is kept
     private string? _lookedUpYear;
+    // The title that was looked up, or that the user said is right: Start rip does not ask about it
+    private string? _settledTitle;
     // TV series was ticked by a picked suggestion, so picking a film instead unticks it
     private bool _seriesFromSuggestion;
     private bool _refreshingDrives;
@@ -722,6 +726,7 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         _title.Text = FolderName.Clean(pick.Title);
         _year.Text = _lookedUpYear = pick.Year;
+        _settledTitle = _title.Text.Trim();
         TitlePicked();
         if (pick.IsSeries && !_series.Checked)
             _series.Checked = _seriesFromSuggestion = true;
@@ -880,6 +885,28 @@ public class RipSessionControl : UserControl, ITabSession
             title = _title.Text.Trim();
             year = _year.Text.Trim();
         }
+        else if (await ShouldOfferLookupAsync(title, year))
+        {
+            if (IsDisposed || IsRunning)
+                return;
+            var choice = TaskDialog.ShowDialog(this, LookupQuestion(title, _series.Checked));
+            if (choice.Tag is not bool lookUp)
+                return;
+            if (lookUp)
+            {
+                var wasSeries = _series.Checked;
+                if (!LookUpTitle())
+                    return;
+                // Another name, or a film that is a series after all: its season and disc were not seen yet
+                if (_series.Checked && (!wasSeries || !_title.Text.Trim().Equals(title, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _statusLabel.Text = "Title set - check the season and disc, then press Start rip";
+                    return;
+                }
+                title = _title.Text.Trim();
+                year = _year.Text.Trim();
+            }
+        }
         if (!FolderName.IsSafe(title))
         {
             // Offer the cleaned title rather than refusing: "AC/DC: Live" -> "AC DC Live"
@@ -904,6 +931,7 @@ public class RipSessionControl : UserControl, ITabSession
             title = cleaned;
         }
 
+        _settledTitle = title;
         var options = new RipOptions
         {
             Title = title,
@@ -931,6 +959,7 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         }
         _queueRun = false;
+        _ripOnly = options.Queue;
         _rip = RipName.Of(options.Title, options.Series, options.HasSeasonFolder ? options.Season : null, options.Disc);
         _ripIsBluray = options.Bluray;
         _encodeRatio = null;
@@ -1135,6 +1164,39 @@ public class RipSessionControl : UserControl, ITabSession
             AppendLog($"Could not write {AppSettings.DefaultPath}", MessageKind.Warning);
     }
 
+    /// <summary>
+    /// A name nobody has checked: not picked from a list, not used by a rip in this tab, no year
+    /// typed with it, and no folder of that name from an earlier disc.
+    /// </summary>
+    private async Task<bool> ShouldOfferLookupAsync(string title, string year)
+    {
+        if (title.Equals(_settledTitle, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!_series.Checked)
+            return year.Length == 0 && MovieFolder.YearInTitle(title).Length == 0 && !HasFolderFromEarlierDisc(title);
+        var output = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? _config.DefaultOutputDrive;
+        var (bluray, config) = (_bluray.Checked, _config);
+        _start.Enabled = false;
+        try { return (await Task.Run(() => SeriesProgress.Find(title, output, bluray, config))).Count == 0; }
+        finally { _start.Enabled = !IsRunning; }
+    }
+
+    // Tag: true = look it up, false = use the name as it is, none = cancelled
+    private static TaskDialogPage LookupQuestion(string title, bool series)
+    {
+        var lookUp = new TaskDialogButton("Look it up") { Tag = true };
+        var keep = new TaskDialogButton("Use this name") { Tag = false };
+        return new TaskDialogPage
+        {
+            Caption = "RipDisc",
+            Heading = $"Look up \"{title}\" first?",
+            Text = $"The name has not been checked yet. The {(series ? "series'" : "film's")} folder and files are named after it.",
+            AllowCancel = true,
+            Buttons = { lookUp, keep, TaskDialogButton.Cancel },
+            DefaultButton = lookUp
+        };
+    }
+
     /// <summary>Asks IMDb for the title and year and fills both boxes. False when cancelled.</summary>
     private bool LookUpTitle()
     {
@@ -1143,6 +1205,7 @@ public class RipSessionControl : UserControl, ITabSession
             return false;
         _title.Text = dialog.PickedTitle;
         _year.Text = _lookedUpYear = dialog.PickedYear;
+        _settledTitle = _title.Text.Trim();
         TitlePicked();
         // Only ever ticked here: a film picked while "TV series" is ticked may be a series IMDb lacks
         if (dialog.PickedSeries)
@@ -1314,6 +1377,8 @@ public class RipSessionControl : UserControl, ITabSession
     private void SetRunning(bool running)
     {
         _start.Enabled = !running;
+        _start.Text = running ? "Starting..." : "Start rip";
+        _start.Progress = running ? 0 : null;
         _processQueue.Enabled = !running;
         _cancel.Enabled = running;
         _year.Enabled = !running && !_series.Checked;
@@ -1351,7 +1416,7 @@ public class RipSessionControl : UserControl, ITabSession
             var name = TabRip;
             var title = $"{(name.Title.Length > 0 ? name.Title : "New rip")} {name.Detail}".TrimEnd();
             if (IsRunning)
-                return (_hasProgress ? $"{_progressBar.Value / 10}% " : "\u25B6 ") + title;
+                return (_hasProgress ? $"{(int)_overall}% " : "\u25B6 ") + title;
             return _lastResult switch
             {
                 RipResult.Success => "\u2713 " + title,
@@ -1429,6 +1494,7 @@ public class RipSessionControl : UserControl, ITabSession
     private void ResetProgress()
     {
         _progressTool = null;
+        _overall = 0;
         _encodeFile = 1;
         _encodeFiles = 1;
         _progressBar.Value = 0;
@@ -1481,12 +1547,29 @@ public class RipSessionControl : UserControl, ITabSession
         }
 
         var value = (int)Math.Round(Math.Max(0, Math.Min(100, overall)) * 10);
-        var captionChanges = value / 10 != _progressBar.Value / 10 || !_hasProgress;
+        var overallBefore = _overall;
+        ShowOverall(update.Tool == ProgressTool.HandBrake, overall);
+        var captionChanges = (int)_overall != (int)overallBefore || !_hasProgress;
         _progressBar.Value = value;
         _progressText.Text = text;
         _progressPanel.Visible = _hasProgress = true;
         if (captionChanges)
             CaptionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // The Start button fills up as the whole job gets on: ripping and encoding together
+    private void ShowOverall(bool encoding, double stagePercent)
+    {
+        if (_queueRun)
+            _overall = stagePercent; // of the job being encoded; each one starts again
+        else
+        {
+            var ratio = _ripOnly ? 0 : _encodeRatio ?? (_ripIsBluray ? RipTimeHistory.DefaultBlurayRatio : RipTimeHistory.DefaultDvdRatio);
+            // Never backwards, also when a disc turns out to be a Blu-ray half-way
+            _overall = Math.Max(_overall, RipTimeHistory.OverallPercent(encoding, stagePercent, ratio));
+        }
+        _start.Progress = (int)Math.Round(_overall * 10);
+        _start.Text = $"{(encoding ? "Encoding" : "Ripping")} - {(int)_overall}%{(_queueRun ? "" : " overall")}";
     }
 
     internal void AppendLog(string message, MessageKind kind)
