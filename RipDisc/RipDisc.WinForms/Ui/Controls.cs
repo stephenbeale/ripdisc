@@ -140,7 +140,7 @@ internal sealed class CardHeader : Button
     public override Size GetPreferredSize(Size proposedSize)
     {
         var text = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPadding);
-        return new Size(text.Width + LogicalToDeviceUnits(30), text.Height + LogicalToDeviceUnits(4));
+        return new Size(text.Width + LogicalToDeviceUnits(34), Math.Max(text.Height, LogicalToDeviceUnits(22)) + LogicalToDeviceUnits(4));
     }
 
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -151,21 +151,35 @@ internal sealed class CardHeader : Button
         var g = e.Graphics;
         g.Clear(Parent?.BackColor ?? Theme.Card);
         const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
-        var arrow = LogicalToDeviceUnits(24);
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width - arrow, Height), Theme.Ink, flags);
+        // The circle with its arrow, and on hover what a click does
+        var circle = LogicalToDeviceUnits(22);
+        var right = Width - circle - LogicalToDeviceUnits(8);
+        if (_hover)
+        {
+            var action = _open ? "Collapse" : "Expand";
+            var width = TextRenderer.MeasureText(g, action, Theme.Small, Size.Empty, flags).Width;
+            TextRenderer.DrawText(g, action, Theme.Small, new Rectangle(right - width, LogicalToDeviceUnits(1), width, Height), Theme.Ink, flags);
+            right -= width + LogicalToDeviceUnits(8);
+        }
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Math.Max(0, right), Height), Theme.Ink, flags);
         if (!_open)
         {
             var left = TextRenderer.MeasureText(g, Text, Font, Size.Empty, flags).Width + LogicalToDeviceUnits(12);
-            TextRenderer.DrawText(g, _summary(), Theme.Small, new Rectangle(left, LogicalToDeviceUnits(1), Math.Max(0, Width - arrow - left), Height), Theme.Muted, flags | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, _summary(), Theme.Small, new Rectangle(left, LogicalToDeviceUnits(1), Math.Max(0, right - left), Height), Theme.Muted, flags | TextFormatFlags.EndEllipsis);
         }
 
-        // Down when open, right when closed
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        float s = LogicalToDeviceUnits(4), x = Width - LogicalToDeviceUnits(10), y = Height / 2f;
+        var ring = new RectangleF(Width - circle - 1, (Height - circle) / 2f, circle, circle);
+        using (var fill = new SolidBrush(_hover ? Theme.Window : Theme.Card))
+            g.FillEllipse(fill, ring);
+        using (var edge = new Pen(_hover ? Theme.Ink : Theme.Muted, LogicalToDeviceUnits(1)))
+            g.DrawEllipse(edge, ring);
+        // Down when open, left when closed
+        float s = LogicalToDeviceUnits(4), x = ring.X + ring.Width / 2, y = ring.Y + ring.Height / 2;
         using var pen = new Pen(_hover ? Theme.Ink : Theme.Muted, LogicalToDeviceUnits(2)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
         g.DrawLines(pen, _open
             ? new[] { new PointF(x - s, y - s / 2), new PointF(x, y + s / 2), new PointF(x + s, y - s / 2) }
-            : new[] { new PointF(x - s / 2, y - s), new PointF(x + s / 2, y), new PointF(x - s / 2, y + s) });
+            : new[] { new PointF(x + s / 2, y - s), new PointF(x - s / 2, y), new PointF(x + s / 2, y + s) });
         if (Focused && ShowFocusCues)
             ControlPaint.DrawFocusRectangle(g, ClientRectangle);
     }
