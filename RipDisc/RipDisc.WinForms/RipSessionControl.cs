@@ -120,6 +120,12 @@ public class RipSessionControl : UserControl, ITabSession
     private string? _lookedUpYear;
     // The title that was looked up, or that the user said is right: Start rip does not ask about it
     private string? _settledTitle;
+    // The IMDb id of the picked title, and whether it goes in the folder's name
+    private string _imdbId = "";
+    private bool _settingId;
+    private readonly CheckBox _addId = new() { AutoSize = true, Margin = new Padding(0, 3, 0, 3), Visible = false, UseMnemonic = false };
+    // Library folder entered -> the one the user said to use, so the next disc does not ask again
+    private static readonly Dictionary<string, string> FolderChoices = new(StringComparer.OrdinalIgnoreCase);
     // TV series was ticked by a picked suggestion, so picking a film instead unticks it
     private bool _seriesFromSuggestion;
     private bool _refreshingDrives;
@@ -150,19 +156,28 @@ public class RipSessionControl : UserControl, ITabSession
         FillDrives();
 
         _tips.SetToolTip(_season, "0 = extras and specials (Season 0 folder). None, below 0 = no season folder");
-        _series.CheckedChanged += (_, _) => { _season.Enabled = _series.Checked; _year.Enabled = !_series.Checked; };
+        _series.CheckedChanged += (_, _) => { _season.Enabled = _series.Checked; };
         _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) FillFromDisc(userAsked: false); };
         _fromDisc.Click += (_, _) => FillFromDisc(userAsked: true);
         _tips.SetToolTip(_fromDisc, "Fill the title (and season/disc for a series) from the disc's label");
         _lookUp.Click += (_, _) => LookUpTitle();
         _tips.SetToolTip(_lookUp, "Find the title and year on IMDb");
-        _tips.SetToolTip(_year, "A film's year, for a \"Title (Year)\" folder. Empty: no year");
+        _tips.SetToolTip(_year, "The year, for a \"Title (Year)\" folder. Empty: no year");
         _title.TextChanged += (_, _) =>
         {
             if (_lookedUpYear != null && _year.Text == _lookedUpYear)
                 _year.Text = "";
             _lookedUpYear = null;
+            SetImdbId("");
         };
+        _tips.SetToolTip(_addId, "Tells the media server exactly which title it is. Only the folder's name gets it, not a series' files");
+        _addId.CheckedChanged += (_, _) =>
+        {
+            _previewTimer.Start();
+            if (!_settingId)
+                AppSettings.Update(AppSettings.DefaultPath, s => s.AddImdbId = _addId.Checked);
+        };
+        _libraryStyle.SelectedIndexChanged += (_, _) => ShowImdbId();
         _title.TextChanged += (_, _) => FormChanged();
         _series.CheckedChanged += (_, _) => FormChanged();
         Load += async (_, _) => await RefreshOpticalDrivesAsync();
@@ -277,6 +292,7 @@ public class RipSessionControl : UserControl, ITabSession
         var title = new Card("Title");
         title.AddField("Suggested", new Row((_suggested, true), (_useSuggestion, false)));
         title.AddField("Name and year", new Row((_title, true), (_year, false), (_lookUp, false)));
+        title.Add(_addId);
         title.Add(new Row((_series, false), (Card.Caption("Season"), false), (_season, false), (Card.Caption("Disc"), false), (_disc, false))).Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _guessNote.Font = Theme.Small;
         _guessNote.LinkColor = Theme.Link;
@@ -739,6 +755,7 @@ public class RipSessionControl : UserControl, ITabSession
         _pickedTitle = pick;
         _title.Text = FolderName.Clean(pick.Title);
         _year.Text = _lookedUpYear = pick.Year;
+        SetImdbId(pick.ImdbId, add: true); // the row says it has the id
         _settledTitle = _title.Text.Trim();
         TitlePicked();
         if (pick.IsSeries && !_series.Checked)
@@ -746,6 +763,104 @@ public class RipSessionControl : UserControl, ITabSession
         else if (!pick.IsSeries && _seriesFromSuggestion)
             _series.Checked = _seriesFromSuggestion = false;
         _statusLabel.Text = $"Title set to {pick.Title}{(pick.Year.Length > 0 ? $" ({pick.Year})" : "")}{(pick.IsSeries ? " - TV series ticked, check the season" : "")}";
+    }
+
+    /// <param name="add">Tick the box; otherwise it is as the user last left it.</param>
+    private void SetImdbId(string id, bool add = false)
+    {
+        _imdbId = id;
+        _settingId = true;
+        _addId.Checked = id.Length > 0 && (add || AppSettings.Load(AppSettings.DefaultPath).AddImdbId);
+        _settingId = false;
+        ShowImdbId();
+        _previewTimer.Start();
+    }
+
+    private void ShowImdbId()
+    {
+        _addId.Text = $"Add {MovieFolder.IdTag(_imdbId, LibraryNaming.IsPlex(PickedStyle))} to the folder's name";
+        _addId.Visible = _imdbId.Length > 0;
+    }
+
+    private string LibraryParent => OutputLocation.LibraryFolder((_outputDrive.SelectedItem as DriveItem)?.Letter ?? _config.DefaultOutputDrive, _series.Checked, _bluray.Checked);
+
+    /// <summary>The title's folder as entered, and the one it is in already under another name. Reads the output drive, not on the window's thread.</summary>
+    private async Task<(string Folder, string? Other)> FindFolderAsync(string title, string year)
+    {
+        var (id, series, plex) = (_addId.Checked ? _imdbId : "", _series.Checked, LibraryNaming.IsPlex(PickedStyle));
+        // A film with no id is worked out by RipPaths
+        if (title.Length == 0 || !FolderName.IsSafe(title) || (!series && id.Length == 0) || _outputDrive.SelectedItem is not DriveItem)
+            return ("", null);
+        var parent = LibraryParent;
+        var found = await Task.Run(() => MovieFolder.Choose(parent, title, year, id, plex, series));
+        return found.Other != null && FolderChoices.TryGetValue(Path.Combine(parent, found.Folder), out var chosen) ? (chosen, null) : found;
+    }
+
+    /// <summary>The folder to rip into, asking when the title is there already under another name. Null: cancelled.</summary>
+    private async Task<string?> PickTitleFolderAsync(string title, string year)
+    {
+        var (folder, other) = await FindFolderAsync(title, year);
+        if (other == null || IsDisposed)
+            return folder;
+        var parent = LibraryParent;
+        var (oldPath, newPath) = (Path.Combine(parent, other), Path.Combine(parent, folder));
+        switch (TaskDialog.ShowDialog(this, FolderQuestion(other, folder, _series.Checked)).Tag)
+        {
+            case "keep":
+                return FolderChoices[newPath] = other;
+            case "new":
+                return FolderChoices[newPath] = folder;
+            case "rename":
+                var problem = WhyNotRename(oldPath, title);
+                if (problem == null)
+                    try { await Task.Run(() => Directory.Move(oldPath, newPath)); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { problem = ex.Message; }
+                if (IsDisposed)
+                    return null;
+                if (problem == null)
+                {
+                    AppendLog($"Renamed the folder {oldPath} to {folder}", MessageKind.Success);
+                    return folder;
+                }
+                MessageBox.Show(this, $"The folder keeps its name: {problem}\n\nPress Start rip again to choose something else.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return null;
+            default:
+                return null;
+        }
+    }
+
+    private string? WhyNotRename(string path, string title)
+    {
+        if (_claims.IsSavingInto(path))
+            return "another rip is saving into it.";
+        if (RenameEpisodesDialog.AnyIn(path))
+            return "a \"Name the episodes?\" window is open for it.";
+        try
+        {
+            return new RipQueue(_config.QueueFilePath).Read().Any(j => j.Title.Equals(title, StringComparison.OrdinalIgnoreCase))
+                ? "a disc of it is waiting in the encode queue." : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return "the encode queue could not be read."; }
+    }
+
+    private static TaskDialogPage FolderQuestion(string there, string entered, bool series)
+    {
+        var keep = new TaskDialogCommandLinkButton($"Keep using \"{there}\"", "This disc goes in with what is there") { Tag = "keep" };
+        return new TaskDialogPage
+        {
+            Caption = "RipDisc",
+            Heading = "It is there already, under another name",
+            Text = $"In your library: {there}\nYou entered: {entered}",
+            AllowCancel = true,
+            Buttons =
+            {
+                new TaskDialogCommandLinkButton($"Rename the folder to \"{entered}\"", "Everything in it stays; its files keep their names") { Tag = "rename" },
+                keep,
+                new TaskDialogCommandLinkButton("Make a second folder", $"The {(series ? "series" : "film")} will be in two places") { Tag = "new" },
+                TaskDialogButton.Cancel
+            },
+            DefaultButton = keep
+        };
     }
 
     private void PickOutputFolder()
@@ -879,7 +994,7 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         }
         var year = _year.Text.Trim();
-        if (!_series.Checked && year.Length > 0 && !MovieFolder.IsYear(year))
+        if (year.Length > 0 && !MovieFolder.IsYear(year))
         {
             MessageBox.Show(this, "The year needs four digits, like 2011, or leave it empty.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             _year.Focus();
@@ -945,10 +1060,17 @@ public class RipSessionControl : UserControl, ITabSession
         }
 
         _settledTitle = title;
+        _start.Enabled = false;
+        string? titleFolder;
+        try { titleFolder = await PickTitleFolderAsync(title, year); }
+        finally { _start.Enabled = !IsRunning; }
+        if (titleFolder == null || IsDisposed || IsRunning)
+            return;
         var options = new RipOptions
         {
             Title = title,
-            Year = _series.Checked ? "" : year,
+            Year = year,
+            Folder = titleFolder,
             Series = _series.Checked,
             Season = _series.Checked ? _season.Season ?? 0 : 0,
             SpecialsSeason = _series.Checked && _season.Season == 0,
@@ -1022,12 +1144,14 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         }
         var bluray = _bluray.Checked;
-        var key = $"{title}|{output}|{bluray}|{_filledDisc}";
+        var year = _year.Text.Trim();
+        var key = $"{title}|{year}|{(_addId.Checked ? _imdbId : "")}|{output}|{bluray}|{_filledDisc}";
         if (key == _guessedFor || _discChosen || _cancellation != null)
             return;
         _guessedFor = key;
         var (season, disc, config) = (_labelSeason, _labelDisc, _config);
-        var guess = await Task.Run(() => SeriesProgress.Next(SeriesProgress.Find(title, output, bluray, config), season, disc));
+        var (entered, other) = await FindFolderAsync(title, year);
+        var guess = await Task.Run(() => SeriesProgress.Next(SeriesProgress.Find(title, output, bluray, config, other ?? entered), season, disc));
         if (IsDisposed || key != _guessedFor || _discChosen || _cancellation != null)
             return;
         // The numbers guessed for another series mean nothing for this one
@@ -1096,10 +1220,16 @@ public class RipSessionControl : UserControl, ITabSession
     {
         var request = ++_previewRequest;
         var year = _year.Text.Trim();
+        if (!MovieFolder.IsYear(year))
+            year = "";
+        var (folder, other) = await FindFolderAsync(_title.Text.Trim(), year);
+        if (IsDisposed || request != _previewRequest)
+            return;
         var options = new RipOptions
         {
             Title = _title.Text.Trim(),
-            Year = _series.Checked || !MovieFolder.IsYear(year) ? "" : year,
+            Year = year,
+            Folder = folder,
             Series = _series.Checked,
             Season = _series.Checked ? _season.Season ?? 0 : 0,
             SpecialsSeason = _series.Checked && _season.Season == 0,
@@ -1112,6 +1242,8 @@ public class RipSessionControl : UserControl, ITabSession
         var preview = await Task.Run(() => OutputPreview.Build(options, _config));
         if (IsDisposed || request != _previewRequest)
             return;
+        if (other != null)
+            preview = preview with { Note = $"\"{other}\" is there already - Start rip asks which to use" };
         _preview.Display(preview);
         _preview.SetTip(_tips, preview.Working);
         await ShowPosterAsync();
@@ -1226,12 +1358,18 @@ public class RipSessionControl : UserControl, ITabSession
     {
         if (title.Equals(_settledTitle, StringComparison.OrdinalIgnoreCase))
             return false;
+        if (year.Length > 0)
+            return false;
         if (!_series.Checked)
-            return year.Length == 0 && MovieFolder.YearInTitle(title).Length == 0 && !HasFolderFromEarlierDisc(title);
+            return MovieFolder.YearInTitle(title).Length == 0 && !HasFolderFromEarlierDisc(title);
         var output = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? _config.DefaultOutputDrive;
         var (bluray, config) = (_bluray.Checked, _config);
         _start.Enabled = false;
-        try { return (await Task.Run(() => SeriesProgress.Find(title, output, bluray, config))).Count == 0; }
+        try
+        {
+            var (entered, other) = await FindFolderAsync(title, year);
+            return (await Task.Run(() => SeriesProgress.Find(title, output, bluray, config, other ?? entered))).Count == 0;
+        }
         finally { _start.Enabled = !IsRunning; }
     }
 
@@ -1260,6 +1398,7 @@ public class RipSessionControl : UserControl, ITabSession
         _pickedTitle = dialog.Picked ?? _pickedTitle;
         _title.Text = dialog.PickedTitle;
         _year.Text = _lookedUpYear = dialog.PickedYear;
+        SetImdbId(dialog.PickedImdbId);
         _settledTitle = _title.Text.Trim();
         TitlePicked();
         // Only ever ticked here: a film picked while "TV series" is ticked may be a series IMDb lacks
@@ -1409,7 +1548,7 @@ public class RipSessionControl : UserControl, ITabSession
         if (dialog.Done is { } done)
         {
             AppendLog($"Renamed {done.Renamed} file(s) in {folder}{(done.Skipped > 0 ? $", skipped {done.Skipped}" : "")}", MessageKind.Success);
-            AppendLog("To undo: run undo-rename.ps1 in that folder", MessageKind.Detail);
+            AppendLog("To undo: right-click undo-rename.ps1 in that folder and choose Run with PowerShell", MessageKind.Detail);
         }
         else
         {
@@ -1477,7 +1616,7 @@ public class RipSessionControl : UserControl, ITabSession
         _start.Progress = running ? 0 : null;
         _processQueue.Enabled = !running;
         _cancel.Enabled = running;
-        _year.Enabled = !running && !_series.Checked;
+        _year.Enabled = _addId.Enabled = !running;
         foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _libraryStyle, _queue, _bluray, _suggested, _renameNow, _guessNote })
             c.Enabled = !running;
         _useSuggestion.Enabled = !running && _suggested.SelectedItem is TitleCandidate;

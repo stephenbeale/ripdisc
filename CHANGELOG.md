@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: The Folder Is Named as Entered
+
+### Added
+- The year now counts for a TV series too: "The World at War (1973)". It used to be left out without saying so.
+- A title picked with its IMDb id gets a tick box, "Add [imdbid-tt0071075] to the folder's name" ({imdb-...} for Plex). The id used to disappear. It goes in the folder's name, not in a series' file names.
+- When the title is in the library already under another name, Start rip asks: rename that folder, keep using it, or make a second one. "Where the files go" says so beforehand.
+
 ## Unreleased - Windows App: Rename Window Out of the Way, Progress Starts at 0
 
 ### Changed

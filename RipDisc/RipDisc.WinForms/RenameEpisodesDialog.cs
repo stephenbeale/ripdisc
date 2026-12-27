@@ -47,6 +47,8 @@ internal sealed class RenameEpisodesDialog : Form
 
     public static bool AnyRenaming => Open.Any(d => d._renaming);
 
+    public static bool AnyIn(string folder) => Open.Any(d => d._folder.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The window for this folder, when there is one already.</summary>
     public static RenameEpisodesDialog? For(string folder) =>
         Open.FirstOrDefault(d => d._folder.TrimEnd('\\').Equals(folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));

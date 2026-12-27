@@ -58,6 +58,12 @@ public sealed class SeriesRenamer
             };
             foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Path", folder.TrimEnd('\\'), "-PlanJson", plan })
                 start.ArgumentList.Add(a);
+            // The script names files after the series' folder; an id belongs in the folder's name only
+            if (folder.Split('\\').FirstOrDefault(p => MovieFolder.WithoutId(p) != p) is { } withId)
+            {
+                start.ArgumentList.Add("-Title");
+                start.ArgumentList.Add(MovieFolder.WithoutId(withId));
+            }
             if (startEpisode > 0)
             {
                 start.ArgumentList.Add("-StartEpisode");

@@ -23,6 +23,8 @@ public class TitleLookupDialog : Form
     public string PickedYear => _year.Text.Trim();
     /// <summary>The row picked in the list, if any.</summary>
     public TitleCandidate? Picked => _list.SelectedItem as TitleCandidate;
+    /// <summary>The picked row's IMDb id, while the title box still says what the row said.</summary>
+    public string PickedImdbId => _list.SelectedItem is TitleCandidate c && FolderName.Clean(c.Title) == PickedTitle ? c.ImdbId : "";
     /// <summary>The last picked row, while the title box still says what it said.</summary>
     public bool PickedSeries => _list.SelectedItem is TitleCandidate { IsSeries: true } c && FolderName.Clean(c.Title) == PickedTitle;
 
@@ -50,7 +52,7 @@ public class TitleLookupDialog : Form
         grid.Controls.Add(_message);
         grid.Controls.Add(_list);
         grid.Controls.Add(Row("Title:", _title, new Label { Text = "Year:", AutoSize = true, Margin = new Padding(10, 7, 3, 0) }, _year));
-        grid.Controls.Add(Row("", _ok, cancel, new Label { Text = "Leave Year empty for a folder without a year.", AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(10, 9, 3, 0) }));
+        grid.Controls.Add(Row("", _ok, cancel, new Label { Text = "The year goes in the folder's name. Empty: no year.", AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(10, 9, 3, 0) }));
         Controls.Add(grid);
         CancelButton = cancel;
         AcceptButton = _ok;

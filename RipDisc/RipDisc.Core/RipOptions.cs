@@ -7,6 +7,12 @@ public class RipOptions
     /// <summary>A film's year, for a "Title (Year)" folder. Empty means none given; not used for a series.</summary>
     public string Year { get; set; } = string.Empty;
 
+    /// <summary>The exact name of the title's folder, with any year and id. Empty: worked out from the title and year.</summary>
+    public string Folder { get; set; } = string.Empty;
+
+    /// <summary>What a series' files are named after: its folder, without an id.</summary>
+    public string SeriesName => MovieFolder.WithoutId(Folder.Length > 0 ? Folder : Title);
+
     public bool Series { get; set; }
     public int Season { get; set; }
 

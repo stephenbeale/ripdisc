@@ -17,6 +17,9 @@ public class AppSettings
     /// <summary>Offer to name the episodes when a series disc is done.</summary>
     public bool OfferEpisodeNames { get; set; } = true;
 
+    /// <summary>Put the IMDb id of a title that was looked up in its folder's name.</summary>
+    public bool AddImdbId { get; set; } = true;
+
     /// <summary>"D:", or null to use ripdisc-config.json's defaultInputDrive.</summary>
     public string? DiscDrive { get; set; }
 

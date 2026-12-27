@@ -22,14 +22,15 @@ public static class SeriesProgress
     /// Each season's discs: finished (in the library), being ripped (in the working folder) or
     /// waiting in the queue. A season with files but no disc folders has none.
     /// </summary>
-    public static IReadOnlyDictionary<int, SortedSet<int>> Find(string title, string output, bool bluray, RipConfig config)
+    /// <param name="seriesFolder">The series' folder in the library, when it is not just the title.</param>
+    public static IReadOnlyDictionary<int, SortedSet<int>> Find(string title, string output, bool bluray, RipConfig config, string? seriesFolder = null)
     {
         var seasons = new Dictionary<int, SortedSet<int>>();
         if (string.IsNullOrWhiteSpace(title) || title.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return seasons;
         SortedSet<int> Season(int number) => seasons.TryGetValue(number, out var discs) ? discs : seasons[number] = new SortedSet<int>();
 
-        var library = Path.Combine(OutputLocation.LibraryFolder(OutputLocation.Normalize(output), series: true, bluray), title);
+        var library = Path.Combine(OutputLocation.LibraryFolder(OutputLocation.Normalize(output), series: true, bluray), string.IsNullOrEmpty(seriesFolder) ? title : seriesFolder);
         var work = Path.Combine(config.TempRoot, title);
         foreach (var root in new[] { library, work })
             foreach (var folder in Folders(root))

@@ -6,6 +6,8 @@ public class QueueEntry
 {
     public string Title { get; set; } = string.Empty;
     public string? Year { get; set; }
+    /// <summary>See <see cref="RipOptions.Folder"/>; missing in older jobs.</summary>
+    public string? Folder { get; set; }
     public bool Series { get; set; }
     public int Season { get; set; }
     public bool SpecialsSeason { get; set; }

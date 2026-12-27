@@ -241,6 +241,7 @@ public class RipPipeline
         {
             Title = _options.Title,
             Year = _options.Year,
+            Folder = _options.Folder,
             Series = _options.Series,
             Season = _options.Season,
             SpecialsSeason = _options.SpecialsSeason,
@@ -1009,7 +1010,7 @@ public class RipPipeline
         return newPath;
     }
 
-    private void PrefixSeriesFiles() => PrefixOwnFiles(_options.Title, "");
+    private void PrefixSeriesFiles() => PrefixOwnFiles(_options.SeriesName, "");
 
     private void PrefixMovieFiles() =>
         PrefixOwnFiles(new DirectoryInfo(_finalOutputDir).Name, _isMainFeatureDisc ? "" : "Special Features-");
