@@ -23,7 +23,7 @@ public class RipSessionControl : UserControl, ITabSession
     private CancellationTokenSource? _searchCancellation;
     private readonly CheckBox _series = new() { Text = "TV series", AutoSize = true };
     // Season 1 by default; 0 is Jellyfin's extras/specials season; None is a series with no season folders
-    private readonly ComboBox _season = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, Enabled = false };
+    private readonly SeasonBox _season = new() { Enabled = false };
     // The next disc of a series, guessed from the ones already there
     private readonly LinkLabel _guessNote = new() { AutoSize = true, Visible = false, UseMnemonic = false, ForeColor = Theme.Muted };
     private DiscGuess? _guess;
@@ -140,11 +140,7 @@ public class RipSessionControl : UserControl, ITabSession
         BuildLayout();
         FillDrives();
 
-        _season.Items.Add(new SeasonChoice(null, "None (no season folder)"));
-        _season.Items.Add(new SeasonChoice(0, "0 (extras/specials)"));
-        for (var n = 1; n <= 99; n++)
-            _season.Items.Add(new SeasonChoice(n, n.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-        SelectSeason(1);
+        _tips.SetToolTip(_season, "0 = extras and specials (Season 0 folder). None, below 0 = no season folder");
         _series.CheckedChanged += (_, _) => { _season.Enabled = _series.Checked; _year.Enabled = !_series.Checked; };
         _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) FillFromDisc(userAsked: false); };
         _fromDisc.Click += (_, _) => FillFromDisc(userAsked: true);
@@ -177,9 +173,9 @@ public class RipSessionControl : UserControl, ITabSession
         foreach (var box in new Control[] { _title, _year })
             box.TextChanged += (_, _) => { _previewTimer.Stop(); _previewTimer.Start(); };
         _series.CheckedChanged += (_, _) => _previewTimer.Start();
-        _season.SelectedIndexChanged += (_, _) => _previewTimer.Start();
+        _season.ValueChanged += (_, _) => _previewTimer.Start();
         _disc.ValueChanged += (_, _) => _previewTimer.Start();
-        _season.SelectedIndexChanged += (_, _) => DiscChosen();
+        _season.ValueChanged += (_, _) => DiscChosen();
         _disc.ValueChanged += (_, _) => DiscChosen();
         _guessNote.LinkClicked += (_, _) => UseOtherGuess();
         _outputDrive.SelectedIndexChanged += (_, _) => _previewTimer.Start();
@@ -272,7 +268,7 @@ public class RipSessionControl : UserControl, ITabSession
         var title = new Card("Title");
         title.AddField("Suggested", new Row((_suggested, true), (_useSuggestion, false)));
         title.AddField("Name and year", new Row((_title, true), (_year, false), (_lookUp, false)));
-        title.Add(new Row((_series, false), (Card.Caption("Season"), false), (_season, true), (Card.Caption("Disc"), false), (_disc, false))).Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        title.Add(new Row((_series, false), (Card.Caption("Season"), false), (_season, false), (Card.Caption("Disc"), false), (_disc, false))).Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _guessNote.Font = Theme.Small;
         _guessNote.LinkColor = Theme.Link;
         _guessNote.MaximumSize = new Size(390, 0);
@@ -660,7 +656,7 @@ public class RipSessionControl : UserControl, ITabSession
             _series.Checked = true;
         }
         if (info.SeasonHint > 0 || info.DiscHint > 0)
-            SetDisc(info.SeasonHint > 0 ? Math.Min(info.SeasonHint, 99) : (_season.SelectedItem as SeasonChoice)?.Number, info.DiscHint > 0 ? info.DiscHint : (int)_disc.Value);
+            SetDisc(info.SeasonHint > 0 ? Math.Min(info.SeasonHint, 99) : _season.Season, info.DiscHint > 0 ? info.DiscHint : (int)_disc.Value);
 
         var hints = (info.SeasonHint > 0 ? $", season {info.SeasonHint}" : "") + (info.DiscHint > 0 ? $", disc {info.DiscHint}" : "");
         _statusLabel.Text = $"Title from disc label \"{item!.Label}\"{hints} - edit it if it is wrong";
@@ -913,8 +909,8 @@ public class RipSessionControl : UserControl, ITabSession
             Title = title,
             Year = _series.Checked ? "" : year,
             Series = _series.Checked,
-            Season = _series.Checked ? (_season.SelectedItem as SeasonChoice)?.Number ?? 0 : 0,
-            SpecialsSeason = _series.Checked && (_season.SelectedItem as SeasonChoice)?.Number == 0,
+            Season = _series.Checked ? _season.Season ?? 0 : 0,
+            SpecialsSeason = _series.Checked && _season.Season == 0,
             Disc = (int)_disc.Value,
             Drive = (_drive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
             OutputDrive = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
@@ -1006,7 +1002,7 @@ public class RipSessionControl : UserControl, ITabSession
         _settingDisc = true;
         try
         {
-            _season.SelectedItem = _season.Items.Cast<SeasonChoice>().FirstOrDefault(c => c.Number == season) ?? _season.SelectedItem;
+            _season.Season = season;
             _disc.Value = Math.Clamp(disc, (int)_disc.Minimum, (int)_disc.Maximum);
         }
         finally { _settingDisc = false; }
@@ -1063,8 +1059,8 @@ public class RipSessionControl : UserControl, ITabSession
             Title = _title.Text.Trim(),
             Year = _series.Checked || !MovieFolder.IsYear(year) ? "" : year,
             Series = _series.Checked,
-            Season = _series.Checked ? (_season.SelectedItem as SeasonChoice)?.Number ?? 0 : 0,
-            SpecialsSeason = _series.Checked && (_season.SelectedItem as SeasonChoice)?.Number == 0,
+            Season = _series.Checked ? _season.Season ?? 0 : 0,
+            SpecialsSeason = _series.Checked && _season.Season == 0,
             Disc = (int)_disc.Value,
             OutputDrive = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
             Queue = _queue.Checked,
@@ -1334,7 +1330,7 @@ public class RipSessionControl : UserControl, ITabSession
     // The rip this tab is doing or has just done; null while the form is being filled in
     private RipName? _rip;
 
-    private RipName TabRip => _rip ?? RipName.Of(_title.Text.Trim(), _series.Checked, (_season.SelectedItem as SeasonChoice)?.Number, (int)_disc.Value);
+    private RipName TabRip => _rip ?? RipName.Of(_title.Text.Trim(), _series.Checked, _season.Season, (int)_disc.Value);
 
     public string CaptionDetail => TabRip.Title.Length > 0 ? TabRip.Detail : "";
 
@@ -1577,15 +1573,6 @@ public class RipSessionControl : UserControl, ITabSession
 
     // This tab may close for the Music tab: nothing running, and no title typed (nothing to lose)
     private bool CanBeClosedForMusic => !IsRunning && (_title.Text.Trim().Length == 0 || _title.Text.Trim() == _autoTitle);
-
-    private void SelectSeason(int number) =>
-        _season.SelectedItem = _season.Items.Cast<SeasonChoice>().First(c => c.Number == number);
-
-    /// <summary>A Season list entry: its number, or null for no season folder.</summary>
-    private sealed record SeasonChoice(int? Number, string Display)
-    {
-        public override string ToString() => Display;
-    }
 
     private sealed record DriveItem(string Letter, string State, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false, bool Unsure = false, Task<DriveItem?>? LateRead = null, bool Missing = false, string? DiskLabel = null)
     {
