@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Log Keeps Up, Clearer Close Question
+
+### Changed
+- Closing a tab asks more clearly: it says your files are not affected and shows where the log is, with a "Show log" button.
+
+### Fixed
+- The Activity log stays on the newest line. Only scrolling up yourself (wheel, scroll bar or keys) pauses it; a pointer resting on the log no longer can. Scrolling back to the end, or "Jump to latest", starts it again.
+- While you read or select text further up, new lines no longer move it.
+
 ## 2026-12-27 - Windows App: Rip Several Discs of a Series at Once
 
 ### Fixed

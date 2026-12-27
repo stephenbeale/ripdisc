@@ -164,9 +164,36 @@ public class MainForm : Form
             return;
         }
         // Every close asks: the X sits next to the title and is easy to hit by mistake
-        if (MessageBox.Show(this, $"Close the tab \"{session.Caption}\"? Its log goes from the window; finished files are not touched.",
-                "RipDisc", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+        if (TaskDialog.ShowDialog(this, CloseTabQuestion(session.Caption, session.LogLocation)).Tag is true)
             RemoveTab(page);
+    }
+
+    internal static TaskDialogPage CloseTabQuestion(string caption, string? log)
+    {
+        var close = new TaskDialogButton("Close tab") { Tag = true };
+        var keep = new TaskDialogButton("Keep open");
+        var page = new TaskDialogPage
+        {
+            Caption = "RipDisc",
+            Heading = $"Close \"{caption}\"?",
+            Text = "Closing this tab does not affect your files.",
+            AllowCancel = true,
+            Buttons = { close, keep },
+            DefaultButton = keep
+        };
+        if (log == null)
+            return page;
+        var folder = log.EndsWith(".log", StringComparison.OrdinalIgnoreCase) ? "log" : "logs";
+        page.Text += $"\n\nThe {folder} of this rip stay{(folder == "log" ? "s" : "")} here:\n{log}";
+        var show = new TaskDialogButton($"Show {folder}") { AllowCloseDialog = false };
+        show.Click += (_, _) =>
+        {
+            var target = folder == "log" && File.Exists(log) ? $"/select,\"{log}\"" : $"\"{(folder == "log" ? Path.GetDirectoryName(log) : log)}\"";
+            try { using var _ = System.Diagnostics.Process.Start("explorer.exe", target); }
+            catch (System.ComponentModel.Win32Exception) { }
+        };
+        page.Buttons.Insert(0, show);
+        return page;
     }
 
     private void RemoveTab(SessionTab page)

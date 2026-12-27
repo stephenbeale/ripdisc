@@ -923,6 +923,7 @@ public class RipSessionControl : UserControl, ITabSession
                 FolderInUse = folder => _claims.IsFinalFolderInUse(this, folder),
                 FinalFolderChanged = folder => _claims.ChangeFinalFolder(this, folder)
             };
+            _logLocation = pipeline.LogFilePath;
             var result = pipeline.Run(token);
             return (result, pipeline.FolderToOpen is { } folder ? new[] { folder } : Array.Empty<string>());
         });
@@ -1057,6 +1058,7 @@ public class RipSessionControl : UserControl, ITabSession
         _queueRun = true;
         await RunAsync("Processing encode queue", (ui, token) =>
         {
+            _logLocation = _config.LogDirectory; // one log per job
             var processor = new QueueProcessor(_config, ui) { OpenFolderWhenDone = false };
             var result = processor.ProcessAll(token);
             return (result, processor.FoldersToOpen);
@@ -1233,6 +1235,9 @@ public class RipSessionControl : UserControl, ITabSession
             };
         }
     }
+
+    public string? LogLocation => _logLocation;
+    private volatile string? _logLocation;
 
     /// <summary>The current status line, for the window title.</summary>
     public string Status => _statusLabel.Text ?? "";
