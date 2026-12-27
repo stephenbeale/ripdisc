@@ -190,7 +190,11 @@ function Invoke-SeriesRetroRename {
         # Number every episode again, in disc order, ignoring the numbers already in the
         # names (rename-series.ps1 -Renumber). Each disc then starts after the previous
         # disc's planned episodes, never after numbers read from disk (those are what is wrong).
-        [switch]$Renumber
+        [switch]$Renumber,
+        # Put each episode's own name in its file name (looked up at TVmaze).
+        [switch]$EpisodeNames,
+        # The TVmaze series to use, when several share the title.
+        [int]$TvMazeId = 0
     )
 
     $units = @(Get-SeriesRenameUnits -Root $Root -Title $Title -Season $Season)
@@ -253,6 +257,9 @@ function Invoke-SeriesRetroRename {
     $startUsed = @{}
     $plannedSpecials = @()
     $tmdbBySeason = @{}
+    $showByTitle = @{}
+    $namesBySeason = @{}
+    $lookup = $null
     $results = @()
     foreach ($u in $units) {
         $seasonText = if ($u.Season -gt 0) { "Season $($u.Season)" } else { "no season (S01)" }
@@ -291,7 +298,32 @@ function Invoke-SeriesRetroRename {
             $tmdb = $tmdbBySeason[$key]
         }
 
+        $names = @{}
+        if ($EpisodeNames) {
+            if (-not $showByTitle.ContainsKey($u.Title)) {
+                $imdb = if ($u.Directory -match '\[imdbid-(tt\d+)\]') { $Matches[1] } else { "" }
+                $showByTitle[$u.Title] = Find-TvMazeShow -Title $u.Title -ImdbId $imdb -ShowId $TvMazeId
+            }
+            $lookup = $showByTitle[$u.Title]
+            if ($lookup.Show) {
+                $namesKey = "$($lookup.Show.Id) $key"
+                if (-not $namesBySeason.ContainsKey($namesKey)) {
+                    try {
+                        $namesBySeason[$namesKey] = Get-TvMazeEpisodeNames -ShowId $lookup.Show.Id -Season $u.Season
+                        $lookup.Message = if ($namesBySeason[$namesKey].Count) { "Episode names: $($lookup.Show.Text), from TVmaze." } else { "No episode names: TVmaze has none for season $key of $($lookup.Show.Text)." }
+                    } catch {
+                        $namesBySeason[$namesKey] = @{}
+                        $lookup.Message = "No episode names: TVmaze could not be asked ($($_.Exception.Message))."
+                    }
+                }
+                $names = $namesBySeason[$namesKey]
+            }
+            Write-Host "  $($lookup.Message)" -ForegroundColor $(if ($names.Count) { 'Gray' } else { 'Yellow' })
+            if (-not $lookup.Show) { foreach ($c in $lookup.Choices) { Write-Host "    -TvMazeId $($c.Id)   $($c.Text)" -ForegroundColor Yellow } }
+        }
+
         $renameArgs = @{
+            EpisodeNames     = $names
             Directory        = $u.Directory
             Title            = $u.Title
             Season           = $u.Season
@@ -314,11 +346,11 @@ function Invoke-SeriesRetroRename {
         # Carry numbering forward: planned (not skipped) episodes plus anything already renamed.
         $planMax = 0
         foreach ($p in @($r.Plan | Where-Object { $_.Kind -eq 'Episode' -and (-not $_.Skip -or $_.Unchanged) })) {
-            $m = [regex]::Match($p.NewName, '-E(\d+)\.[^.\\]+$')
+            $m = [regex]::Match($p.NewName, '-E(\d+)(?: - .+)?\.[^.\\]+$')
             if ($m.Success -and [int]$m.Groups[1].Value -gt $planMax) { $planMax = [int]$m.Groups[1].Value }
         }
         foreach ($p in @($r.Plan | Where-Object { $_.Kind -eq 'Special' -and -not $_.Skip })) {
-            $sm = [regex]::Match($p.NewName, '-S00-E(\d+)\.[^.\\]+$')
+            $sm = [regex]::Match($p.NewName, '-S00-E(\d+)(?: - .+)?\.[^.\\]+$')
             if ($sm.Success) { $plannedSpecials += [int]$sm.Groups[1].Value }
         }
         $folderMax = if ($Renumber) { 0 } else { Get-SeriesFolderMaxEpisode -Directory $u.Directory -Title $u.Title -Season $u.Season }
@@ -347,5 +379,5 @@ function Invoke-SeriesRetroRename {
         Write-Host "Dry run complete: $planned file(s) would be renamed in $($units.Count) folder(s)$tail. Nothing was changed." -ForegroundColor Cyan
         Write-Host "Re-run with -Apply to rename; each folder gets rename-manifest.csv + undo-rename.ps1 first." -ForegroundColor Gray
     }
-    return [pscustomobject]@{ Units = $units.Count; Planned = $planned; Renamed = $renamed; Skipped = $skipped; Declined = $declined; Results = $results }
+    return [pscustomobject]@{ Units = $units.Count; Planned = $planned; Renamed = $renamed; Skipped = $skipped; Declined = $declined; Results = $results; Names = $lookup }
 }

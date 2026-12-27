@@ -68,7 +68,7 @@ function Get-SeriesSpecialFileName {
 function Get-SeriesTakenSpecials {
     param([string]$SpecialsDir, [string]$Title)
     if (-not (Test-Path -LiteralPath $SpecialsDir -PathType Container)) { return @() }
-    $pattern = '^' + [regex]::Escape($Title) + '-S00-E(\d+)\.(?:mp4|mkv)$'
+    $pattern = '^' + [regex]::Escape($Title) + '-S00-E(\d+)(?: - [^\\/]+)?\.(?:mp4|mkv)$'
     return @(Get-ChildItem -LiteralPath $SpecialsDir -File | Where-Object { $_.Name -match $pattern } |
         ForEach-Object { [int]([regex]::Match($_.Name, $pattern).Groups[1].Value) })
 }
@@ -82,8 +82,10 @@ function Get-SeriesSeasonTag {
 }
 
 function Get-SeriesEpisodeFileName {
-    param([string]$Title, [int]$Season, [int]$Episode, [string]$Extension)
-    return "{0}-{1}-E{2:D2}{3}" -f $Title, (Get-SeriesSeasonTag $Season), $Episode, $Extension
+    param([string]$Title, [int]$Season, [int]$Episode, [string]$Extension, [string]$EpisodeName = "")
+    # The episode's own name goes last: <Title>-S01-E05 - Barbarossa.mp4
+    $suffix = if ($EpisodeName) { " - $EpisodeName" } else { "" }
+    return "{0}-{1}-E{2:D2}{3}{4}" -f $Title, (Get-SeriesSeasonTag $Season), $Episode, $suffix, $Extension
 }
 
 function Get-SeriesExtraFileName {
@@ -124,7 +126,7 @@ function Get-SeriesExtraLabel {
 function Get-SeriesNamePattern {
     param([string]$Title, [int]$Season)
     $tag = Get-SeriesSeasonTag $Season
-    return '^' + [regex]::Escape($Title) + '-' + $tag + '-(?:E(?<ep>\d+)|(?:D(?<disc>\d+)-)?Extra(?<extra>\d+)(?:-[^\\/]+)?)\.(?:mp4|mkv)$'
+    return '^' + [regex]::Escape($Title) + '-' + $tag + '-(?:E(?<ep>\d+)(?<name> - [^\\/]+)?|(?:D(?<disc>\d+)-)?Extra(?<extra>\d+)(?:-[^\\/]+)?)\.(?:mp4|mkv)$'
 }
 
 # ---------------------------------------------------------------------------
@@ -167,7 +169,7 @@ function Get-SuggestedStartEpisode {
             } catch { }
         }
         foreach ($name in $names) {
-            if ($name -match '-S\d+-E(\d+)\.(?:mp4|mkv)$') {
+            if ($name -match '-S\d+-E(\d+)(?: - [^\\/]+)?\.(?:mp4|mkv)$') {
                 $n = [int]$Matches[1]
                 if ($n -gt $max) { $max = $n }
             }
@@ -635,7 +637,9 @@ function New-SeriesRenamePlan {
         # -Renumber: a target held by another file of this plan is not a clash (that file
         # moves too; Invoke-SeriesEpisodeRename then renames via temporary names), and a
         # file already carrying its new name is kept as Unchanged (Skip, not in the manifest).
-        [switch]$Renumber)
+        [switch]$Renumber,
+        # Episode number -> the episode's own name
+        [hashtable]$EpisodeNames = @{})
 
     $planOriginals = @{}
     if ($Renumber) {
@@ -644,13 +648,19 @@ function New-SeriesRenamePlan {
 
     $specialsRel = Get-SeriesSpecialsRelativeDir -Directory $Directory
     $disc = Get-SeriesDiscFromDirectory -Directory $Directory
+    $namePattern = Get-SeriesNamePattern -Title $Title -Season $Season
     $plan = @(foreach ($item in $Classification.Items) {
         $ext = [System.IO.Path]::GetExtension($item.Name)
         # NewName is the path RELATIVE to $Directory (what the manifest records and
         # undo-rename.ps1 resolves): a bare name for episodes, ..\..\Season 0\<name> for
         # extras and specials.
         if ($item.Kind -eq 'Episode') {
-            $fileName = Get-SeriesEpisodeFileName -Title $Title -Season $Season -Episode $item.EpisodeNumber -Extension $ext
+            $episodeName = if ($EpisodeNames) { "$($EpisodeNames[[int]$item.EpisodeNumber])" } else { "" }
+            # No name known now: a file that already has one for this same episode keeps it
+            if (-not $episodeName -and $item.Name -match $namePattern -and $Matches['name'] -and [int]$Matches['ep'] -eq $item.EpisodeNumber) {
+                $episodeName = $Matches['name'].Substring(3)
+            }
+            $fileName = Get-SeriesEpisodeFileName -Title $Title -Season $Season -Episode $item.EpisodeNumber -Extension $ext -EpisodeName $episodeName
             $newName = $fileName
         } elseif ($item.Kind -eq 'Special') {
             $fileName = Get-SeriesSpecialFileName -Title $Title -Special $item.SpecialNumber -Extension $ext
@@ -752,14 +762,15 @@ function Confirm-SeriesRenamePlan {
         # Non-interactive (continue-rip.ps1 -Yes): show the table, then accept it as-is.
         [switch]$AutoAccept,
         # OriginalName -> Kind decided before the prompt (rename-series.ps1 -MarkSpecial etc.).
-        [hashtable]$InitialOverrides = @{}
+        [hashtable]$InitialOverrides = @{},
+        [hashtable]$EpisodeNames = @{}
     )
 
     $overrides = @{}
     if ($InitialOverrides) { foreach ($k in $InitialOverrides.Keys) { $overrides[$k] = $InitialOverrides[$k] } }
     for ($round = 1; $round -le 50; $round++) {
         $classification = Get-SeriesTitleClassification @ClassifyArgs -Overrides $overrides
-        $plan = New-SeriesRenamePlan -Classification $classification -Title $Title -Season $Season -Directory $Directory -Renumber:([bool]$ClassifyArgs.IgnoreNameNumbers)
+        $plan = New-SeriesRenamePlan -Classification $classification -Title $Title -Season $Season -Directory $Directory -Renumber:([bool]$ClassifyArgs.IgnoreNameNumbers) -EpisodeNames $EpisodeNames
         Show-SeriesRenamePlan -Plan $plan -Classification $classification -TmdbSeason $TmdbSeason -DiscDbDisc $DiscDbDisc
 
         if ($AutoAccept) {
@@ -923,7 +934,7 @@ function Get-SeriesEarlierDiscMaxEpisode {
     $parent = Split-Path $full -Parent
     if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { return 0 }
     $base = ("$Title" -replace '\s*\(\d{4}\)\s*$', '').Trim()
-    $epRx = '^' + [regex]::Escape($base) + '(?: \(\d{4}\))?-' + (Get-SeriesSeasonTag $Season) + '-E(\d+)\.(?:mp4|mkv)$'
+    $epRx = '^' + [regex]::Escape($base) + '(?: \(\d{4}\))?-' + (Get-SeriesSeasonTag $Season) + '-E(\d+)(?: - [^\\/]+)?\.(?:mp4|mkv)$'
     $max = 0
     foreach ($d in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)) {
         if ($d.Name -notmatch $discRx -or [int]$Matches[1] -ge $thisDisc) { continue }
@@ -970,6 +981,9 @@ function Invoke-SeriesEpisodeRename {
         # discs), instead of being left alone. Fixes discs that repeat each other's numbers
         # (Fred Dibnah, 2026-11-29). Extras are still left alone.
         [switch]$Renumber,
+        # Episode number -> name for this season (Get-TvMazeEpisodeNames). An episode that has
+        # its number but no name yet is renamed to get it, keeping the number.
+        [hashtable]$EpisodeNames = @{},
         # Live rips: the names this run made. Any other unnamed file in the folder is left
         # alone. Not given (rename-series.ps1) = every file in the folder.
         [AllowEmptyCollection()][string[]]$OnlyFiles
@@ -978,7 +992,7 @@ function Invoke-SeriesEpisodeRename {
     $limitToOwn = $PSBoundParameters.ContainsKey('OnlyFiles')
     $pattern = Get-SeriesNamePattern -Title $Title -Season $Season
     $baseTitle = ("$Title" -replace '\s*\(\d{4}\)\s*$', '').Trim()
-    $anyYearEpisode = '^' + [regex]::Escape($baseTitle) + '(?: \(\d{4}\))?-' + (Get-SeriesSeasonTag $Season) + '-E\d+\.(?:mp4|mkv)$'
+    $anyYearEpisode = '^' + [regex]::Escape($baseTitle) + '(?: \(\d{4}\))?-' + (Get-SeriesSeasonTag $Season) + '-E\d+(?: - [^\\/]+)?\.(?:mp4|mkv)$'
     # Numbers in names compare as numbers, so "Show (2)" comes before "Show (10)".
     # "._" files are macOS AppleDouble metadata (resource forks), not video.
     $videoFiles = @(Get-ChildItem -LiteralPath $Directory -File |
@@ -990,6 +1004,8 @@ function Invoke-SeriesEpisodeRename {
     $candidates = @()
     foreach ($f in $videoFiles) {
         if ($Renumber -and $f.Name -match $anyYearEpisode) {
+            $candidates += $f
+        } elseif ($f.Name -match $pattern -and $Matches['ep'] -and -not $Matches['name'] -and -not $limitToOwn -and $EpisodeNames[[int]$Matches['ep']]) {
             $candidates += $f
         } elseif ($f.Name -match $pattern) {
             if ($Matches['ep']) { $takenEpisodes += [int]$Matches['ep'] } else { $takenExtras += [int]$Matches['extra'] }
@@ -1099,12 +1115,12 @@ function Invoke-SeriesEpisodeRename {
     }
     if ($DryRun) {
         $classification = Get-SeriesTitleClassification @classifyArgs -Overrides $marked
-        $plan = New-SeriesRenamePlan -Classification $classification -Title $Title -Season $Season -Directory $Directory -Renumber:$Renumber
+        $plan = New-SeriesRenamePlan -Classification $classification -Title $Title -Season $Season -Directory $Directory -Renumber:$Renumber -EpisodeNames $EpisodeNames
         Show-SeriesRenamePlan -Plan $plan -Classification $classification -TmdbSeason $TmdbSeason -DiscDbDisc $DiscDbDisc
         return [pscustomobject]@{ Renamed = 0; Skipped = 0; Declined = $false; ManifestPath = $null; Plan = @($plan); DryRun = $true }
     }
 
-    $result = Confirm-SeriesRenamePlan -ClassifyArgs $classifyArgs -Title $Title -Season $Season -Directory $Directory -TmdbSeason $TmdbSeason -DiscDbDisc $DiscDbDisc -ReadInput $ReadInput -AutoAccept:$AutoAccept -InitialOverrides $marked
+    $result = Confirm-SeriesRenamePlan -ClassifyArgs $classifyArgs -Title $Title -Season $Season -Directory $Directory -TmdbSeason $TmdbSeason -DiscDbDisc $DiscDbDisc -ReadInput $ReadInput -AutoAccept:$AutoAccept -InitialOverrides $marked -EpisodeNames $EpisodeNames
     if (-not $result) {
         Write-Host "  Rename declined - files keep their current names. Re-run later with: continue-rip.ps1 ... -FromStep organize" -ForegroundColor Yellow
         Write-Log "Series rename: declined at the confirmation prompt - files left unchanged"
@@ -1178,6 +1194,76 @@ function Invoke-SeriesEpisodeRename {
     Write-Log "Series rename: $($outcome.Renamed) renamed, $($outcome.Skipped) skipped"
 
     return [pscustomobject]@{ Renamed = $outcome.Renamed; Skipped = $outcome.Skipped; Declined = $false; ManifestPath = $manifestPath; Plan = $plan; DryRun = $false }
+}
+
+# ---------------------------------------------------------------------------
+# Episode names from TVmaze (https://www.tvmaze.com, free, no key; CC BY-SA)
+# ---------------------------------------------------------------------------
+
+# Single seam for every TVmaze call - tests replace this function with a mock.
+function Invoke-TvMazeRequest {
+    param([string]$Path)
+    return Invoke-RestMethod -Uri "https://api.tvmaze.com$Path" -Method Get -TimeoutSec 10
+}
+
+function ConvertTo-SeriesTitleKey {
+    param([string]$Title)
+    $t = ("$Title" -replace '\s*\(\d{4}\)\s*$', '').ToLowerInvariant() -replace '&', ' and '
+    return (($t -replace "['\u2019.]", '') -replace '[^\p{L}\p{Nd}]+', ' ' -replace '^the ', '').Trim()
+}
+
+# Which series a title means. Only the same title counts, never a near one, and when several
+# series share it (five are called "The Office") nothing is guessed: Show is $null and
+# Choices holds them. An IMDb id, a TVmaze id or a year in the title settles it.
+# Never throws; Message says what happened.
+function Find-TvMazeShow {
+    param([string]$Title, [string]$ImdbId = "", [int]$ShowId = 0)
+    $describe = { param($s) [pscustomobject]@{ Id = [int]$s.id; Text = "$($s.name)$(if ($s.premiered) { " ($("$($s.premiered)".Substring(0, 4)))" })" } }
+    $answer = [pscustomobject]@{ Show = $null; Choices = @(); Message = "" }
+    try {
+        if ($ImdbId -and $ShowId -le 0) {
+            try { $answer.Show = & $describe (Invoke-TvMazeRequest "/lookup/shows?imdb=$ImdbId") } catch { }
+            if ($answer.Show) { return $answer }
+        }
+        $year = if ($Title -match '\((\d{4})\)\s*$') { $Matches[1] } else { "" }
+        $search = "$Title" -replace '\s*\(\d{4}\)\s*$', ''
+        $key = ConvertTo-SeriesTitleKey $Title
+        $found = @(foreach ($r in @(Invoke-TvMazeRequest "/search/shows?q=$([System.Uri]::EscapeDataString($search))")) { foreach ($x in $r) { if ($x.show) { $x.show } } })
+        $same = @($found | Where-Object { (ConvertTo-SeriesTitleKey $_.name) -eq $key })
+        $answer.Choices = @($same | ForEach-Object { & $describe $_ })
+        if ($ShowId -gt 0) {
+            $answer.Show = @($answer.Choices | Where-Object { $_.Id -eq $ShowId }) | Select-Object -First 1
+            if (-not $answer.Show) { $answer.Show = & $describe (Invoke-TvMazeRequest "/shows/$ShowId") }
+            return $answer
+        }
+        if ($year) {
+            # A year that fits none of them must not pick another series
+            $same = @($same | Where-Object { "$($_.premiered)".StartsWith($year) })
+        }
+        if ($same.Count -eq 1) { $answer.Show = & $describe $same[0] }
+        elseif ($answer.Choices.Count -eq 0) { $answer.Message = "No episode names: TVmaze has no series called '$search'." }
+        else { $answer.Message = "No episode names yet: which '$search' is it?" }
+    } catch {
+        $answer.Message = "No episode names: TVmaze could not be asked ($($_.Exception.Message))."
+    }
+    return $answer
+}
+
+# Episode number -> name, ready for a file name, for one season. Throws when TVmaze fails.
+function Get-TvMazeEpisodeNames {
+    param([int]$ShowId, [int]$Season)
+    $names = @{}
+    $wanted = if ($Season -gt 0) { $Season } else { 1 }
+    foreach ($page in @(Invoke-TvMazeRequest "/shows/$ShowId/episodes")) {
+        foreach ($e in $page) {
+            if ([int]$e.season -ne $wanted -or -not $e.number) { continue }
+            # "Episode 5" says nothing the number does not
+            if ("$($e.name)" -match '^(?i)(?:episode\s*\d+|tba)$') { continue }
+            $name = Get-SeriesExtraLabel -Name $e.name -MaxLength 80
+            if ($name) { $names[[int]$e.number] = $name }
+        }
+    }
+    return $names
 }
 
 # ---------------------------------------------------------------------------
