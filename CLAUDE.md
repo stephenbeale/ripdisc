@@ -31,14 +31,20 @@ behind a feature or fix; only the current notes are kept here.
 
 **User's copy:** desktop `RipDisc.lnk` opens `%LOCALAPPDATA%\RipTools\app\RipDiscGui.exe` (the published beta.3). Earlier copy: `%LOCALAPPDATA%\RipTools\app-previous\RipDiscGui-20261227-1212.exe`. Never overwrite it while the app runs.
 
+**Start menu:** `RipDisc.lnk` there opens the same copy. The old copy in `C:\Users\sjbeale\Apps\RipDisc` went to the Recycle Bin.
+
+**Script PRs merged the same evening (main = cc84abe):** #248 (stall warning after 5 minutes), #243 (`Film-Extra01` names, Blu-ray `.sup` subtitles), #249 (`libraryStyle` jellyfin / plex in the scripts; also fixes Step 3 taking an `.nfo` or poster named after the film for the film), #238 (end screen: "Write it in Gmail" and "Write it in my email app"). All 37 PowerShell test files pass. **None run on a real disc.** Known gap: when Part 2 turns Disc 1's film into Part 1, Disc 1's `.sup` files are not renamed with it.
+**Superseded PRs closed, contained in #253:** #237, #240, #241, #242, #244, #246, #247, #250, #252. Their branches are still on GitHub. No PR is open.
+**Company name:** the user plans to release under one, not decided. Details are only in the private memory file `company-name.md`: this repo is public, so keep the candidate name out of it.
+
 **Working method:** stacked PRs are squash-merged in order without force-push: check that main's tree equals the previous PR's, push a merge commit that keeps the next branch's own tree, squash, check again. Run tests from a copy of the test output folder, and check the totals (a run cut short still says "Passed").
 
 ### 2026-12-27 - NEXT SESSION items
 
 1. Rip a real disc with beta.3, on High: "Reading the disc..." then counting from 0, surround sound kept, time taken and file size, the Logs window, the rename window opening only when ready.
 2. The World at War with the year 1973 should ask about the existing folder. Season 5 and Season 0 files from 2026-12-27 still have MakeMKV names (`The World at War-B3_t00.mp4`): offer to rename them.
-3. Superseded PRs still OPEN, contained in #253: #237, #240, #241, #242, #244, #246, #247, #250, #252. Close them, then remove their worktrees (check for uncommitted work first).
-4. Decide on #238, #243, #248, #249 (not in main).
+3. On the next `rip-disc.ps1` rip: Ctrl+click both email links at the end; a Blu-ray should leave `.sup` files beside the film and numbered extras. The stall warning needs a drive that stops answering.
+4. Optional: delete the merged branches on GitHub (the nine superseded ones above).
 5. Offered, not chosen: wait and retry when a drive drops out; notice a rip stuck on a damaged disc; warn when a later disc's episodes start at 1; encodes taking turns; quality choice in the PowerShell scripts; an execution policy answer for YouTube questions.
 6. Before selling: licence (MIT now), UK law on ripping tools, what is paid for, code signing.
 7. Carry forward the older NEXT SESSION lists.
