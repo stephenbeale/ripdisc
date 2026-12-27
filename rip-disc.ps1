@@ -327,12 +327,17 @@ function Get-EbaySoldListingsUrl {
 # message in the user's default email app with the subject and body filled in; they
 # only add the friend's address (and their name after "All the best,").
 function Get-ShareEmailUri {
+    # -Gmail: a new message on Gmail's website, for people with no email app set up in Windows
+    param([switch]$Gmail)
     $subject = "Free DVD/Blu-ray/CD ripping tool for media server that I've been using"
     $body = ("Hey, I've been using a free tool called ripdisc to rip home media content - " +
              "it has made things much less manual and faster. You might like to try it out " +
              "here - (see video tutorial below on how to set it up): " +
              "https://github.com/stephenbeale/ripdisc`r`n`r`nAll the best,`r`n")
-    return "mailto:?subject=$([uri]::EscapeDataString($subject))&body=$([uri]::EscapeDataString($body))"
+    $s = [uri]::EscapeDataString($subject)
+    $b = [uri]::EscapeDataString($body)
+    if ($Gmail) { return "https://mail.google.com/mail/?view=cm&fs=1&su=$s&body=$b" }
+    return "mailto:?subject=$s&body=$b"
 }
 
 function Show-CoffeeBadge {
@@ -401,18 +406,19 @@ function Show-CoffeeBadge {
     # label (OSC 8) where the terminal supports one; elsewhere the repo URL is shown to pass on.
     $mail = @(".------.", "|\    /|", "| '--' |", "'------'")
     & $row $mail[0] 'DarkMagenta' "Know someone with a shelf of DVDs?" 'White'
-    & $row $mail[1] 'DarkMagenta' "Share ripdisc with a friend - the email is pre-written:" 'Gray'
-    $linkText = ">> Email a friend about ripdisc"
-    $link = Format-TerminalLink -Uri (Get-ShareEmailUri) -Text $linkText
-    if ($link -ne $linkText) {
-        # Pad on the visible text only: the escape codes take no columns on screen.
-        Write-Host "  $vt " -NoNewline -ForegroundColor DarkGray
-        Write-Host $mail[2].PadRight($iw + 2) -NoNewline -ForegroundColor DarkMagenta
-        Write-Host $link -NoNewline -ForegroundColor Cyan
-        Write-Host (" " * ($tw - $linkText.Length)) -NoNewline
-        Write-Host "$vt" -ForegroundColor DarkGray
-        & $row $mail[3] 'DarkMagenta' "^^^ Ctrl+click to open it in your email app ^^^" 'Cyan'
+    $links = @(@(">> Write it in Gmail", (Get-ShareEmailUri -Gmail)), @(">> Write it in my email app", (Get-ShareEmailUri)))
+    if ((Format-TerminalLink -Uri $links[0][1] -Text $links[0][0]) -ne $links[0][0]) {
+        & $row $mail[1] 'DarkMagenta' "Email them about ripdisc (Ctrl+click, already written):" 'Gray'
+        foreach ($i in 0, 1) {
+            # Pad on the visible text only: the escape codes take no columns on screen.
+            Write-Host "  $vt " -NoNewline -ForegroundColor DarkGray
+            Write-Host $mail[$i + 2].PadRight($iw + 2) -NoNewline -ForegroundColor DarkMagenta
+            Write-Host (Format-TerminalLink -Uri $links[$i][1] -Text $links[$i][0]) -NoNewline -ForegroundColor Cyan
+            Write-Host (" " * ($tw - $links[$i][0].Length)) -NoNewline
+            Write-Host "$vt" -ForegroundColor DarkGray
+        }
     } else {
+        & $row $mail[1] 'DarkMagenta' "Share ripdisc with a friend:" 'Gray'
         & $row $mail[2] 'DarkMagenta' ">> https://github.com/stephenbeale/ripdisc" 'Cyan'
         & $row $mail[3] 'DarkMagenta' "(send them this link - it has a video guide)" 'Gray'
     }
@@ -572,7 +578,8 @@ function Write-Log {
 function Format-TerminalLink {
     param([string]$Uri, [string]$Text)
 
-    $supportsLinks = $env:WT_SESSION -or $env:TERM_PROGRAM -eq 'vscode'
+    # $script:InWindowsTerminal: see Test-WindowsTerminal in Load-Config.ps1
+    $supportsLinks = $env:WT_SESSION -or $script:InWindowsTerminal -or $env:TERM_PROGRAM -eq 'vscode'
     if (-not $supportsLinks) { return $Text }
 
     # PS 5.1 has no "`e" escape, so build ESC by code point.
