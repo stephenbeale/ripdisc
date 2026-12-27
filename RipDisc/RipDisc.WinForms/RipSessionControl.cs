@@ -158,7 +158,8 @@ public class RipSessionControl : UserControl, ITabSession
                 _year.Text = "";
             _lookedUpYear = null;
         };
-        _title.TextChanged += (_, _) => { if (!IsRunning) CaptionChanged?.Invoke(this, EventArgs.Empty); };
+        _title.TextChanged += (_, _) => FormChanged();
+        _series.CheckedChanged += (_, _) => FormChanged();
         Load += async (_, _) => await RefreshOpticalDrivesAsync();
         _start.Click += async (_, _) => await StartRipAsync();
         _processQueue.Click += async (_, _) => await ProcessQueueAsync();
@@ -934,6 +935,7 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         }
         _queueRun = false;
+        _rip = RipName.Of(options.Title, options.Series, options.HasSeasonFolder ? options.Season : null, options.Disc);
         _ripIsBluray = options.Bluray;
         _encodeRatio = null;
         ReadEncodeRatio();
@@ -1008,10 +1010,14 @@ public class RipSessionControl : UserControl, ITabSession
             _disc.Value = Math.Clamp(disc, (int)_disc.Minimum, (int)_disc.Maximum);
         }
         finally { _settingDisc = false; }
+        // After a rip, the guess for the next disc leaves the finished one's name on the tab
+        CaptionChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void DiscChosen()
     {
+        if (!_settingDisc)
+            FormChanged();
         if (_settingDisc)
             return;
         _discChosen = true;
@@ -1163,6 +1169,7 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         }
         _queueRun = true;
+        _rip = new RipName("Encode queue", "");
         await RunAsync("Processing encode queue", (ui, token) =>
         {
             _logLocation = _config.LogDirectory; // one log per job
@@ -1207,6 +1214,8 @@ public class RipSessionControl : UserControl, ITabSession
         }
 
         _lastResult = result;
+        if (_queueRun)
+            _rip = new RipName("Encode queue", ""); // not the last job's name
         RunningChanged?.Invoke(this, EventArgs.Empty);
         if (IsDisposed)
             return;
@@ -1322,15 +1331,29 @@ public class RipSessionControl : UserControl, ITabSession
     /// The tab's caption: the title (or "New rip"), with the progress while a rip runs and a
     /// mark once it has finished (tick, cross, or square for cancelled).
     /// </summary>
+    // The rip this tab is doing or has just done; null while the form is being filled in
+    private RipName? _rip;
+
+    private RipName TabRip => _rip ?? RipName.Of(_title.Text.Trim(), _series.Checked, (_season.SelectedItem as SeasonChoice)?.Number, (int)_disc.Value);
+
+    public string CaptionDetail => TabRip.Title.Length > 0 ? TabRip.Detail : "";
+
+    // The user or the next disc changed the form: the tab is about that now, not the rip that ended
+    private void FormChanged()
+    {
+        if (IsRunning)
+            return;
+        _rip = null;
+        _lastResult = null;
+        CaptionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     public string Caption
     {
         get
         {
-            var title = _queueRun && IsRunning ? "Encode queue" : _title.Text.Trim();
-            if (title.Length == 0)
-                title = "New rip";
-            if (title.Length > 24)
-                title = title[..23].TrimEnd() + "\u2026";
+            var name = TabRip;
+            var title = $"{(name.Title.Length > 0 ? name.Title : "New rip")} {name.Detail}".TrimEnd();
             if (IsRunning)
                 return (_hasProgress ? $"{_progressBar.Value / 10}% " : "\u25B6 ") + title;
             return _lastResult switch
@@ -1493,6 +1516,8 @@ public class RipSessionControl : UserControl, ITabSession
 
     internal void SetRipStatus(string status)
     {
+        if (IsRunning && RipName.FromStatus(status) is { } rip)
+            _rip = rip;
         _statusLabel.Text = status;
         CaptionChanged?.Invoke(this, EventArgs.Empty);
     }

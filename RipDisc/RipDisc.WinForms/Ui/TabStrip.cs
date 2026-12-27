@@ -89,7 +89,7 @@ internal sealed class TabStrip : Control
     private int RightButtons => S(150);
 
     private int TabWidth => _tabs.Count == 0 ? 0
-        : Math.Clamp((Width - S(10) - S(40) - RightButtons) / _tabs.Count, S(30), S(210));
+        : Math.Clamp((Width - S(10) - S(40) - RightButtons) / _tabs.Count, S(30), S(260));
 
     private Rectangle TabRect(int i) => new(S(10) + i * TabWidth, S(7), TabWidth - S(2), Height - S(7));
     private Rectangle PlusRect => new(S(14) + _tabs.Count * TabWidth, S(11), S(26), S(26));
@@ -219,8 +219,21 @@ internal sealed class TabStrip : Control
         };
         var showClose = ShowsClose(rect) && (selected || hover);
         var text = new Rectangle(rect.X + S(10), rect.Y, rect.Width - S(16) - (showClose ? S(20) : 0), rect.Height);
-        TextRenderer.DrawText(g, caption, selected ? Theme.Strong : Theme.Body, text, colour,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        var font = selected ? Theme.Strong : Theme.Body;
+        const TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        // Measured without the ellipsis flag, which gives the shortened width
+        int WidthOf(string s) => TextRenderer.MeasureText(g, s, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+        // A long name is shortened before its season and disc, which tell the tabs apart
+        var detail = tab.Session.CaptionDetail;
+        var detailWidth = detail.Length > 0 && caption.EndsWith(detail, StringComparison.Ordinal) ? WidthOf(detail) : 0;
+        if (detailWidth > 0 && text.Width - detailWidth > S(24) && WidthOf(caption) > text.Width)
+        {
+            var end = new Rectangle(text.Right - detailWidth, text.Y, detailWidth, text.Height);
+            TextRenderer.DrawText(g, detail, font, end, colour, flags);
+            text.Width -= detailWidth;
+            caption = caption[..^detail.Length].TrimEnd();
+        }
+        TextRenderer.DrawText(g, caption, font, text, colour, flags);
         if (!showClose)
             return;
         var box = CloseRect(rect);

@@ -52,6 +52,8 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     private string _caption = "\u266A Music";
 
     public event EventHandler? CaptionChanged;
+    public string CaptionDetail => "";
+    private string AlbumOrDrive => _album.Text.Trim() is { Length: > 0 } album ? album : _drive.SelectedItem as string ?? "";
     public event EventHandler? RunningChanged;
     public event EventHandler? AttentionNeeded;
     // A CD is read until the very end, so its drive is only free when the run is over
@@ -297,7 +299,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             return;
         }
         _stopping = false;
-        SetCaption($"\u266A {(options.Queue ? "queue" : options.Drive)} ripping");
+        SetCaption($"\u266A {(options.Queue ? "queue" : AlbumOrDrive)} ripping");
         _statusLabel.Text = options.Queue ? "Adding to the queue..." : $"Ripping the CD in {options.Drive}...";
         SetRunning(true);
     }
@@ -340,7 +342,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             : ("\u2717", $"ripaudio ended with an error (exit code {code}). See above.", MessageKind.Error);
         AppendLog(text, colour);
         _statusLabel.Text = text;
-        SetCaption($"{mark} \u266A {(_drive.SelectedItem as string ?? "")}");
+        SetCaption($"{mark} \u266A {AlbumOrDrive}");
         SetRunning(false);
         if (!_stopping)
             AttentionNeeded?.Invoke(this, EventArgs.Empty);
