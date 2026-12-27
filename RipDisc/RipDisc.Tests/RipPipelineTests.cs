@@ -76,7 +76,7 @@ public sealed class RipPipelineTests : IDisposable
     public void PlexStyle_Bluray_BesideDvd_KeepsBoth()
     {
         _ui.ConfirmAnswers.Enqueue(true); // start the rip
-        _ui.ConfirmAnswers.Enqueue(true); // add it beside the DVD version
+        _ui.ChooseAnswers.Enqueue(0); // keep both, beside the DVD version
         _config.LibraryStyle = "plex";
         var final = _temp.Combine("Out", "The Matrix (1999)");
         Directory.CreateDirectory(final);
@@ -95,7 +95,7 @@ public sealed class RipPipelineTests : IDisposable
     public void JellyfinStyle_Bluray_BesideDvd_KeepsBoth()
     {
         _ui.ConfirmAnswers.Enqueue(true); // start the rip
-        _ui.ConfirmAnswers.Enqueue(true); // add it beside the DVD version
+        _ui.ChooseAnswers.Enqueue(0); // keep both, beside the DVD version
         var final = _temp.Combine("Out", "The Matrix");
         Directory.CreateDirectory(final);
         File.WriteAllText(Path.Combine(final, "The Matrix-Feature.mp4"), "dvd");
@@ -267,15 +267,15 @@ public sealed class RipPipelineTests : IDisposable
         var existing = _temp.Combine("Video", "The Matrix");
         Directory.CreateDirectory(existing);
         File.WriteAllText(Path.Combine(existing, "old.mkv"), "keep me");
-        _ui.ChooseAnswers.Enqueue(1);
+        _ui.ChooseAnswers.Enqueue(0);
         _runner.MkvFiles["title_t00.mkv"] = 3;
         var pipeline = CreatePipeline(new RipOptions { Title = "The Matrix", Queue = true });
 
         Assert.Equal(RipResult.Success, pipeline.Run());
 
         Assert.Equal("keep me", File.ReadAllText(Path.Combine(existing, "old.mkv")));
-        Assert.Equal(existing + "-1", pipeline.MakeMkvOutputDir);
-        Assert.Contains(_runner.Calls, c => c.Arguments.Contains(existing + "-1"));
+        Assert.Equal(existing + "-2", pipeline.MakeMkvOutputDir);
+        Assert.Contains(_runner.Calls, c => c.Arguments.Contains(existing + "-2"));
     }
 
     [Fact]
@@ -403,7 +403,7 @@ public sealed class RipPipelineTests : IDisposable
         _runner.MkvFiles["title_t01.mkv"] = 5;
         _runner.HandBrakeExitCode = args => bluray && args.Contains("--subtitle scan") ? 3 : 0;
         _ui.ConfirmAnswers.Enqueue(true); // start the rip
-        _ui.ConfirmAnswers.Enqueue(true); // add it beside the existing film
+        _ui.ChooseAnswers.Enqueue(series ? 1 : 0); // keep both, beside the existing film
         var pipeline = CreatePipeline(new RipOptions { Title = "Scarface", Disc = disc, Series = series, Bluray = bluray });
 
         Assert.Equal(RipResult.Success, pipeline.Run());
@@ -413,16 +413,119 @@ public sealed class RipPipelineTests : IDisposable
     }
 
     [Fact]
-    public void ExistingFilm_AsksBeforeRipping_AndDefaultsToNo()
+    public void ExistingFilm_Cancelled_RipsNothing()
     {
         var before = Snapshot(CreateLibrary("Scarface", "Scarface-Feature.mp4"));
-        _ui.ConfirmAnswers.Enqueue(true); // start the rip; the folder question gets its default
 
         Assert.Equal(RipResult.Cancelled, CreatePipeline(new RipOptions { Title = "Scarface" }).Run());
 
-        Assert.Equal(2, _ui.ConfirmPrompts.Count);
+        Assert.Contains("Scarface-Feature.mp4", Assert.Single(_ui.ChoosePrompts));
         Assert.Empty(_runner.Calls);
         AssertUntouched(before);
+    }
+
+    [Fact]
+    public void ExistingFilm_KeepBoth_SavesUnderTheNameShown()
+    {
+        var final = CreateLibrary("Scarface", "Scarface-Feature.mp4");
+        var before = Snapshot(final);
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _ui.ChooseAnswers.Enqueue(0);
+
+        Assert.Equal(RipResult.Success, CreatePipeline(new RipOptions { Title = "Scarface" }).Run());
+
+        Assert.Contains("Scarface-Feature-2.mp4", _ui.ChooseOptions[0][0]);
+        Assert.True(File.Exists(Path.Combine(final, "Scarface-Feature-2.mp4")));
+        AssertUntouched(before);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExistingFilm_SeparateFolder(bool queue)
+    {
+        var before = Snapshot(CreateLibrary("Scarface", "Scarface-Feature.mp4"));
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        _ui.ChooseAnswers.Enqueue(1);
+
+        Assert.Equal(RipResult.Success, CreatePipeline(new RipOptions { Title = "Scarface", Queue = queue }).Run());
+        if (queue)
+            Assert.Equal(RipResult.Success, new QueueProcessor(_config, _ui, (o, _) => CreatePipeline(o)).ProcessAll());
+
+        var own = _temp.Combine("Out", "Scarface-2");
+        Assert.True(File.Exists(Path.Combine(own, "Scarface-2-Feature.mp4")));
+        Assert.True(File.Exists(Path.Combine(own, "extras", "Scarface-2-Extra01.mp4")));
+        AssertUntouched(before);
+        Assert.Equal(before.Count, Directory.GetFiles(_temp.Combine("Out", "Scarface"), "*", SearchOption.AllDirectories).Length);
+    }
+
+    [Theory]
+    [InlineData(0, "Disc3")]
+    [InlineData(1, "Disc1")]
+    [InlineData(-1, null)]
+    public void ExistingEpisodes_AskWhichDisc(int answer, string? savedIn)
+    {
+        var show = _temp.Combine("Out", "Extras");
+        foreach (var disc in new[] { "Disc1", "Disc2" })
+        {
+            Directory.CreateDirectory(Path.Combine(show, disc));
+            File.WriteAllText(Path.Combine(show, disc, "Extras-title_t00.mp4"), "original");
+        }
+        var before = Snapshot(show);
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _ui.ChooseAnswers.Enqueue(answer);
+
+        var result = CreatePipeline(new RipOptions { Title = "Extras", Series = true }, Path.Combine(show, "Disc1")).Run();
+
+        Assert.Equal(savedIn == null ? RipResult.Cancelled : RipResult.Success, result);
+        AssertUntouched(before);
+        var added = Directory.GetFiles(show, "*", SearchOption.AllDirectories).Except(before.Keys).ToList();
+        Assert.Equal(savedIn, added.Count == 0 ? null : Path.GetFileName(Path.GetDirectoryName(Assert.Single(added))));
+    }
+
+    [Fact]
+    public void NextFreeDisc_SkipsOneAnotherTabIsRipping()
+    {
+        var show = _temp.Combine("Out", "Extras");
+        Directory.CreateDirectory(Path.Combine(show, "Disc1"));
+        File.WriteAllText(Path.Combine(show, "Disc1", "a.mp4"), "original");
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _ui.ChooseAnswers.Enqueue(0);
+        string? told = null;
+        var options = new RipOptions { Title = "Extras", Series = true };
+        var paths = new RipPaths { DriveLetter = "D:", OutputDriveLetter = "X:", MakeMkvOutputDir = _temp.Combine("Video", "Extras"), FinalOutputDir = Path.Combine(show, "Disc1") };
+        var pipeline = new RipPipeline(options, _config, _ui, paths, _runner, _environment)
+        {
+            FolderInUse = f => f.EndsWith("Disc2"),
+            FinalFolderChanged = f => told = f
+        };
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.Equal(Path.Combine(show, "Disc3"), told);
+        Assert.Single(Directory.GetFiles(told!));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExistingMkvFolder_DeletingNeedsASecondYes(bool sure)
+    {
+        var existing = _temp.Combine("Video", "The Matrix");
+        Directory.CreateDirectory(existing);
+        var old = Path.Combine(existing, "old.mkv");
+        File.WriteAllText(old, "keep me");
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        _ui.ConfirmAnswers.Enqueue(true); // start the rip
+        if (sure)
+            _ui.ConfirmAnswers.Enqueue(true);
+        _ui.ChooseAnswers.Enqueue(1); // delete; without the second yes the question comes back, and is cancelled
+
+        var result = CreatePipeline(new RipOptions { Title = "The Matrix", Queue = true }).Run();
+
+        Assert.Equal(sure ? RipResult.Success : RipResult.Cancelled, result);
+        Assert.Equal(!sure, File.Exists(old));
+        Assert.Equal(sure ? 1 : 2, _ui.ChoosePrompts.Count);
     }
 
     [Fact]
@@ -439,6 +542,7 @@ public sealed class RipPipelineTests : IDisposable
     [Fact]
     public void BlurayBesideDvd_GetsItsOwnFeatureName()
     {
+        _ui.ChooseAnswers.Enqueue(0); // keep both
         var final = CreateLibrary("Scarface", "Scarface-Feature.mp4");
         _runner.MkvFiles["title_t00.mkv"] = 5;
         _ui.ConfirmAnswers.Enqueue(true);
@@ -468,6 +572,7 @@ public sealed class RipPipelineTests : IDisposable
     [Fact]
     public void FailedEncode_KeepsMkvsAndExistingFiles_AndLeavesNoPartialFile()
     {
+        _ui.ChooseAnswers.Enqueue(0); // keep both
         var final = CreateLibrary("Scarface", "title_t00.mp4");
         var before = Snapshot(final);
         _runner.MkvFiles["title_t00.mkv"] = 4;

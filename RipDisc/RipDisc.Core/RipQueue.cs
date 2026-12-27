@@ -12,6 +12,8 @@ public class QueueEntry
     public int Disc { get; set; } = 1;
     public string OutputDrive { get; set; } = "E:";
     public string MakeMkvOutputDir { get; set; } = string.Empty;
+    /// <summary>Set when the user chose a separate folder; null means the one the title gives.</summary>
+    public string? FinalOutputDir { get; set; }
     public bool Bluray { get; set; }
 
     /// <summary>The style picked for the rip; null in jobs queued without one (the config's is used).</summary>

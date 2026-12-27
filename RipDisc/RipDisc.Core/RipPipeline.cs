@@ -50,8 +50,10 @@ public class RipPipeline
     private string _extrasDir;
     private readonly string _driveLetter;
     private readonly string _outputDriveLetter;
-    private readonly string _windowTitle;
+    private string _windowTitle;
     private readonly bool _isMainFeatureDisc;
+    // The user chose "Film-2": a queued job must remember it, the title alone gives "Film"
+    private bool _separateFolder;
 
     public RipPipeline(RipOptions options, RipConfig config, IRipUI ui)
         : this(options, config, ui, RipPaths.Create(options, config), new ProcessRunner(), new WindowsRipEnvironment())
@@ -97,6 +99,12 @@ public class RipPipeline
     /// <summary>Called on the pipeline's thread once the disc is ripped and ejected: the drive is free again.</summary>
     public Action? DiscFinished { get; init; }
 
+    /// <summary>Whether another running rip will save in this folder, so it is not offered as free.</summary>
+    public Func<string, bool>? FolderInUse { get; init; }
+
+    /// <summary>Called when the user picks another disc number, with the new folder.</summary>
+    public Action<string>? FinalFolderChanged { get; init; }
+
     /// <summary>
     /// The folder worth looking at once the run has ended: the finished files, or after a
     /// failure the leftovers. Null when there is none (a queued rip, nothing made yet).
@@ -110,7 +118,7 @@ public class RipPipeline
         return Execute(() =>
         {
             LogSessionStart();
-            if (!ConfirmStart() || !ConfirmExistingFilmFolder())
+            if (!ConfirmStart() || !ConfirmExistingFolder())
                 return RipResult.Cancelled;
 
             _ui.SetStatus(_windowTitle);
@@ -120,7 +128,14 @@ public class RipPipeline
                 return RipResult.Cancelled;
 
             // Before the queue entry is written, so a queued job carries the corrected flag
+            // Switching moves a film to the Blu-ray library, whose folder has not been asked about
+            var folderBefore = _finalOutputDir;
             CheckForUnmarkedBluray();
+            if (_finalOutputDir != folderBefore && !ConfirmExistingFolder())
+            {
+                _ui.Write($"The ripped MKV(s) are kept in {_makemkvOutputDir}", MessageKind.Warning);
+                return RipResult.Cancelled;
+            }
 
             if (!_options.Queue)
                 EnsureExtrasDirectoryForNonMainDisc();
@@ -147,6 +162,14 @@ public class RipPipeline
     public void SetMakeMkvOutputDir(string path)
     {
         _makemkvOutputDir = path;
+    }
+
+    /// <summary>Where the finished files go, when it is not the folder the title gives.</summary>
+    public void SetFinalOutputDir(string path)
+    {
+        var extrasName = Path.GetFileName(_extrasDir);
+        _finalOutputDir = path;
+        _extrasDir = Path.Combine(path, extrasName);
     }
 
     public RipResult RunFromQueue(CancellationToken cancellationToken = default)
@@ -224,6 +247,7 @@ public class RipPipeline
             Disc = _options.Disc,
             OutputDrive = _outputDriveLetter,
             MakeMkvOutputDir = _makemkvOutputDir,
+            FinalOutputDir = _separateFolder ? _finalOutputDir : null,
             Bluray = _options.Bluray,
             LibraryStyle = LibraryNaming.IsPlex(_options, _config) ? LibraryNaming.Plex : LibraryNaming.Jellyfin,
             QueuedAt = DateTime.Now
@@ -338,35 +362,103 @@ public class RipPipeline
     }
 
     /// <summary>
-    /// Two films with the same title (Scarface 1932 and 1983) would share a folder. Nothing in
-    /// it would be overwritten, but the films would be mixed up, so ask before ripping.
+    /// The folder already holds videos. Nothing in it would be overwritten, but the user picks
+    /// where this rip goes before the disc is read. False means cancel.
     /// </summary>
-    private bool ConfirmExistingFilmFolder()
+    private bool ConfirmExistingFolder()
     {
-        if (!_isMainFeatureDisc || !Directory.Exists(_finalOutputDir))
+        // Disc 2+ of a film adds extras to its folder, and specials share Season 0: both expected
+        var sharedSeason = _options.Series && _options.SpecialsSeason && _options.Season == 0;
+        if ((!_isMainFeatureDisc && !_options.Series) || sharedSeason || !Directory.Exists(_finalOutputDir))
             return true;
 
-        var existingVideos = Directory.GetFiles(_finalOutputDir).Where(IsVideoFile).ToArray();
-        if (existingVideos.Length == 0)
+        var existing = Directory.GetFiles(_finalOutputDir).Where(IsVideoFile).ToArray();
+        if (existing.Length == 0)
             return true;
 
-        _ui.Write("");
-        _ui.Write($"WARNING: {_finalOutputDir} already holds {existingVideos.Length} video file(s):", MessageKind.Warning);
-        foreach (var file in existingVideos)
-            _ui.Write($"  - {Path.GetFileName(file)} ({ToGB(new FileInfo(file).Length)} GB)", MessageKind.Detail);
-        _ui.Write("If that is a different film, answer No and add the year to the title, e.g. \"Scarface (1932)\".", MessageKind.Warning);
+        _ui.Write($"{_finalOutputDir} already holds {existing.Length} video file(s)", MessageKind.Warning);
+        var about = $"This folder already holds {existing.Length} video file(s):\n{_finalOutputDir}\n\n{DescribeFiles(existing)}\n\n" +
+            "Files already there are never changed or replaced.";
+        return _options.Series ? ChooseSeriesFolder(about) : ChooseFilmFolder(about);
+    }
 
-        if (_ui.Confirm("This film's folder already holds a video. Add this rip beside it? (Existing files are not changed)",
-                defaultAnswer: false))
+    private bool ChooseFilmFolder(string about)
+    {
+        var folder = Path.GetFileName(_finalOutputDir);
+        var film = Path.GetFileName(FileHelper.GetUniqueFilePath(_finalOutputDir, $"{folder}{FeatureSuffix}.mp4"));
+        var ownFolder = FreeFolder(_finalOutputDir);
+        var choice = _ui.Choose($"{about}\n\nIf it is a different film with the same name, cancel and fill in the year instead.\n\nWhere should this rip go?", new[]
+        {
+            $"Keep both in this folder. This film is saved as {film}",
+            $"Use a separate folder: {Path.GetFileName(ownFolder)}"
+        });
+        if (choice == 1)
+        {
+            SetFinalOutputDir(ownFolder);
+            _separateFolder = true;
+            _ui.Write($"This rip goes to {_finalOutputDir}", MessageKind.Success);
+            _logger.Log($"User chose a separate folder: {_finalOutputDir}");
+            return true;
+        }
+        return KeepBothOrCancel(choice);
+    }
+
+    private bool ChooseSeriesFolder(string about)
+    {
+        // The usual cause is a disc number left as it was. Only a "DiscN" name is one the renamer reads
+        var parent = Path.GetDirectoryName(_finalOutputDir)!;
+        var disc = _options.Disc + 1;
+        while (Path.Combine(parent, $"Disc{disc}") is var next && (Directory.Exists(next) || FolderInUse?.Invoke(next) == true))
+            disc++;
+        var choice = _ui.Choose($"{about}\n\nIs the disc number right? Where should this rip go?", new[]
+        {
+            $"Save it as Disc {disc} instead, the next free disc number",
+            "Keep both in this folder. A name that is taken gets a number, like -2"
+        });
+        if (choice != 0)
+            return KeepBothOrCancel(choice == 1 ? 0 : -1);
+
+        _logger.Log($"User chose to save this as Disc {disc} instead of Disc {_options.Disc}");
+        _options.Disc = disc;
+        SetFinalOutputDir(Path.Combine(parent, $"Disc{disc}"));
+        FinalFolderChanged?.Invoke(_finalOutputDir);
+        _windowTitle = $"{_options.Title}{(_options.HasSeasonFolder ? $" S{_options.Season}" : "")} Disc {disc}";
+        _ui.Write($"This rip is now Disc {disc}: {_finalOutputDir}", MessageKind.Success);
+        return true;
+    }
+
+    private bool KeepBothOrCancel(int choice)
+    {
+        if (choice == 0)
         {
             _logger.Log($"User chose to add this rip to the existing folder {_finalOutputDir}");
             return true;
         }
-
-        _ui.Write("Aborted - nothing ripped, existing files left untouched.", MessageKind.Warning);
-        _logger.Log($"Aborted: {_finalOutputDir} already holds a video");
+        _ui.Write("Cancelled - existing files left untouched.", MessageKind.Warning);
+        _logger.Log($"Cancelled: {_finalOutputDir} already holds a video");
         return false;
     }
+
+    /// <summary>The first of "folder-2", "folder-3"... that does not exist.</summary>
+    private static string FreeFolder(string folder)
+    {
+        var n = 2;
+        while (Directory.Exists($"{folder}-{n}") || File.Exists($"{folder}-{n}"))
+            n++;
+        return $"{folder}-{n}";
+    }
+
+    private static string DescribeFiles(IReadOnlyCollection<string> files)
+    {
+        const int most = 6;
+        var lines = files.Take(most).Select(f => new FileInfo(f)).Select(f => $"  {f.Name} ({DescribeSize(f.Length)}, {f.LastWriteTime:d MMM yyyy})").ToList();
+        if (files.Count > most)
+            lines.Add($"  and {files.Count - most} more");
+        return string.Join("\n", lines);
+    }
+
+    private static string DescribeSize(long bytes) =>
+        bytes >= 100L << 20 ? $"{ToGB(bytes)} GB" : $"{Math.Ceiling(bytes / 1048576.0):0} MB";
 
     private string GetDriveHint(int driveIndex) => _config.GetDriveLabel(driveIndex);
 
@@ -525,54 +617,45 @@ public class RipPipeline
             return true;
         }
 
-        // Directory exists with files
-        _ui.Write($"\nWARNING: Directory already exists with {existingFiles.Length} file(s):", MessageKind.Warning);
-        _ui.Write($"  {_makemkvOutputDir}");
+        var size = DescribeSize(existingFiles.Sum(f => new FileInfo(f).Length));
+        _ui.Write($"\n{_makemkvOutputDir} already holds {existingFiles.Length} file(s), {size}", MessageKind.Warning);
+        var newDir = FreeFolder(_makemkvOutputDir);
 
-        foreach (var file in existingFiles)
+        while (true)
         {
-            var fileInfo = new FileInfo(file);
-            _ui.Write($"  - {fileInfo.Name} ({ToGB(fileInfo.Length)} GB)", MessageKind.Detail);
-        }
+            var choice = _ui.Choose(
+                $"The temporary folder still holds {existingFiles.Length} file(s) from an earlier rip:\n{_makemkvOutputDir}\n\n{DescribeFiles(existingFiles)}\n\n" +
+                "They may be a finished rip that was never encoded.\n\nWhat should happen to them?", new[]
+            {
+                $"Keep them. This rip uses a new folder: {Path.GetFileName(newDir)}",
+                $"Delete them ({size}) and use the folder again"
+            });
 
-        // Find next available suffix
-        int suffix = 1;
-        string suffixedDir;
-        do
-        {
-            suffixedDir = $"{_makemkvOutputDir}-{suffix}";
-            suffix++;
-        } while (Directory.Exists(suffixedDir));
+            if (choice == 0)
+            {
+                Directory.CreateDirectory(newDir);
+                _makemkvOutputDir = newDir;
+                _ui.Write($"Existing files kept. Using {newDir}", MessageKind.Success);
+                _logger.Log($"User kept the existing files; ripping to {newDir}");
+                return true;
+            }
 
-        var choice = _ui.Choose("Choose an option:", new[]
-        {
-            "Delete existing files and reuse directory",
-            $"Use suffixed directory: {suffixedDir}"
-        });
+            if (choice != 1)
+            {
+                _ui.Write("Cancelled - existing files left untouched.", MessageKind.Warning);
+                _logger.Log("Cancelled at the existing temporary files question");
+                return false;
+            }
 
-        if (choice == 0)
-        {
-            _ui.Write("Deleting existing files...", MessageKind.Warning);
+            if (!_ui.Confirm($"Delete these {existingFiles.Length} file(s) for good?\n\n{DescribeFiles(existingFiles)}\n\nThis cannot be undone.", defaultAnswer: false))
+                continue; // back to the choice
+
             foreach (var file in existingFiles)
                 File.Delete(file);
             _ui.Write($"Deleted {existingFiles.Length} existing file(s)", MessageKind.Success);
             _logger.Log($"User chose to delete {existingFiles.Length} existing file(s) in {_makemkvOutputDir}");
             return true;
         }
-
-        if (choice == 1)
-        {
-            _makemkvOutputDir = suffixedDir;
-
-            Directory.CreateDirectory(suffixedDir);
-            _ui.Write($"Using suffixed directory: {suffixedDir}", MessageKind.Success);
-            _logger.Log($"User chose suffixed directory: {suffixedDir}");
-            return true;
-        }
-
-        _ui.Write("Aborted - existing files left untouched.", MessageKind.Warning);
-        _logger.Log("Aborted at the existing-directory prompt");
-        return false;
     }
 
     private void Step2_HandBrakeEncoding()

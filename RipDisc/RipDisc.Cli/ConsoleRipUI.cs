@@ -91,17 +91,18 @@ public class ConsoleRipUI : IRipUI
         Write("\n" + prompt, MessageKind.Header);
         for (int i = 0; i < options.Count; i++)
             Write($"  [{i + 1}] {options[i]}", MessageKind.Warning);
+        Write("  [0] Cancel", MessageKind.Warning);
 
         while (true)
         {
-            var response = ReadLine($"Enter 1-{options.Count}: ");
+            var response = ReadLine($"Enter 0-{options.Count}: ");
             if (response == null)
                 return -1;
 
-            if (int.TryParse(response.Trim(), out var number) && number >= 1 && number <= options.Count)
+            if (int.TryParse(response.Trim(), out var number) && number >= 0 && number <= options.Count)
                 return number - 1;
 
-            Write($"Invalid choice. Please enter a number from 1 to {options.Count}.", MessageKind.Error);
+            Write($"Invalid choice. Please enter a number from 0 to {options.Count}.", MessageKind.Error);
         }
     }
 

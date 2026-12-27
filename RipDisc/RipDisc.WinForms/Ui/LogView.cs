@@ -21,7 +21,7 @@ internal sealed class LogView : UserControl
     private static readonly Regex ToolProblem = new(@"\berror\b|\bfailed\b|\bfailure\b|corrupt", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private readonly List<Entry> _entries = new();
-    private readonly RichTextBox _box = new()
+    private readonly LogBox _box = new()
     {
         Dock = DockStyle.Fill, ReadOnly = true, BackColor = Theme.LogBack, ForeColor = Theme.LogText, Font = Theme.Mono,
         WordWrap = true, BorderStyle = BorderStyle.None, DetectUrls = false, HideSelection = true, AccessibleName = "Activity log"
@@ -32,9 +32,19 @@ internal sealed class LogView : UserControl
         BackColor = Theme.LogBack, Margin = new Padding(0, 5, 10, 0)
     };
     private bool _lastBlank = true;
+    // The newest line is kept in view until the user scrolls up, and again once they are back at the end
     private bool _following = true;
-    // Resizing and new text raise scroll events too
-    private bool UserIsScrolling => _box.Focused || _box.ClientRectangle.Contains(_box.PointToClient(MousePosition)) || MouseButtons != MouseButtons.None;
+    private readonly LinkLabel _latest = new()
+    {
+        Text = "Jump to latest", AutoSize = true, Font = Theme.Small, LinkColor = Theme.Accent, ActiveLinkColor = Theme.LogText,
+        LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Theme.LogBack, Margin = new Padding(0, 6, 12, 0), Visible = false
+    };
+
+    private void Follow(bool follow)
+    {
+        _following = follow;
+        _latest.Visible = !follow;
+    }
 
     public LogView(bool toolOutputToggle = true)
     {
@@ -52,27 +62,32 @@ internal sealed class LogView : UserControl
         };
         copy.LinkClicked += (_, _) => CopyAll();
         var title = new Label { Text = "Activity", AutoSize = true, Font = Theme.Heading, ForeColor = Theme.LogText, BackColor = Theme.LogBack, Margin = new Padding(0, 2, 0, 0) };
-        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 1, BackColor = Theme.LogBack, Padding = new Padding(0, 0, 0, 6) };
+        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, RowCount = 1, BackColor = Theme.LogBack, Padding = new Padding(0, 0, 0, 6) };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         top.Controls.Add(title, 0, 0);
+        top.Controls.Add(_latest, 1, 0);
+        _latest.LinkClicked += (_, _) => ScrollToEnd();
         if (toolOutputToggle)
-            {
-            top.Controls.Add(_details, 1, 0);
+        {
+            top.Controls.Add(_details, 2, 0);
             new ToolTip().SetToolTip(_details, "Everything MakeMKV and HandBrake print. Errors in it always show.");
         }
-        top.Controls.Add(copy, 2, 0);
+        top.Controls.Add(copy, 3, 0);
         _details.CheckedChanged += (_, _) => Redraw();
         Controls.Add(_box);
         Controls.Add(top);
+        // Only what the user does decides this. New text and resizing scroll the box too
+        _box.UserScrolled += up => Follow(AtBottom() && !(up && CanScroll()));
+        VisibleChanged += (_, _) => { if (Visible && _following && _box.IsHandleCreated) _box.BeginInvoke(ScrollToEnd); };
         // The progress box appearing makes the log shorter: keep the newest line in view
-        _box.VScroll += (_, _) => { if (UserIsScrolling) _following = AtBottom(); };
         _box.SizeChanged += (_, _) =>
         {
             // Afterwards, once the text has wrapped to its new width
             if (_following && _box.IsHandleCreated)
-                _box.BeginInvoke(ScrollToEnd);
+                _box.BeginInvoke(() => { if (_following) ScrollToEnd(); });
         };
         ResumeLayout(false);
         PerformLayout();
@@ -88,6 +103,7 @@ internal sealed class LogView : UserControl
     {
         _entries.Clear();
         _box.Clear();
+        Follow(true);
         _lastBlank = true;
     }
 
@@ -97,12 +113,41 @@ internal sealed class LogView : UserControl
         {
             var entry = new Entry(DateTime.Now, line.TrimEnd(), kind, fromTool);
             _entries.Add(entry);
-            Draw(entry, scroll: true);
+            if (_following)
+                Draw(entry, scroll: true);
+            else
+                KeepingPlace(() => Draw(entry, scroll: false));
         }
         if (_entries.Count > MaxEntries)
         {
             _entries.RemoveRange(0, MaxEntries / 2);
             Redraw();
+        }
+    }
+
+    // Someone is reading or selecting further up: new lines must not move the text or the selection
+    private void KeepingPlace(Action draw)
+    {
+        if (!_box.IsHandleCreated)
+        {
+            draw();
+            return;
+        }
+        var (start, length) = (_box.SelectionStart, _box.SelectionLength);
+        var first = (int)SendMessage(_box.Handle, EM_GETFIRSTVISIBLELINE, 0, 0);
+        SendMessage(_box.Handle, WM_SETREDRAW, 0, 0);
+        try
+        {
+            draw();
+            _box.Select(start, length);
+            var moved = first - (int)SendMessage(_box.Handle, EM_GETFIRSTVISIBLELINE, 0, 0);
+            if (moved != 0)
+                SendMessage(_box.Handle, EM_LINESCROLL, 0, moved);
+        }
+        finally
+        {
+            SendMessage(_box.Handle, WM_SETREDRAW, 1, 0);
+            _box.Invalidate();
         }
     }
 
@@ -201,11 +246,16 @@ internal sealed class LogView : UserControl
     {
         if (!_box.IsHandleCreated)
             return;
-        SendMessage(_box.Handle, WM_VSCROLL, SB_BOTTOM, 0);
-        _following = true;
+        _box.ScrollToEnd();
+        Follow(true);
     }
 
-    // Reading back up the log is not interrupted by new lines
+    private bool CanScroll()
+    {
+        var info = new ScrollInfo { Size = Marshal.SizeOf<ScrollInfo>(), Mask = 0x17 };
+        return _box.IsHandleCreated && GetScrollInfo(_box.Handle, 1, ref info) && info.Max > info.Page;
+    }
+
     private bool AtBottom()
     {
         if (!_box.IsHandleCreated)
@@ -243,7 +293,33 @@ internal sealed class LogView : UserControl
             SetWindowTheme(_box.Handle, "DarkMode_Explorer", null);
     }
 
-    private const int WM_SETREDRAW = 0x000B, WM_VSCROLL = 0x0115, SB_BOTTOM = 7;
+    private const int WM_SETREDRAW = 0x000B, WM_VSCROLL = 0x0115, SB_BOTTOM = 7, EM_LINESCROLL = 0x00B6, EM_GETFIRSTVISIBLELINE = 0x00CE;
+
+    /// <summary>A text box that says when the user, not the program, may have scrolled it.</summary>
+    private sealed class LogBox : RichTextBox
+    {
+        private bool _byProgram;
+
+        /// <summary>After a wheel turn, a key, a click or a scroll bar move. True: the wheel went up.</summary>
+        public event Action<bool>? UserScrolled;
+
+        public void ScrollToEnd()
+        {
+            _byProgram = true;
+            try { SendMessage(Handle, WM_VSCROLL, SB_BOTTOM, 0); }
+            finally { _byProgram = false; }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            const int wheel = 0x020A, keyDown = 0x0100, leftUp = 0x0202, scrollBarPressed = 0x00A1;
+            var up = m.Msg == wheel && (short)((long)m.WParam >> 16) > 0;
+            // A scroll bar press returns when the mouse is let go
+            base.WndProc(ref m);
+            if (!_byProgram && m.Msg is (wheel or keyDown or leftUp or scrollBarPressed or WM_VSCROLL))
+                UserScrolled?.Invoke(up);
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct ScrollInfo { public int Size; public uint Mask; public int Min; public int Max; public uint Page; public int Pos; public int TrackPos; }

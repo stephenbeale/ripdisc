@@ -11,16 +11,26 @@ public class RipPaths
     public string ExtrasFolderName { get; init; } = "extras";
     public string ExtrasDir => Path.Combine(FinalOutputDir, ExtrasFolderName);
 
+    /// <summary>
+    /// Where MakeMKV saves the disc: one folder per disc and season, named as rip-disc.ps1 does,
+    /// so discs of one series can be ripped side by side. Touches no drive.
+    /// </summary>
+    public static string WorkFolder(RipOptions options, RipConfig config)
+    {
+        var title = Path.Combine(config.TempRoot, options.Title);
+        if (!options.Series)
+            return options.Disc > 1 ? Path.Combine(title, $"Disc{options.Disc}") : title;
+        return options.HasSeasonFolder
+            ? Path.Combine(title, $"Season{options.Season}", $"Disc{options.Disc}")
+            : Path.Combine(title, $"Disc{options.Disc}");
+    }
+
     public static RipPaths Create(RipOptions options, RipConfig config)
     {
         var driveLetter = Core.DriveLetter.Normalize(
             string.IsNullOrWhiteSpace(options.Drive) ? config.DefaultInputDrive : options.Drive);
         var output = OutputLocation.Normalize(
             string.IsNullOrWhiteSpace(options.OutputDrive) ? config.DefaultOutputDrive : options.OutputDrive);
-
-        var makemkvOutputDir = options.Disc > 1
-            ? Path.Combine(config.TempRoot, options.Title, $"Disc{options.Disc}")
-            : Path.Combine(config.TempRoot, options.Title);
 
         string finalOutputDir;
         if (options.Series)
@@ -49,7 +59,7 @@ public class RipPaths
         {
             DriveLetter = driveLetter,
             OutputDriveLetter = output,
-            MakeMkvOutputDir = makemkvOutputDir,
+            MakeMkvOutputDir = WorkFolder(options, config),
             FinalOutputDir = finalOutputDir,
             ExtrasFolderName = LibraryNaming.ExtrasFolder(LibraryNaming.IsPlex(options, config))
         };

@@ -8,6 +8,8 @@ internal interface ITabSession
     Button StartButton { get; }
     string Caption { get; }
     string Status { get; }
+    /// <summary>The last run's log file, or the folder of logs after a queue run. Null before any run.</summary>
+    string? LogLocation { get; }
     void StopRun();
     Task RefreshOpticalDrivesAsync();
     /// <summary>The settings were changed; a running rip keeps the ones it started with.</summary>

@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Log Keeps Up, Clearer Close Question
+
+### Changed
+- Closing a tab asks more clearly: it says your files are not affected and shows where the log is, with a "Show log" button.
+
+### Fixed
+- The Activity log stays on the newest line. Only scrolling up yourself (wheel, scroll bar or keys) pauses it; a pointer resting on the log no longer can. Scrolling back to the end, or "Jump to latest", starts it again.
+- While you read or select text further up, new lines no longer move it.
+
+## 2026-12-27 - Windows App: Rip Several Discs of a Series at Once
+
+### Fixed
+- A second tab refused another disc or season of a series with "Two rips of one title would share its folders". Only the very same disc (title, season and disc number) is refused now, and the message says to check the disc number. A film's Disc 2 can run beside Disc 1 too.
+- Each disc of a series gets its own temporary folder (`C:\Video\Title\Season1\Disc1`), as `rip-disc.ps1` does. Disc 1 of every season used to share `C:\Video\Title`.
+
+## 2026-12-27 - Windows App: Clear Choices for Files Already There
+
+### Changed
+- When a film's folder already holds a video, the app and `RipDisc.exe` ask where the new rip goes: beside it (showing the exact name, such as `Film-Feature-2.mp4`), in a separate folder (`Film-2`), or cancel. It was a Yes / No question.
+- A series disc whose folder already holds episodes now asks too, before the rip: save it as the next free disc number, or keep both in the folder.
+- Files from an earlier rip in the temporary folder are kept unless you say otherwise: a new folder is the first choice, and deleting asks a second time. Delete used to be selected already.
+- A name that is taken gets `-2`, not `-1`. The scripts still use `-1`.
+- If a disc turns out to be a Blu-ray and its folder there already holds the film, the same question is asked before encoding.
+
 ## 2026-12-27 - Windows App: Drive No Longer Stuck on "Busy" After a Cancel
 
 ### Fixed

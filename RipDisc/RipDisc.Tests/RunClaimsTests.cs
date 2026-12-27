@@ -30,11 +30,38 @@ public class RunClaimsTests
     [Fact]
     public void SameTitle_IsRefusedEvenOnAnotherDrive()
     {
-        // Disc 1 and Disc 2 of one title share C:\Video\Title and the output folder
         Assert.Null(_claims.TryClaimRip(_tab1, "D:", "Heat", "tab 1"));
         var why = _claims.TryClaimRip(_tab2, "G:", " heat ", "tab 2");
         Assert.NotNull(why);
         Assert.Contains("tab 1", why);
+    }
+
+    private string? ClaimSeries(object tab, string drive, int season, int disc)
+    {
+        var options = new RipOptions { Title = "Fargo", Series = true, Season = season, Disc = disc };
+        return _claims.TryClaimRip(tab, drive, $"Fargo {season} {disc}", "a tab", RipPaths.WorkFolder(options, new RipConfig()));
+    }
+
+    [Theory]
+    [InlineData(1, 2, true)]  // another disc
+    [InlineData(2, 1, true)]  // another season, same disc number
+    [InlineData(1, 1, false)] // the same disc
+    public void Series_OtherDiscsAndSeasonsRunTogether(int season, int disc, bool allowed)
+    {
+        Assert.Null(ClaimSeries(_tab1, "D:", 1, 1));
+        Assert.Equal(allowed, ClaimSeries(_tab2, "G:", season, disc) == null);
+    }
+
+    [Fact]
+    public void FinalFolder_IsInUseForOthersUntilChangedOrReleased()
+    {
+        _claims.TryClaimRip(_tab1, "D:", "x", "tab 1", @"C:\V\x", @"F:\S\Disc3");
+        Assert.True(_claims.IsFinalFolderInUse(_tab2, @"f:\s\disc3"));
+        Assert.False(_claims.IsFinalFolderInUse(_tab1, @"F:\S\Disc3"));
+        _claims.ChangeFinalFolder(_tab1, @"F:\S\Disc4");
+        Assert.False(_claims.IsFinalFolderInUse(_tab2, @"F:\S\Disc3"));
+        _claims.Release(_tab1);
+        Assert.False(_claims.IsFinalFolderInUse(_tab2, @"F:\S\Disc4"));
     }
 
     [Fact]

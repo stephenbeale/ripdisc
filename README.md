@@ -857,9 +857,9 @@ Recovery scripts only check whether the `.mp4` exists, so delete a half-written 
 A rip only renames, moves or deletes files it made itself:
 
 - Films, artwork, `.nfo` files and subtitles already in the output folder keep their names and places.
-- Encodes never overwrite: a name that is taken gets `-1`, `-2` and so on.
+- Encodes never overwrite: a name that is taken gets a number: `-1`, `-2` and so on (from `-2` in the Windows app and `RipDisc.exe`).
 - Only the MKVs that were encoded are removed from the temp folder, and only when every one of them has an encode. The folder goes only if that leaves it empty.
-- The one exception is yours to choose: "Delete existing files and reuse directory", offered when the temp folder already holds files.
+- The one exception is yours to choose: deleting an earlier rip's files from the temp folder. The Windows app and `RipDisc.exe` keep them unless you pick Delete and then confirm it.
 
 ### When Recovery Won't Work (Corrupt MKV)
 

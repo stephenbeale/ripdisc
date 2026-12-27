@@ -302,6 +302,8 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             : text.Contains("(answered automatically)", StringComparison.Ordinal) ? MessageKind.Detail
             : MessageKind.Info;
         AppendLog(text, colour);
+        if (System.Text.RegularExpressions.Regex.Match(text, @"(?i)log file:\s*([a-z]:\\.+\.log)") is { Success: true } log)
+            LogLocation = log.Groups[1].Value;
         if (text.TrimStart().StartsWith("[STEP", StringComparison.Ordinal))
             _statusLabel.Text = text.Trim();
         var track = System.Text.RegularExpressions.Regex.Match(text, @"(?i)track\s+(\d+)\s*(?:/|of)\s*(\d+)");
@@ -364,6 +366,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     // Music tabs read no drives on their own (a label read can disturb a rip); nothing to refresh
     public Task RefreshOpticalDrivesAsync() => Task.CompletedTask;
     // The tool paths in Settings are not used here
+    public string? LogLocation { get; private set; }
     public void ReloadConfig() { }
 
     private void SetRunning(bool running)

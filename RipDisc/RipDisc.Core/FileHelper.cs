@@ -11,7 +11,7 @@ public static class FileHelper
         if (!File.Exists(targetPath))
             return targetPath;
 
-        int counter = 1;
+        int counter = 2; // the file already there is the first
         do
         {
             var newName = $"{baseName}-{counter}{extension}";

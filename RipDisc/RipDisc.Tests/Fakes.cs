@@ -10,6 +10,7 @@ internal class FakeRipUI : IRipUI
     public List<string> Statuses { get; } = new();
     public List<string> ConfirmPrompts { get; } = new();
     public List<string> ChoosePrompts { get; } = new();
+    public List<IReadOnlyList<string>> ChooseOptions { get; } = new();
     public Queue<bool> ConfirmAnswers { get; } = new();
     public Queue<int> ChooseAnswers { get; } = new();
 
@@ -26,6 +27,7 @@ internal class FakeRipUI : IRipUI
     public int Choose(string prompt, IReadOnlyList<string> options)
     {
         ChoosePrompts.Add(prompt);
+        ChooseOptions.Add(options);
         return ChooseAnswers.Count > 0 ? ChooseAnswers.Dequeue() : -1;
     }
 
