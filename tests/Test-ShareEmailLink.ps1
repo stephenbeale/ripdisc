@@ -58,6 +58,11 @@ foreach ($scriptName in @('rip-disc.ps1', 'continue-rip.ps1')) {
     Assert-True ($parts['subject'] -ceq $expectedSubject) "subject decodes to the agreed text"
     Assert-True ($parts['body'] -ceq $expectedBody) "body decodes to the agreed text with the repo URL"
     Assert-True ($uri.Length -lt 2000) "link is under 2000 characters (mail client limit)"
+    $gmail = Get-ShareEmailUri -Gmail
+    Assert-True ($gmail.StartsWith('https://mail.google.com/mail/?view=cm&') -and $gmail.Length -lt 2000) "Gmail link opens a new message"
+    Assert-True ([uri]::UnescapeDataString([regex]::Match($gmail, '&su=([^&]+)').Groups[1].Value) -ceq $expectedSubject) "Gmail link has the same subject"
+    Assert-True ([uri]::UnescapeDataString([regex]::Match($gmail, '&body=([^&]+)').Groups[1].Value) -ceq $expectedBody) "Gmail link has the same text"
+    Assert-True ($gmail -notmatch '&to=|[\s"<>]') "Gmail link names no recipient and has no raw spaces"
 
     foreach ($mode in @('plain', 'links', 'terminal without WT_SESSION')) {
         $savedWt = $env:WT_SESSION; $savedTp = $env:TERM_PROGRAM
@@ -81,10 +86,11 @@ foreach ($scriptName in @('rip-disc.ps1', 'continue-rip.ps1')) {
         $joined = $lines -join "`n"
         if ($mode -ne 'plain') {
             Assert-True ($joined.Contains("$esc]8;;$uri$esc\")) "[$mode] the mailto: link is a clickable terminal hyperlink"
+            Assert-True ($joined.Contains("$esc]8;;$gmail$esc\")) "[$mode] the Gmail link is one too"
         } else {
             Assert-True (-not $joined.Contains("$esc]")) "[plain] no escape codes in a console without hyperlinks"
             Assert-True ($joined.Contains('>> https://github.com/stephenbeale/ripdisc')) "[plain] the repo URL is shown to pass on"
-            Assert-True (-not $joined.Contains('pre-written')) "[plain] does not promise an email there is no link for"
+            Assert-True (-not ($joined -match 'pre-written|already written|Gmail')) "[plain] does not promise an email there is no link for"
         }
     }
 }
