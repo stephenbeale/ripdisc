@@ -32,7 +32,7 @@ function Import-Functions {
         $f.Extent.Text
     }
 }
-. ([scriptblock]::Create((Import-Functions 'Load-Config.ps1' @('Test-Mp4Complete', 'Get-FinishedEncode', 'Get-RawRipFileNames', 'Remove-EncodedMkvs')) -join "`n"))
+. ([scriptblock]::Create((Import-Functions 'Load-Config.ps1' @('Test-Mp4Complete', 'Get-FinishedEncode', 'Get-RawRipFileNames', 'Remove-EncodedMkvs', 'Get-NextExtraFileName', 'Rename-SubtitleSidecars', 'Save-BluraySubtitles', 'Select-SubtitleStreamsToKeep', 'Get-SubtitleSidecarNames', 'Get-MkvSubtitleStreams')) -join "`n"))
 . ([scriptblock]::Create((Import-Functions 'rip-disc.ps1' @('Get-UniqueFilePath')) -join "`n"))
 
 # What the cut-out blocks call
@@ -167,13 +167,13 @@ try {
             switch ($case) {
                 'Disc 1' {
                     Assert-True ((Get-Item (Join-Path $filmDir 'Scarface-Feature.mp4')).Length -gt 19MB) "this run's largest file is the Feature, not the bigger one already there"
-                    Assert-True (Test-Path (Join-Path $extrasDir 'Scarface-title_t01-1.mp4')) 'extra whose name is taken gets "-1"'
+                    Assert-True (Test-Path (Join-Path $extrasDir 'Scarface-Extra01.mp4')) 'the extra gets a numbered name, not title_t01 (the old Scarface-title_t01.mp4 is left alone)'
                     Assert-True ($mkvsLeft -eq 0) 'encoded MKVs removed'
                 }
-                'Disc 2' { Assert-True (@(Get-ChildItem $extrasDir -Filter 'Scarface-Special Features-*').Count -eq 2) 'both files moved to extras' }
+                'Disc 2' { Assert-True ((Test-Path (Join-Path $extrasDir 'Scarface-Extra01.mp4')) -and (Test-Path (Join-Path $extrasDir 'Scarface-Extra02.mp4'))) 'both files moved to extras as Extra01 and Extra02' }
                 'Extras disc' {
-                    Assert-True (Test-Path (Join-Path $extrasDir 'Scarface-title_t00.mp4')) 'extras prefixed in place'
-                    Assert-True (Test-Path (Join-Path $extrasDir 'Scarface-title_t01-1.mp4')) 'name clash while prefixing gets "-1"'
+                    Assert-True ((Test-Path (Join-Path $extrasDir 'Scarface-Extra01.mp4')) -and (Test-Path (Join-Path $extrasDir 'Scarface-Extra02.mp4'))) 'extras disc files renamed in place to Extra01 and Extra02'
+                    Assert-True (@(Get-ChildItem $extrasDir -Filter '*title_t0*' | Where-Object { $_.Name -ne 'Scarface-title_t01.mp4' }).Count -eq 0) 'no new file keeps a title_tNN name'
                 }
                 'Documentary set' { Assert-True (@(Get-ChildItem $filmDir -Filter 'Scarface - E0*.mp4').Count -eq 2) 'episodes numbered in the title folder' }
                 'One encode missing' { Assert-True ($mkvsLeft -eq 2) 'MKVs kept when an encode is missing' }

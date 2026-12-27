@@ -1604,6 +1604,31 @@ if ($StartFromStepNumber -le 2) {
             Write-Host "Opened Recycle Bin for review" -ForegroundColor Yellow
         } else {
             Write-Host "Found $($encodedFiles.Count) encoded file(s) (largest: $largestSizeMB MB)" -ForegroundColor Green
+            # Blu-ray film: MP4 cannot hold the disc's picture subtitles (PGS), so copy the feature's
+            # English and forced tracks into .sup files beside it before its MKV is deleted
+            if ($Bluray -and $isMainFeatureDisc) {
+                $featureMkv = $sourceMkvPaths | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).Length } -Descending | Select-Object -First 1
+                if ($featureMkv -and $encodeTargets.ContainsKey($featureMkv)) {
+                    Write-Host "Saving the film's subtitle tracks from the disc..." -ForegroundColor Yellow
+                    try {
+                        $savedSubs = @(Save-BluraySubtitles -MkvPath $featureMkv -VideoPath $encodeTargets[$featureMkv])
+                    } catch {
+                        $savedSubs = @()
+                        Write-Log "WARNING: could not save subtitle tracks: $_"
+                    }
+                    if ($savedSubs.Count -gt 0) {
+                        $script:OwnRipFiles += $savedSubs
+                        Write-Host "Saved $($savedSubs.Count) subtitle track(s): $($savedSubs -join ', ')" -ForegroundColor Green
+                        Write-Log "Saved subtitle tracks from $(Split-Path $featureMkv -Leaf): $($savedSubs -join ', ')"
+                    } elseif (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+                        Write-Host "Subtitle tracks not saved: ffmpeg is not installed (choco install ffmpeg)" -ForegroundColor Gray
+                        Write-Log "Subtitle tracks not saved: ffmpeg not found"
+                    } else {
+                        Write-Host "No subtitle tracks to save" -ForegroundColor Gray
+                        Write-Log "No subtitle tracks saved (none found, or ffmpeg failed)"
+                    }
+                }
+            }
             Write-Host "Removing $($sourceMkvPaths.Count) encoded MKV file(s): $makemkvOutputDir" -ForegroundColor Yellow
             if (Remove-EncodedMkvs -Paths $sourceMkvPaths -Dir $makemkvOutputDir) {
                 Write-Host "Temporary files removed successfully" -ForegroundColor Green
@@ -1924,6 +1949,12 @@ if ($StartFromStepNumber -le 3) {
                         }
                     }
                     Write-Host "Feature file renamed successfully" -ForegroundColor Green
+                    $script:OwnRipFiles += $newName
+                    $renamedSubs = @(Rename-SubtitleSidecars -Dir $largestFile.DirectoryName -OldBaseName $largestFile.BaseName -NewBaseName ([System.IO.Path]::GetFileNameWithoutExtension($newName)) -OnlyFiles $script:OwnRipFiles)
+                    if ($renamedSubs.Count -gt 0) {
+                        $script:OwnRipFiles += $renamedSubs
+                        Write-Log "Subtitle files renamed to follow the film: $($renamedSubs -join ', ')"
+                    }
                     Write-Log "Feature file: $($largestFile.Name) -> $newName ($([math]::Round($largestFile.Length/1GB, 2)) GB)"
                 }
             } elseif ($script:FeatureIsOurs) {
@@ -1972,14 +2003,13 @@ if ($StartFromStepNumber -le 3) {
                 }
 
                 Write-Host "Moving files to extras..." -ForegroundColor Yellow
-                foreach ($video in $nonFeatureVideos) {
-                    $uniquePath = Get-UniqueFilePath -DestDir $extrasDir -FileName $video.Name
-                    $newName = [System.IO.Path]::GetFileName($uniquePath)
-                    if ($newName -ne $video.Name) {
-                        Write-Host "  - $($video.Name) -> $newName (renamed to avoid clash)" -ForegroundColor Yellow
-                    } else {
-                        Write-Host "  - $($video.Name)" -ForegroundColor Gray
-                    }
+                # Numbered names ("Film-Extra01.mp4") instead of MakeMKV's "title_t01", in disc order
+                $filmName = Split-Path (Split-Path $extrasDir -Parent) -Leaf
+                foreach ($video in @($nonFeatureVideos | Sort-Object Name)) {
+                    $newName = Get-NextExtraFileName -ExtrasDir $extrasDir -FilmName $filmName -Extension $video.Extension
+                    $uniquePath = Join-Path $extrasDir $newName
+                    Write-Host "  - $($video.Name) -> extras\$newName" -ForegroundColor Gray
+                    Write-Log "Extra: $($video.Name) -> extras\$newName"
                     Move-Item -LiteralPath $video.FullName -Destination $uniquePath -ErrorAction Stop
                 }
                 Write-Host "Files moved to extras" -ForegroundColor Green
@@ -1991,6 +2021,14 @@ if ($StartFromStepNumber -le 3) {
             # Extras disc: files already encoded directly into extras directory — no move needed
             Write-Host "`nExtras files already in: $finalOutputDir" -ForegroundColor Green
             Write-Log "Extras files encoded directly to extras directory — no move needed"
+            $filmName = Split-Path (Split-Path $finalOutputDir -Parent) -Leaf
+            foreach ($video in @(Get-ChildItem -LiteralPath $finalOutputDir -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notmatch '-Extra\d+\.[^.]+$' } | Sort-Object Name)) {
+                $newName = Get-NextExtraFileName -ExtrasDir $finalOutputDir -FilmName $filmName -Extension $video.Extension
+                Rename-Item -LiteralPath $video.FullName -NewName $newName -ErrorAction Stop
+                $script:OwnRipFiles += $newName
+                Write-Host "  - $($video.Name) -> $newName" -ForegroundColor Gray
+                Write-Log "Extra: $($video.Name) -> $newName"
+            }
         } else {
             Write-Host "`nMoving special features to extras folder..." -ForegroundColor Yellow
 
@@ -2005,14 +2043,13 @@ if ($StartFromStepNumber -le 3) {
             $videoFiles = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notmatch '-Feature(-BluRay)?\.[^.]+$' }
             if ($videoFiles) {
                 Write-Host "Videos to move: $($videoFiles.Count)" -ForegroundColor White
-                foreach ($video in $videoFiles) {
-                    $uniquePath = Get-UniqueFilePath -DestDir $extrasDir -FileName $video.Name
-                    $newName = [System.IO.Path]::GetFileName($uniquePath)
-                    if ($newName -ne $video.Name) {
-                        Write-Host "  - $($video.Name) -> $newName (renamed to avoid clash)" -ForegroundColor Yellow
-                    } else {
-                        Write-Host "  - $($video.Name)" -ForegroundColor Gray
-                    }
+                # Numbered names ("Film-Extra01.mp4") instead of MakeMKV's "title_t01", in disc order
+                $filmName = Split-Path (Split-Path $extrasDir -Parent) -Leaf
+                foreach ($video in @($videoFiles | Sort-Object Name)) {
+                    $newName = Get-NextExtraFileName -ExtrasDir $extrasDir -FilmName $filmName -Extension $video.Extension
+                    $uniquePath = Join-Path $extrasDir $newName
+                    Write-Host "  - $($video.Name) -> extras\$newName" -ForegroundColor Gray
+                    Write-Log "Extra: $($video.Name) -> extras\$newName"
                     Move-Item -LiteralPath $video.FullName -Destination $uniquePath -ErrorAction Stop
                 }
                 Write-Host "Files moved to extras" -ForegroundColor Green
@@ -2041,6 +2078,14 @@ Write-Host "========================================" -ForegroundColor Cyan
 
 Write-Host "`nProcessed: $(Get-TitleSummary)" -ForegroundColor White
 Write-Host "Final location: $finalOutputDir" -ForegroundColor White
+if ($Bluray -and $isMainFeatureDisc -and -not $script:ForeignFeature) {
+    $savedSubNames = @(Get-ChildItem -LiteralPath $finalOutputDir -File -Filter '*.sup' -ErrorAction SilentlyContinue | Where-Object { $script:OwnRipFiles -contains $_.Name } | ForEach-Object { $_.Name })
+    Write-Host "`n--- SUBTITLES ---" -ForegroundColor Cyan
+    foreach ($line in (Get-SubtitleHelpLines -Title $title -ImdbId $script:PickedImdbId -Saved $savedSubNames)) {
+        Write-Host $line -ForegroundColor $(if ($line -match '^\S') { 'White' } else { 'Gray' })
+    }
+    Write-Log "Subtitles saved: $(if ($savedSubNames) { $savedSubNames -join ', ' } else { 'none' })"
+}
 
 Show-StepsSummary
 
