@@ -97,6 +97,9 @@ public class RipSessionControl : UserControl, ITabSession
 
     // Title text the app filled in from a disc label; a title the user typed is never replaced
     private string? _autoTitle;
+    // The disc last read (drive and label), and the one the Suggested list is about
+    private string? _filledDisc;
+    private string? _suggestedDisc;
     // Year taken from a lookup: dropped when the title is edited afterwards, a typed year is kept
     private string? _lookedUpYear;
     private bool _refreshingDrives;
@@ -541,6 +544,10 @@ public class RipSessionControl : UserControl, ITabSession
             return;
 
         var item = _drive.SelectedItem as DriveItem;
+        var info = item is { Busy: false, Unsure: false, LateRead: null } and not { Kind: DiscKind.AudioCd } ? DiscLabel.Clean(item.Label) : null;
+        // Suggestions belong to the disc in the drive, never to the one before it
+        if (info == null)
+            ClearSuggestions();
         if (item?.Busy == true)
         {
             _statusLabel.Text = $"{item.Letter} is busy - another rip is using it. Pick another drive.";
@@ -575,7 +582,6 @@ public class RipSessionControl : UserControl, ITabSession
         // The disc itself says which it is; a wrong tick burns every subtitle into the picture
         if (item?.Kind is DiscKind.Bluray or DiscKind.Dvd)
             _bluray.Checked = item.Kind == DiscKind.Bluray;
-        var info = DiscLabel.Clean(item?.Label);
         if (info == null)
         {
             if (userAsked)
@@ -587,8 +593,17 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         }
 
+        var disc = DiscKey(item)!;
+        if (userAsked || disc != _suggestedDisc)
+        {
+            _suggestedDisc = disc;
+            _ = SuggestTitlesAsync(info.Title);
+        }
         var current = _title.Text.Trim();
-        if (!userAsked && current.Length > 0 && current != _autoTitle)
+        var sameDisc = disc == _filledDisc;
+        _filledDisc = disc;
+        // The drives are read again now and then: the same disc must not undo a pick or an edit
+        if (!userAsked && current.Length > 0 && (sameDisc || current != _autoTitle))
             return;
 
         if (_title.Text != info.Title)
@@ -605,7 +620,22 @@ public class RipSessionControl : UserControl, ITabSession
 
         var hints = (info.SeasonHint > 0 ? $", season {info.SeasonHint}" : "") + (info.DiscHint > 0 ? $", disc {info.DiscHint}" : "");
         _statusLabel.Text = $"Title from disc label \"{item!.Label}\"{hints} - edit it if it is wrong";
-        _ = SuggestTitlesAsync(info.Title);
+    }
+
+    private static string? DiscKey(DriveItem? item) => item?.Label == null ? null : $"{item.Letter} {item.Label}";
+
+    /// <summary>A title picked for the disc in the drive counts as filled in, so the next disc replaces it.</summary>
+    private void TitlePicked()
+    {
+        if (_filledDisc != null && DiscKey(_drive.SelectedItem as DriveItem) == _filledDisc)
+            _autoTitle = _title.Text.Trim();
+    }
+
+    private void ClearSuggestions()
+    {
+        _searchCancellation?.Cancel();
+        _suggestedDisc = null;
+        ShowSuggestionText("(fills in when a disc is read)");
     }
 
     /// <summary>Fills the Suggested list: the cleaned disc title, then IMDb's matches. A newer search replaces one still running.</summary>
@@ -633,8 +663,7 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         }
         _suggested.Items.Clear();
-        _suggested.Items.Add(TitleCandidate.Plain(query));
-        _suggested.Items.AddRange(found.ToArray<object>());
+        _suggested.Items.AddRange(TitleLookup.Choices(query, found).ToArray<object>());
         // Only a film of the same name is picked for the user; otherwise the title as it is
         _suggested.SelectedIndex = TitleLookup.IsSameFilm(found[0], query) ? 1 : 0;
     }
@@ -653,6 +682,7 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         _title.Text = FolderName.Clean(pick.Title);
         _year.Text = _lookedUpYear = pick.Year;
+        TitlePicked();
         if (pick.IsSeries)
             _series.Checked = true;
         _statusLabel.Text = $"Title set to {pick.Title}{(pick.Year.Length > 0 ? $" ({pick.Year})" : "")}{(pick.IsSeries ? " - TV series ticked, check the season" : "")}";
@@ -908,6 +938,7 @@ public class RipSessionControl : UserControl, ITabSession
             return false;
         _title.Text = dialog.PickedTitle;
         _year.Text = _lookedUpYear = dialog.PickedYear;
+        TitlePicked();
         // Only ever ticked here: a film picked while "TV series" is ticked may be a series IMDb lacks
         if (dialog.PickedSeries)
             _series.Checked = true;

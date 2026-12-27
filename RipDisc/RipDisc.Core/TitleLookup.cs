@@ -51,6 +51,19 @@ public class TitleLookup
         return found.DistinctBy(c => c.ImdbId).OrderByDescending(c => IsSameFilm(c, title)).Take(MaxResults).ToList();
     }
 
+    /// <summary>What the Suggested list shows: the title as it is; the best match with its year, with its IMDb id and with both; then the other matches with both.</summary>
+    public static IReadOnlyList<TitleCandidate> Choices(string title, IReadOnlyList<TitleCandidate> found)
+    {
+        var choices = new List<TitleCandidate> { TitleCandidate.Plain(title) };
+        if (found.Count > 0 && found[0].Year.Length > 0)
+        {
+            choices.Add(found[0] with { ImdbId = "" });
+            choices.Add(found[0] with { Year = "" });
+        }
+        choices.AddRange(found);
+        return choices;
+    }
+
     /// <summary>A feature film with a year and the same name, ignoring case, punctuation and a leading "the".</summary>
     public static bool IsSameFilm(TitleCandidate candidate, string title) =>
         candidate.IsFeatureFilm && candidate.Year.Length > 0 && Key(candidate.Title) == Key(title);

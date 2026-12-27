@@ -61,6 +61,14 @@ public class TitleLookupTests
     }
 
     [Fact]
+    public void Choices_Title_WithYear_WithId_WithBoth_ThenOtherMatches()
+    {
+        var found = TitleLookup.Parse(Reply(Hit("tt1", "The Lion King", "movie", 1994), Hit("tt2", "The Lion King", "movie", 2019)));
+        Assert.Equal(new[] { "The Lion King", "The Lion King (1994)", "The Lion King [tt1]", "The Lion King (1994) [tt1]", "The Lion King (2019) [tt2]" },
+            TitleLookup.Choices("The Lion King", found).Select(c => c.ToString()));
+    }
+
+    [Fact]
     public void LeadingWords_StopsAtLabelCodes() =>
         Assert.Equal("michael collins", TitleLookup.LeadingWords("michael collins b 16x9lb pal 1"));
 }
