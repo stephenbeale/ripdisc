@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Boxes That Open and Close
+
+### Added
+- "Disc", "Title" and "Save to" each have an arrow: click the heading to close the box, or open it again. A closed box says what is in it, such as "Elements (F:), High, Jellyfin". The app remembers which are closed. Useful in a short window, where the end of "Save to" was out of sight.
+
 ## 2026-12-20 - End Screen: Email Link Missing in Some Windows Terminal Windows
 
 ### Fixed

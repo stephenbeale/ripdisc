@@ -291,7 +291,7 @@ public class RipSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_pickFolder, "Save into a folder you choose. The title's own folder is made inside it");
         _makeDefaultOutput.LinkClicked += (_, _) => MakeOutputDriveDefault();
 
-        var disc = new Card("Disc");
+        var disc = new Card("Disc", () => _drive.SelectedItem?.ToString() ?? "No drive picked");
         foreach (var link in new[] { _nameDisc, _nameOutput })
         {
             link.Font = Theme.Small;
@@ -307,7 +307,7 @@ public class RipSessionControl : UserControl, ITabSession
         discRow.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         discRow.Margin = new Padding(0, 0, 0, 4);
 
-        var title = new Card("Title");
+        var title = _titleCard = new Card("Title", () => FormSummary.Title(_title.Text, _year.Text, _series.Checked, _season.Season, (int)_disc.Value));
         title.AddField("Suggested", new Row((_suggested, true), (_useSuggestion, false)));
         title.AddField("Name and year", new Row((_title, true), (_year, false), (_lookUp, false)));
         title.Add(_addId);
@@ -321,7 +321,7 @@ public class RipSessionControl : UserControl, ITabSession
         naming.Visible = _series.Checked;
         _series.CheckedChanged += (_, _) => naming.Visible = _series.Checked;
 
-        var output = new Card("Save to");
+        var output = new Card("Save to", () => FormSummary.SaveTo((_outputDrive.SelectedItem as DriveItem)?.Called ?? "", LibraryNaming.IsPlex(PickedStyle), PickedQuality, _bluray.Checked, _queue.Checked));
         output.Add(new Row((Card.Caption("Drive or folder"), false), (_makeDefaultOutput, false), (_nameOutput, false)));
         var place = output.Add(new Row((_outputDrive, true), (_pickFolder, false)));
         place.Anchor = AnchorStyles.Left | AnchorStyles.Right;
@@ -341,11 +341,31 @@ public class RipSessionControl : UserControl, ITabSession
 
         var form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Window };
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (var card in new[] { disc, title, output })
+        var cards = new Dictionary<string, Card> { ["Disc"] = disc, ["Title"] = title, ["Save to"] = output };
+        var closed = AppSettings.Load(AppSettings.DefaultPath).ClosedCards ?? new();
+        foreach (var (name, card) in cards)
         {
             card.Dock = DockStyle.Fill;
             form.Controls.Add(card);
+            card.Open = !closed.Contains(name);
+            // New tabs, and the next start, open the same way
+            card.Toggled += (_, _) => AppSettings.Update(AppSettings.DefaultPath, s =>
+                s.ClosedCards = (s.ClosedCards ?? new()).Where(n => n != name).Concat(card.Open ? Array.Empty<string>() : new[] { name }).ToList());
         }
+        void Refresh(object? sender, EventArgs e)
+        {
+            foreach (var card in cards.Values)
+                card.RefreshSummary();
+        }
+        foreach (var box in new[] { _title, _year })
+            box.TextChanged += Refresh;
+        foreach (var list in new[] { _drive, _outputDrive, _libraryStyle, _quality })
+            list.SelectedIndexChanged += Refresh;
+        foreach (var tick in new[] { _series, _bluray, _queue })
+            tick.CheckedChanged += Refresh;
+        _season.ValueChanged += Refresh;
+        _disc.ValueChanged += Refresh;
+        _previewTimer.Tick += Refresh; // a new name for a drive
         // A short window scrolls the form; the buttons below it stay in view
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Window, Margin = Padding.Empty };
         scroll.Controls.Add(form);
@@ -1011,14 +1031,14 @@ public class RipSessionControl : UserControl, ITabSession
         if (title.Length == 0)
         {
             MessageBox.Show(this, "Enter a title first.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            _title.Focus();
+            FocusIn(_title);
             return;
         }
         var year = _year.Text.Trim();
         if (year.Length > 0 && !MovieFolder.IsYear(year))
         {
             MessageBox.Show(this, "The year needs four digits, like 2011, or leave it empty.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            _year.Focus();
+            FocusIn(_year);
             return;
         }
         if (!_series.Checked && year.Length == 0 && _config.AskForYear && MovieFolder.YearInTitle(title).Length == 0 && !HasFolderFromEarlierDisc(title))
@@ -1064,7 +1084,7 @@ public class RipSessionControl : UserControl, ITabSession
             {
                 MessageBox.Show(this, "The title has nothing that can be used as a folder name. Type the title in words.",
                     "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                _title.Focus();
+                FocusIn(_title);
                 return;
             }
             var answer = MessageBox.Show(this,
@@ -1072,7 +1092,7 @@ public class RipSessionControl : UserControl, ITabSession
                 "RipDisc - clean the title", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
             if (answer != DialogResult.Yes)
             {
-                _title.Focus();
+                FocusIn(_title);
                 return;
             }
             _title.Text = cleaned;
@@ -1316,6 +1336,16 @@ public class RipSessionControl : UserControl, ITabSession
     private const string PlexChoice = "Plex (Film.mp4, Other folder)";
 
     private string PickedStyle => Equals(_libraryStyle.SelectedItem, PlexChoice) ? LibraryNaming.Plex : LibraryNaming.Jellyfin;
+
+    private Card? _titleCard;
+
+    // A box that has to be filled in is opened first
+    private void FocusIn(Control control)
+    {
+        if (_titleCard != null)
+            _titleCard.Open = true;
+        control.Focus();
+    }
 
     private EncodeQuality PickedQuality => _quality.SelectedItem as EncodeQuality ?? EncodeQuality.Standard;
 

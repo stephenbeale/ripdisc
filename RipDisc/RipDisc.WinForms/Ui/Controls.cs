@@ -6,6 +6,48 @@ namespace RipDisc.WinForms.Ui;
 /// <summary>A white rounded box with a heading, holding rows of fields one under another.</summary>
 internal sealed class Card : TableLayoutPanel
 {
+    private readonly CardHeader? _header;
+    private readonly TableLayoutPanel? _body;
+
+    /// <summary>The user opened or closed the box.</summary>
+    public event EventHandler? Toggled;
+
+    /// <summary>A box that can be closed to its heading, which then says what is in it.</summary>
+    public Card(string heading, Func<string> summary) : this()
+    {
+        _header = new CardHeader(heading, summary) { Anchor = AnchorStyles.Left | AnchorStyles.Right };
+        Add(_header);
+        var body = new TableLayoutPanel
+        {
+            ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Theme.Card,
+            Margin = Padding.Empty, Anchor = AnchorStyles.Left | AnchorStyles.Right
+        };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        Add(body);
+        _body = body;
+        _header.Click += (_, _) =>
+        {
+            Open = !Open;
+            Toggled?.Invoke(this, EventArgs.Empty);
+        };
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Open
+    {
+        get => _header?.Open ?? true;
+        set
+        {
+            if (_header == null || _body == null || _header.Open == value)
+                return;
+            _header.Open = value;
+            _body.Visible = value;
+        }
+    }
+
+    /// <summary>Something the heading may mention has changed.</summary>
+    public void RefreshSummary() => _header?.RefreshSummary();
+
     public Card(string? heading = null)
     {
         SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
@@ -22,6 +64,12 @@ internal sealed class Card : TableLayoutPanel
 
     public T Add<T>(T control) where T : Control
     {
+        if (_body != null)
+        {
+            _body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _body.Controls.Add(control, 0, _body.RowCount++);
+            return control;
+        }
         RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(control, 0, RowCount++);
         return control;
@@ -50,6 +98,76 @@ internal sealed class Card : TableLayoutPanel
         using var pen = new Pen(Theme.Border);
         e.Graphics.FillPath(fill, path);
         e.Graphics.DrawPath(pen, path);
+    }
+}
+
+/// <summary>The heading of a box that opens and closes: click it, or press Space or Enter.</summary>
+internal sealed class CardHeader : Button
+{
+    private readonly Func<string> _summary;
+    private bool _open = true, _hover;
+
+    public CardHeader(string heading, Func<string> summary)
+    {
+        _summary = summary;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Text = heading;
+        Font = Theme.Heading;
+        UseMnemonic = false;
+        Cursor = Cursors.Hand;
+        AutoSize = true;
+        Margin = new Padding(0, 0, 0, 2);
+        RefreshSummary();
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Open
+    {
+        get => _open;
+        set
+        {
+            _open = value;
+            RefreshSummary();
+        }
+    }
+
+    public void RefreshSummary()
+    {
+        AccessibleName = _open ? $"{Text}, open" : $"{Text}, closed: {_summary()}";
+        Invalidate();
+    }
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        var text = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPadding);
+        return new Size(text.Width + LogicalToDeviceUnits(30), text.Height + LogicalToDeviceUnits(4));
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.Card);
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
+        var arrow = LogicalToDeviceUnits(24);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width - arrow, Height), Theme.Ink, flags);
+        if (!_open)
+        {
+            var left = TextRenderer.MeasureText(g, Text, Font, Size.Empty, flags).Width + LogicalToDeviceUnits(12);
+            TextRenderer.DrawText(g, _summary(), Theme.Small, new Rectangle(left, LogicalToDeviceUnits(1), Math.Max(0, Width - arrow - left), Height), Theme.Muted, flags | TextFormatFlags.EndEllipsis);
+        }
+
+        // Down when open, right when closed
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float s = LogicalToDeviceUnits(4), x = Width - LogicalToDeviceUnits(10), y = Height / 2f;
+        using var pen = new Pen(_hover ? Theme.Ink : Theme.Muted, LogicalToDeviceUnits(2)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(pen, _open
+            ? new[] { new PointF(x - s, y - s / 2), new PointF(x, y + s / 2), new PointF(x + s, y - s / 2) }
+            : new[] { new PointF(x - s / 2, y - s), new PointF(x + s / 2, y), new PointF(x - s / 2, y + s) });
+        if (Focused && ShowFocusCues)
+            ControlPaint.DrawFocusRectangle(g, ClientRectangle);
     }
 }
 

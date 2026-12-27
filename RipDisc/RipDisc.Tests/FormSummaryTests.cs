@@ -1,0 +1,23 @@
+using RipDisc.Core;
+using Xunit;
+
+namespace RipDisc.Tests;
+
+public class FormSummaryTests
+{
+    [Theory]
+    [InlineData("", "", false, 1, 1, "No title yet")]
+    [InlineData("The Lion King", "1994", false, 1, 1, "The Lion King (1994)")]
+    [InlineData("Dances with Wolves", "", false, 1, 2, "Disc 2, Dances with Wolves")]
+    [InlineData("The World at War", "1973", true, 2, 1, "S2 D1, The World at War (1973)")]
+    [InlineData("The World at War", "", true, null, 3, "D3, The World at War")]
+    public void Title_SaysWhatWillBeRipped(string title, string year, bool series, int? season, int disc, string expected) =>
+        Assert.Equal(expected, FormSummary.Title(title, year, series, season, disc));
+
+    [Fact]
+    public void SaveTo_NamesThePlaceAndTheChoices()
+    {
+        Assert.Equal("Elements (F:), Standard, Jellyfin", FormSummary.SaveTo("Elements (F:)", false, EncodeQuality.Standard, false, false));
+        Assert.Equal("No drive picked, High, Blu-ray, encode later, Plex", FormSummary.SaveTo("", true, EncodeQuality.High, true, true));
+    }
+}
