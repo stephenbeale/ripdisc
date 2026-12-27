@@ -13,6 +13,12 @@ public static class LibraryNaming
     public const string Jellyfin = "jellyfin";
     public const string Plex = "plex";
 
+    public static bool IsPlex(string style) => string.Equals(style, Plex, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The style picked for this rip, else the config's default.</summary>
+    public static bool IsPlex(RipOptions options, RipConfig config) =>
+        string.IsNullOrEmpty(options.LibraryStyle) ? config.PlexStyle : IsPlex(options.LibraryStyle);
+
     public static string ExtrasFolder(bool plex) => plex ? "Other" : "extras";
 
     public static string FeatureSuffix(bool plex, bool bluray) =>

@@ -13,6 +13,9 @@ public class QueueEntry
     public string OutputDrive { get; set; } = "E:";
     public string MakeMkvOutputDir { get; set; } = string.Empty;
     public bool Bluray { get; set; }
+
+    /// <summary>The style picked for the rip; null in jobs queued without one (the config's is used).</summary>
+    public string? LibraryStyle { get; set; }
     public DateTime QueuedAt { get; set; }
 }
 

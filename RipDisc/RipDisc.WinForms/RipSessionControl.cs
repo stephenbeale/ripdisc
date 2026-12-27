@@ -32,8 +32,9 @@ public class RipSessionControl : UserControl, ITabSession
     private readonly CheckBox _bluray = new() { Text = "This is a Blu-ray", AutoSize = true };
 
     // Read when the rip ends, so it stays enabled and can be changed while one runs
-    // Film file naming for the media server; saved to ripdisc-config.json (the scripts read it too)
+    // Film file naming for this tab's rips; "Make default" saves it to ripdisc-config.json
     private readonly ComboBox _libraryStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
+    private readonly LinkLabel _makeDefaultStyle = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
     private readonly CheckBox _openWhenDone = new() { Text = "Open the finished files without asking", AutoSize = true };
 
     // Series only: name the episodes with rename-series.ps1, after a rip or for a folder ripped before
@@ -103,6 +104,8 @@ public class RipSessionControl : UserControl, ITabSession
     private string? _suggestedDisc;
     // Year taken from a lookup: dropped when the title is edited afterwards, a typed year is kept
     private string? _lookedUpYear;
+    // TV series was ticked by a picked suggestion, so picking a film instead unticks it
+    private bool _seriesFromSuggestion;
     private bool _refreshingDrives;
     private bool _refreshAgain;
     private bool _suppressDriveChanged;
@@ -157,8 +160,10 @@ public class RipSessionControl : UserControl, ITabSession
         _offerNames.Checked = saved.OfferEpisodeNames;
         _libraryStyle.Items.AddRange(new object[] { JellyfinChoice, PlexChoice });
         _libraryStyle.SelectedItem = _config.PlexStyle ? PlexChoice : JellyfinChoice;
-        _tips.SetToolTip(_libraryStyle, "How a film's files are named. Plex does not recognise \"extras\" or \"-Feature\"; Jellyfin reads Plex's \"Other\" folder too. Series are named the same either way.");
-        _libraryStyle.SelectionChangeCommitted += (_, _) => ChangeLibraryStyle();
+        _tips.SetToolTip(_libraryStyle, "How a film's files are named. Plex does not recognise \"extras\" or \"-Feature\"; Jellyfin reads Plex's \"Other\" folder too. Series are named the same either way. A pick is for this tab; \"Make default\" keeps it for new tabs.");
+        _libraryStyle.SelectedIndexChanged += (_, _) => { UpdateMakeDefaultStyle(); _previewTimer.Start(); };
+        _makeDefaultStyle.LinkClicked += (_, _) => MakeStyleDefault();
+        UpdateMakeDefaultStyle();
         // Typing waits 0.3 s, so the output drive (maybe asleep) is not asked on every key
         _previewTimer.Tick += async (_, _) => { _previewTimer.Stop(); await UpdatePreviewAsync(); };
         foreach (var box in new Control[] { _title, _year })
@@ -179,7 +184,7 @@ public class RipSessionControl : UserControl, ITabSession
         _renameNow.Click += (_, _) => PickFolderToRename();
         _tips.SetToolTip(_renameNow, "Name the episodes of a series, season or disc folder that is already ripped");
         _saveDefaults.Click += (_, _) => SaveDefaults();
-        _tips.SetToolTip(_saveDefaults, "Start new tabs with this disc drive, output drive and queue choice");
+        _tips.SetToolTip(_saveDefaults, "Start new tabs with this disc drive, output drive, file naming and queue choice");
         _tips.SetToolTip(_openWhenDone, "Off: asks Yes or No when the rip has finished");
         _openLogs.Click += (_, _) => OpenFolder(_config.LogDirectory);
 
@@ -216,6 +221,7 @@ public class RipSessionControl : UserControl, ITabSession
         fresh.DefaultInputDrive = _config.DefaultInputDrive;
         fresh.DefaultOutputDrive = _config.DefaultOutputDrive;
         _config = fresh;
+        UpdateMakeDefaultStyle();
         CheckTools();
         _previewTimer.Start();
     }
@@ -224,9 +230,13 @@ public class RipSessionControl : UserControl, ITabSession
     {
         _makeDefaultOutput.Font = Theme.Small;
         _makeDefaultOutput.LinkColor = Theme.Link;
+        _makeDefaultStyle.Font = Theme.Small;
+        _makeDefaultStyle.LinkColor = Theme.Link;
         _suggested.DropDownWidth = 640;
         _progressText.Font = Theme.Strong;
         _useSuggestion.Click += (_, _) => UseSuggestion();
+        // Only a pick by the user: the list also selects a match by itself when a search ends
+        _suggested.SelectionChangeCommitted += (_, _) => UseSuggestion();
         _suggested.SelectedIndexChanged += (_, _) => _useSuggestion.Enabled = _suggested.SelectedItem is TitleCandidate && _cancellation == null;
         _tips.SetToolTip(_useSuggestion, "Put the suggested title and year in the boxes below, where you can change them");
         ShowSuggestionText("(fills in when a disc is read)");
@@ -252,7 +262,10 @@ public class RipSessionControl : UserControl, ITabSession
         var place = output.Add(new Row((_outputDrive, true), (_pickFolder, false)));
         place.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         place.Margin = new Padding(0, 0, 0, 4);
-        output.AddField("File names for", _libraryStyle);
+        output.Add(new Row((Card.Caption("File names for"), false), (_makeDefaultStyle, false)));
+        var style = output.Add(_libraryStyle);
+        style.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        style.Margin = new Padding(0, 0, 0, 4);
         foreach (var box in new[] { _bluray, _queue, _openWhenDone })
         {
             box.Margin = new Padding(0, 5, 0, 0);
@@ -690,8 +703,10 @@ public class RipSessionControl : UserControl, ITabSession
         _title.Text = FolderName.Clean(pick.Title);
         _year.Text = _lookedUpYear = pick.Year;
         TitlePicked();
-        if (pick.IsSeries)
-            _series.Checked = true;
+        if (pick.IsSeries && !_series.Checked)
+            _series.Checked = _seriesFromSuggestion = true;
+        else if (!pick.IsSeries && _seriesFromSuggestion)
+            _series.Checked = _seriesFromSuggestion = false;
         _statusLabel.Text = $"Title set to {pick.Title}{(pick.Year.Length > 0 ? $" ({pick.Year})" : "")}{(pick.IsSeries ? " - TV series ticked, check the season" : "")}";
     }
 
@@ -761,9 +776,28 @@ public class RipSessionControl : UserControl, ITabSession
         }
         if (_drive.SelectedItem is DriveItem { Busy: true } busy)
         {
-            MessageBox.Show(this, $"{busy.Letter} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
-                "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
+            // The list may be old: look again before saying no
+            var titleBefore = _title.Text;
+            _start.Enabled = false;
+            try { await RefreshOpticalDrivesAsync(); }
+            finally { _start.Enabled = !IsRunning; }
+            if (IsDisposed || IsRunning)
+                return;
+            if (_drive.Items.Cast<DriveItem>().Any(d => d.Letter == busy.Letter && !d.Busy))
+            {
+                // Never start with a title the user has not seen
+                if (_title.Text != titleBefore || (_drive.SelectedItem as DriveItem)?.Letter != busy.Letter)
+                {
+                    _statusLabel.Text = $"{busy.Letter} is free now - check the title, then press Start rip again.";
+                    return;
+                }
+            }
+            else
+            {
+                MessageBox.Show(this, $"{busy.Letter} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
+                    "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
         }
         // Check again: a rip may have started in another window since the list was read
         if (_drive.SelectedItem is DriveItem selectedDrive)
@@ -863,6 +897,7 @@ public class RipSessionControl : UserControl, ITabSession
             OutputDrive = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
             Queue = _queue.Checked,
             Bluray = _bluray.Checked,
+            LibraryStyle = PickedStyle,
             OpenFolderWhenDone = false // done here instead, see ShowFinishedFolders
         };
 
@@ -910,7 +945,8 @@ public class RipSessionControl : UserControl, ITabSession
             Disc = (int)_disc.Value,
             OutputDrive = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
             Queue = _queue.Checked,
-            Bluray = _bluray.Checked
+            Bluray = _bluray.Checked,
+            LibraryStyle = PickedStyle
         };
         var preview = await Task.Run(() => OutputPreview.Build(options, _config));
         if (IsDisposed || request != _previewRequest)
@@ -922,23 +958,26 @@ public class RipSessionControl : UserControl, ITabSession
     private const string JellyfinChoice = "Jellyfin (Film-Feature.mp4, extras folder)";
     private const string PlexChoice = "Plex (Film.mp4, Other folder)";
 
-    private void ChangeLibraryStyle()
+    private string PickedStyle => Equals(_libraryStyle.SelectedItem, PlexChoice) ? LibraryNaming.Plex : LibraryNaming.Jellyfin;
+
+    // "Make default" beside the file naming, or "(default)" when it already is
+    private void UpdateMakeDefaultStyle() =>
+        ShowDefaultLink(_makeDefaultStyle, LibraryNaming.IsPlex(PickedStyle) == _config.PlexStyle);
+
+    private void MakeStyleDefault()
     {
-        var style = Equals(_libraryStyle.SelectedItem, PlexChoice) ? LibraryNaming.Plex : LibraryNaming.Jellyfin;
-        if (style == (_config.PlexStyle ? LibraryNaming.Plex : LibraryNaming.Jellyfin))
-            return;
-        var saved = _config.SaveLibraryStyle(style);
-        _statusLabel.Text = saved
-            ? $"Library style {(style == LibraryNaming.Plex ? "Plex" : "Jellyfin")} saved to {RipConfig.FileName} (rip-disc.ps1 uses it too). Files already ripped keep their names."
-            : $"Library style {(style == LibraryNaming.Plex ? "Plex" : "Jellyfin")} used in this tab only - {RipConfig.FileName} could not be saved.";
-        _previewTimer.Start();
+        var name = LibraryNaming.IsPlex(PickedStyle) ? "Plex" : "Jellyfin";
+        _statusLabel.Text = _config.SaveLibraryStyle(PickedStyle)
+            ? $"New tabs start with {name} file names. Files already ripped keep their names."
+            : $"{RipConfig.FileName} could not be saved. {name} file names are used in this tab only.";
+        UpdateMakeDefaultStyle();
     }
 
     private void SaveDefaults()
     {
         var disc = (_drive.SelectedItem as DriveItem)?.Letter;
         var output = (_outputDrive.SelectedItem as DriveItem)?.Letter;
-        var text = $"New tabs will start with:{Environment.NewLine}{Environment.NewLine}Disc drive: {disc ?? "(none)"}{Environment.NewLine}Save to: {output ?? "(none)"}{Environment.NewLine}Queue the encode: {(_queue.Checked ? "on" : "off")}{Environment.NewLine}{Environment.NewLine}Save these? rip-disc.ps1 keeps its own defaults.";
+        var text = $"New tabs will start with:{Environment.NewLine}{Environment.NewLine}Disc drive: {disc ?? "(none)"}{Environment.NewLine}Save to: {output ?? "(none)"}{Environment.NewLine}File names for: {_libraryStyle.SelectedItem}{Environment.NewLine}Queue the encode: {(_queue.Checked ? "on" : "off")}{Environment.NewLine}{Environment.NewLine}Save these? rip-disc.ps1 keeps its own defaults.";
         if (MessageBox.Show(this, text, "RipDisc - defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         StoreDefaults(s =>
@@ -950,6 +989,9 @@ public class RipSessionControl : UserControl, ITabSession
         _config.DefaultInputDrive = disc ?? _config.DefaultInputDrive;
         _config.DefaultOutputDrive = output ?? _config.DefaultOutputDrive;
         UpdateMakeDefaultOutput();
+        // Only when it changes: this one lives in the config file, not with the app's own defaults
+        if (LibraryNaming.IsPlex(PickedStyle) != _config.PlexStyle)
+            MakeStyleDefault();
     }
 
     /// <summary>A rip to a drive that is not the default: offers to make it so, once per drive.</summary>
@@ -1062,6 +1104,8 @@ public class RipSessionControl : UserControl, ITabSession
         if (result == RipResult.Failed)
             System.Media.SystemSounds.Exclamation.Play();
         CaptionChanged?.Invoke(this, EventArgs.Empty);
+        // A disc change during the rip marked this tab's own drive as busy; it is not any more
+        _ = RefreshOpticalDrivesAsync();
 
         // After Cancel the tab or window may be closing: leave it alone, the log names the folder
         if (token.IsCancellationRequested || result == RipResult.Cancelled)
@@ -1150,7 +1194,7 @@ public class RipSessionControl : UserControl, ITabSession
         _processQueue.Enabled = !running;
         _cancel.Enabled = running;
         _year.Enabled = !running && !_series.Checked;
-        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _queue, _bluray, _suggested, _renameNow })
+        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _libraryStyle, _queue, _bluray, _suggested, _renameNow })
             c.Enabled = !running;
         _useSuggestion.Enabled = !running && _suggested.SelectedItem is TitleCandidate;
         _season.Enabled = !running && _series.Checked;
@@ -1203,9 +1247,14 @@ public class RipSessionControl : UserControl, ITabSession
     {
         var picked = (_outputDrive.SelectedItem as DriveItem)?.Letter;
         var isDefault = picked != null && string.Equals(picked, SafeOutput(_config.DefaultOutputDrive), StringComparison.OrdinalIgnoreCase);
-        _makeDefaultOutput.Text = isDefault ? "(default)" : "Make default";
-        _makeDefaultOutput.LinkArea = isDefault ? new LinkArea(0, 0) : new LinkArea(0, _makeDefaultOutput.Text.Length);
+        ShowDefaultLink(_makeDefaultOutput, isDefault);
         _makeDefaultOutput.Visible = picked != null;
+    }
+
+    private static void ShowDefaultLink(LinkLabel link, bool isDefault)
+    {
+        link.Text = isDefault ? "(default)" : "Make default";
+        link.LinkArea = isDefault ? new LinkArea(0, 0) : new LinkArea(0, link.Text.Length);
     }
 
     private void MakeOutputDriveDefault()

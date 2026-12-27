@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Drive No Longer Stuck on "Busy" After a Cancel
+
+### Fixed
+- After a rip ended or was cancelled, its own tab could go on saying the drive was "busy - another rip is using it". This happened when a disc went in or out of any drive during the rip. The tab now reads the drives again when its rip ends, and "Start rip" looks again before it refuses a drive.
+
+## 2026-12-27 - Windows App: Picking a Suggestion Fills the Boxes
+
+### Changed
+- Picking a title in "Suggested" fills the name and year at once, with no need to press "Use". "Use" is still there for the match that is already selected when a search ends, or to put a title back after editing it.
+- Picking a film after a TV series unticks "TV series" when the earlier pick had ticked it.
+
+## 2026-12-27 - Windows App: Make Default for Jellyfin or Plex Names
+
+### Added
+- "Make default" beside "File names for", as the output drive has. "Save as defaults" includes the file naming too.
+
+### Changed
+- Picking Jellyfin or Plex now applies to that tab only. It used to change the default at once.
+- A queued rip keeps the naming picked for it, whichever tab processes the queue.
+
+### Fixed
+- The naming could be changed during a rip, which could mix the two styles in one folder. It is now locked while a rip runs.
+
 ## 2026-12-27 - Windows App: Tidier "Where the files go"
 
 ### Changed

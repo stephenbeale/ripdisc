@@ -75,6 +75,38 @@ public class LibraryNamingTests
         Assert.Equal(@"F:\Bluray\Little Big Man (1970)\extras", RipPaths.Create(options, new RipConfig()).ExtrasDir);
     }
 
+    [Theory]
+    [InlineData("jellyfin", "plex", true)]
+    [InlineData("plex", "jellyfin", false)]
+    [InlineData("plex", "", true)]
+    [InlineData("jellyfin", "", false)]
+    public void PickedStyle_WinsOverTheDefault(string configured, string picked, bool plex)
+    {
+        var config = new RipConfig { TempRoot = @"C:\Video", LibraryStyle = configured };
+        var options = new RipOptions { Title = "Little Big Man", Year = "1970", OutputDrive = "F:", LibraryStyle = picked };
+        var text = OutputPreviewTests.Text(OutputPreview.Build(options, config, _ => false));
+        Assert.Equal(plex, !text.Contains("-Feature"));
+        Assert.EndsWith(plex ? "Other" : "extras", RipPaths.Create(options, config).ExtrasDir);
+        Assert.Equal(configured, config.LibraryStyle);
+    }
+
+    [Fact]
+    public void SaveLibraryStyle_NotWritable_KeepsTheDefault()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ripdisc-style-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, RipConfig.FileName);
+            File.WriteAllText(path, "{ }");
+            var config = RipConfig.Load(path);
+            File.WriteAllText(path, "not json");
+            Assert.False(config.SaveLibraryStyle("plex"));
+            Assert.False(config.PlexStyle);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     [Fact]
     public void SaveLibraryStyle_KeepsOtherKeys()
     {
