@@ -47,7 +47,7 @@ public class RipSessionControl : UserControl, ITabSession
     private readonly FlatButton _fromDisc = new() { Text = "From disc", AutoSize = true };
     private readonly ToolTip _tips = new();
     // Where the files will go, redrawn as the form changes (OutputPreview)
-    private readonly Label _preview = new() { AutoSize = true, Font = Theme.MonoSmall, ForeColor = Theme.Ink, Margin = Padding.Empty, UseMnemonic = false };
+    private readonly OutputPreviewView _preview = new();
     private readonly System.Windows.Forms.Timer _previewTimer = new() { Interval = 300 };
     private int _previewRequest;
 
@@ -300,7 +300,7 @@ public class RipSessionControl : UserControl, ITabSession
         _setup.Add(new Row((getMakeMkv, false), (getHandBrake, false), (settings, false), (recheck, false)));
 
         var preview = new Card("Where the files go") { Dock = DockStyle.Fill };
-        preview.Add(_preview);
+        preview.Add(_preview).Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _progressPanel.Add(_progressText);
         _progressPanel.Add(_progressBar);
 
@@ -317,7 +317,7 @@ public class RipSessionControl : UserControl, ITabSession
         right.SizeChanged += (_, _) =>
         {
             var width = Math.Max(100, right.ClientSize.Width - LogicalToDeviceUnits(32));
-            _preview.MaximumSize = _progressText.MaximumSize = _setupText.MaximumSize = new Size(width, 0);
+            _progressText.MaximumSize = _setupText.MaximumSize = new Size(width, 0);
         };
 
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(12, 12, 12, 6), BackColor = Theme.Window };
@@ -912,10 +912,11 @@ public class RipSessionControl : UserControl, ITabSession
             Queue = _queue.Checked,
             Bluray = _bluray.Checked
         };
-        var lines = await Task.Run(() => OutputPreview.Build(options, _config));
+        var preview = await Task.Run(() => OutputPreview.Build(options, _config));
         if (IsDisposed || request != _previewRequest)
             return;
-        _preview.Text = string.Join(Environment.NewLine, lines);
+        _preview.Display(preview);
+        _preview.SetTip(_tips, preview.Working);
     }
 
     private const string JellyfinChoice = "Jellyfin (Film-Feature.mp4, extras folder)";

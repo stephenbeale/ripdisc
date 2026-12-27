@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Tidier "Where the files go"
+
+### Changed
+- The panel shows the folder, whether it is new, and one line each for the film and the extras (or the episodes). The tree drawing and the notes beside it are gone. The temporary folder is in the tooltip.
+
 ## 2026-12-27 - Windows App: Save to a Folder
 
 ### Added

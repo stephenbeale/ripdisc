@@ -7,17 +7,20 @@ public class OutputPreviewTests
     private static readonly RipConfig Config = new() { TempRoot = @"C:\Video", DefaultOutputDrive = "F:" };
 
     private static string Preview(RipOptions options, bool exists = false) =>
-        string.Join("\n", OutputPreview.Build(options, Config, _ => exists));
+        Text(OutputPreview.Build(options, Config, _ => exists));
+
+    internal static string Text(OutputPreview p) =>
+        string.Join("\n", new[] { p.Message, p.Folder, p.FolderExists ? "exists" : "new", p.Working }.Concat(p.Files.Select(f => $"{f.What}: {f.Name}")));
 
     [Fact]
     public void BlurayFilm_WithYear()
     {
         var text = Preview(new RipOptions { Title = "Little Big Man", Year = "1970", Bluray = true, OutputDrive = "F:" });
-        Assert.Contains(@"F:\Bluray\Little Big Man (1970)\", text);
-        Assert.Contains("Little Big Man (1970)-Feature-BluRay.mp4", text);
-        Assert.Contains("extras\\", text);
-        Assert.Contains("new folder", text);
-        Assert.Contains(@"C:\Video\Little Big Man\ (removed after encoding)", text);
+        Assert.Contains(@"F:\Bluray\Little Big Man (1970)", text);
+        Assert.Contains("Film: Little Big Man (1970)-Feature-BluRay.mp4", text);
+        Assert.Contains("Extras: extras\\Little Big Man (1970)-Extra01.mp4", text);
+        Assert.Contains("new", text);
+        Assert.Contains(@"C:\Video\Little Big Man (removed after encoding)", text);
     }
 
     [Fact]
@@ -25,7 +28,7 @@ public class OutputPreviewTests
     {
         var text = Preview(new RipOptions { Title = "Heat", Year = "1995", Disc = 2, OutputDrive = "F:" }, exists: true);
         Assert.Contains("Heat (1995)-Extra01.mp4", text);
-        Assert.Contains("already there", text);
+        Assert.Contains("exists", text);
         Assert.DoesNotContain("-Feature.mp4", text);
     }
 
@@ -33,7 +36,7 @@ public class OutputPreviewTests
     public void Series_SeasonFolder()
     {
         var text = Preview(new RipOptions { Title = "Extras", Series = true, Season = 2, OutputDrive = "F:", Queue = true });
-        Assert.Contains(@"F:\Series\Extras\Season 2\Disc1\", text);
+        Assert.Contains(@"F:\Series\Extras\Season 2\Disc1", text);
         Assert.Contains("Extras-title_t00.mp4", text);
         Assert.Contains("Process queue", text);
     }
@@ -64,7 +67,7 @@ public class LibraryNamingTests
     {
         var config = new RipConfig { TempRoot = @"C:\Video", LibraryStyle = "plex" };
         var options = new RipOptions { Title = "Little Big Man", Year = "1970", Bluray = true, OutputDrive = "F:" };
-        var text = string.Join("\n", OutputPreview.Build(options, config, _ => false));
+        var text = OutputPreviewTests.Text(OutputPreview.Build(options, config, _ => false));
         Assert.Contains("Little Big Man (1970) - BluRay.mp4", text);
         Assert.Contains("Other\\", text);
         Assert.DoesNotContain("Feature", text);
