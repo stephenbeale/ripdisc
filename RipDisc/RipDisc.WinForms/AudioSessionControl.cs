@@ -62,6 +62,14 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
 
     public string TabName { get; set; } = "a Music tab";
     public bool IsRunning => _process != null;
+    public double? Progress { get; private set; }
+    public bool Failed { get; private set; }
+    public event EventHandler<string>? LogRequested;
+    // Shown when the CD is done, until the next one starts
+    private readonly FinishedCard _finished = new() { Dock = DockStyle.Fill, Visible = false };
+    private MusicOutcome _outcome = new();
+    private long _started;
+    private bool _queueing; // only adding an album to the queue: nothing to sum up
     public Button StartButton => _start;
     public string Caption => _caption;
     public string Status => _statusLabel.Text ?? "";
@@ -212,13 +220,21 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         body.Controls.Add(left, 0, 0);
-        var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty, BackColor = Theme.Window };
+        var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty, BackColor = Theme.Window };
         right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         right.Controls.Add(_setup, 0, 0);
-        right.Controls.Add(_log, 0, 1);
-        right.SizeChanged += (_, _) => _setup.FitTo(right.ClientSize.Width - LogicalToDeviceUnits(32));
+        right.Controls.Add(_finished, 0, 1);
+        right.Controls.Add(_log, 0, 2);
+        right.SizeChanged += (_, _) =>
+        {
+            _setup.FitTo(right.ClientSize.Width - LogicalToDeviceUnits(32));
+            _finished.FitTo(right.ClientSize.Width - LogicalToDeviceUnits(32));
+        };
+        _finished.OpenFolders += OpenFolder;
+        _finished.ShowLog += log => LogRequested?.Invoke(this, log);
         body.Controls.Add(right, 1, 0);
 
         var status = new StatusStrip { BackColor = Theme.Window, SizingGrip = false, RenderMode = ToolStripRenderMode.System };
@@ -313,7 +329,13 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             AppendLog($"Could not start ripaudio: {ex.Message}", MessageKind.Error);
             return;
         }
-        _stopping = false;
+        _stopping = Failed = false;
+        Progress = null;
+        LogLocation = null;
+        _outcome = new MusicOutcome();
+        _started = Environment.TickCount64;
+        _queueing = options.Queue;
+        _finished.Visible = false;
         SetCaption($"\u266A {(options.Queue ? "queue" : AlbumOrDrive)} ripping");
         _statusLabel.Text = options.Queue ? "Adding to the queue..." : $"Ripping the CD in {options.Drive}...";
         SetRunning(true);
@@ -331,13 +353,20 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             : text.Contains("(answered automatically)", StringComparison.Ordinal) ? MessageKind.Detail
             : MessageKind.Info;
         AppendLog(text, colour);
+        _outcome.Read(text);
         if (System.Text.RegularExpressions.Regex.Match(text, @"(?i)log file:\s*([a-z]:\\.+\.log)") is { Success: true } log)
             LogLocation = log.Groups[1].Value;
         if (text.TrimStart().StartsWith("[STEP", StringComparison.Ordinal))
             _statusLabel.Text = text.Trim();
         var track = System.Text.RegularExpressions.Regex.Match(text, @"(?i)track\s+(\d+)\s*(?:/|of)\s*(\d+)");
         if (track.Success)
+        {
             _statusLabel.Text = $"Ripping track {track.Groups[1].Value} of {track.Groups[2].Value}";
+            // The tracks before this one are done
+            if (int.TryParse(track.Groups[1].Value, out var number) && int.TryParse(track.Groups[2].Value, out var of) && number >= 1 && number <= of)
+                Progress = Math.Max(Progress ?? 0, (number - 1) * 100.0 / of);
+            CaptionChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void OnExited()
@@ -356,6 +385,11 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             : code == 3 ? ("\u2717", "Stopped: ripaudio needed an answer it could not guess (see above).", MessageKind.Error)
             : ("\u2717", $"ripaudio ended with an error (exit code {code}). See above.", MessageKind.Error);
         AppendLog(text, colour);
+        Progress = null;
+        Failed = !_stopping && code != 0;
+        if (!_stopping && !_queueing)
+            _finished.Show(Failed ? new RipSummary { Problem = text } : _outcome.Summary, CdName, TimeSpan.FromMilliseconds(Environment.TickCount64 - _started),
+                Failed, _outcome.Folder is { } made ? new[] { made } : Array.Empty<string>(), LogLocation);
         _statusLabel.Text = text;
         SetCaption($"{mark} \u266A {AlbumOrDrive}");
         SetRunning(false);
@@ -372,6 +406,16 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         try { p.Kill(entireProcessTree: true); }
         catch (InvalidOperationException) { }
         catch (System.ComponentModel.Win32Exception ex) { AppendLog($"Could not stop it: {ex.Message}", MessageKind.Error); }
+    }
+
+    // Without a typed album, the folder ripaudio made has the name it found
+    private string CdName => _album.Text.Trim() is { Length: > 0 } album ? album
+        : Path.GetFileName(_outcome.Folder?.TrimEnd('\\')) is { Length: > 0 } found ? found : "The music CD";
+
+    private void OpenFolder(string folder)
+    {
+        try { using var _ = Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true }); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { AppendLog($"Could not open {folder}: {ex.Message}", MessageKind.Error); }
     }
 
     private void OpenProcessQueueWindow()

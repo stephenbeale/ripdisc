@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: When a Rip Ends
+
+### Added
+- A box says how the last rip went: the number of files this rip made, their size and the time it took, titles that could not be saved, or why it failed. It has "Open folder" and "Show log", and stays until the next rip or "Hide". Music CDs and queue runs get it too. The "Open the finished files now?" question shows the same figures.
+- The taskbar button shows the progress of all running rips together, and turns red when one fails while you are in another program, until you come back to RipDisc.
+
+### Changed
+- One place for logs: "Logs" at the top of the window. The "Open logs" button beneath Start rip is gone ("Show in folder" in the Logs window opens the folder).
+
 ## Unreleased - Episodes' Own Names
 
 ### Added

@@ -26,6 +26,9 @@ public class QueueProcessor
         _createPipeline = createPipeline;
     }
 
+    /// <summary>All the jobs of this run together.</summary>
+    public RipSummary Summary { get; private set; } = new();
+
     public RipResult ProcessAll(CancellationToken cancellationToken = default)
     {
         _ui.SetStatus("RipDisc - Processing Queue");
@@ -87,6 +90,7 @@ public class QueueProcessor
                 pipeline.SetFinalOutputDir(entry.FinalOutputDir);
 
             var result = pipeline.RunFromQueue(cancellationToken);
+            Summary = Summary.Plus(pipeline.Summary.Problem is { } why ? pipeline.Summary with { Problem = $"{entry.Title}: {why}" } : pipeline.Summary);
             if (pipeline.FolderToOpen is { } folder && !_foldersToOpen.Contains(folder, StringComparer.OrdinalIgnoreCase))
                 _foldersToOpen.Add(folder);
 

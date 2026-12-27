@@ -55,7 +55,6 @@ public class RipSessionControl : UserControl, ITabSession
     private readonly FlatButton _start = new() { Text = "Start rip", Primary = true, Font = Theme.Heading, MinimumSize = new Size(0, 40) };
     private readonly FlatButton _cancel = new() { Text = "Cancel", MinimumSize = new Size(84, 40), Enabled = false };
     private readonly FlatButton _processQueue = new() { Text = "Process queue" };
-    private readonly FlatButton _openLogs = new() { Text = "Open logs" };
     private readonly FlatButton _saveDefaults = new() { Text = "Save as defaults" };
     private readonly FlatButton _fromDisc = new() { Text = "From disc", AutoSize = true };
     private readonly ToolTip _tips = new();
@@ -73,6 +72,8 @@ public class RipSessionControl : UserControl, ITabSession
     private readonly SlimProgress _progressBar = new() { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 6, 0, 2) };
     private readonly Label _progressText = new() { AutoSize = true, Margin = Padding.Empty, UseMnemonic = false };
     private readonly Card _progressPanel = new() { Dock = DockStyle.Fill, Visible = false };
+    // Takes the progress box's place when the rip has ended, until the next one starts
+    private readonly FinishedCard _finished = new() { Dock = DockStyle.Fill, Visible = false };
     // Shown while MakeMKV or HandBrakeCLI cannot be found
     private readonly SetupCard _setup = new() { Dock = DockStyle.Fill, Margin = Padding.Empty, Visible = false };
     // Not _progressPanel.Visible: that reads false while another tab is in front
@@ -113,6 +114,9 @@ public class RipSessionControl : UserControl, ITabSession
     /// <summary>How this tab is named in messages from other tabs ("tab 2").</summary>
     public string TabName { get; set; } = "another tab";
     public bool IsRunning => _cancellation != null;
+    public double? Progress => IsRunning && _hasProgress ? _overall : null;
+    public bool Failed => _lastResult == RipResult.Failed;
+    public event EventHandler<string>? LogRequested;
     public Button StartButton => _start;
 
     // Title text the app filled in from a disc label; a title the user typed is never replaced
@@ -233,7 +237,6 @@ public class RipSessionControl : UserControl, ITabSession
         _saveDefaults.Click += (_, _) => SaveDefaults();
         _tips.SetToolTip(_saveDefaults, "Start new tabs with this disc drive, output drive, file naming and queue choice");
         _tips.SetToolTip(_openWhenDone, "Off: asks Yes or No when the rip has finished");
-        _openLogs.Click += (_, _) => OpenFolder(_config.LogDirectory);
 
         AppendLog(_config.SourcePath != null
             ? $"Config: {_config.SourcePath}"
@@ -371,7 +374,7 @@ public class RipSessionControl : UserControl, ITabSession
 
         var actions = new Row((_start, true), (_cancel, false)) { Dock = DockStyle.Fill };
         var more = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0) };
-        foreach (var button in new[] { _processQueue, _openLogs, _saveDefaults })
+        foreach (var button in new[] { _processQueue, _saveDefaults })
         {
             button.Font = Theme.Small;
             button.Margin = new Padding(0, 0, 6, 0);
@@ -401,21 +404,25 @@ public class RipSessionControl : UserControl, ITabSession
         _progressPanel.Add(_progressText);
         _progressPanel.Add(_progressBar);
 
-        var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty, BackColor = Theme.Window };
+        var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty, BackColor = Theme.Window };
         right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 4; i++)
             right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         right.Controls.Add(_setup, 0, 0);
         right.Controls.Add(preview, 0, 1);
         right.Controls.Add(_progressPanel, 0, 2);
-        right.Controls.Add(_log, 0, 3);
+        right.Controls.Add(_finished, 0, 3);
+        right.Controls.Add(_log, 0, 4);
+        _finished.OpenFolders += OpenFolder;
+        _finished.ShowLog += log => LogRequested?.Invoke(this, log);
         // Long lines wrap inside their box instead of being cut off
         right.SizeChanged += (_, _) =>
         {
             var width = Math.Max(100, right.ClientSize.Width - LogicalToDeviceUnits(32));
             _progressText.MaximumSize = new Size(width, 0);
             _setup.FitTo(width);
+            _finished.FitTo(width);
         };
 
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(12, 12, 12, 6), BackColor = Theme.Window };
@@ -1172,7 +1179,7 @@ public class RipSessionControl : UserControl, ITabSession
             };
             _logLocation = pipeline.LogFilePath;
             var result = pipeline.Run(token);
-            return (result, pipeline.FolderToOpen is { } folder ? new[] { folder } : Array.Empty<string>());
+            return (result, pipeline.FolderToOpen is { } folder ? new[] { folder } : Array.Empty<string>(), pipeline.Summary);
         });
     }
 
@@ -1529,16 +1536,18 @@ public class RipSessionControl : UserControl, ITabSession
             _logLocation = _config.LogDirectory; // one log per job
             var processor = new QueueProcessor(_config, ui) { OpenFolderWhenDone = false };
             var result = processor.ProcessAll(token);
-            return (result, processor.FoldersToOpen);
+            return (result, processor.FoldersToOpen, processor.Summary);
         });
     }
 
-    private async Task RunAsync(string description, Func<IRipUI, CancellationToken, (RipResult Result, IReadOnlyList<string> Folders)> work)
+    private async Task RunAsync(string description, Func<IRipUI, CancellationToken, (RipResult Result, IReadOnlyList<string> Folders, RipSummary Summary)> work)
     {
         if (_cancellation != null)
             return;
 
         _lastResult = null;
+        _finished.Visible = false;
+        var started = Environment.TickCount64;
         _resting = false;
         _log.Clear();
         ResetProgress();
@@ -1552,14 +1561,16 @@ public class RipSessionControl : UserControl, ITabSession
 
         RipResult result;
         IReadOnlyList<string> folders = Array.Empty<string>();
+        var summary = new RipSummary();
         try
         {
-            (result, folders) = await Task.Run(() => work(ui, token));
+            (result, folders, summary) = await Task.Run(() => work(ui, token));
         }
         catch (Exception ex)
         {
             AppendLog($"Unexpected error: {ex.Message}", MessageKind.Error);
             result = RipResult.Failed;
+            summary = new RipSummary { Problem = ex.Message };
         }
         finally
         {
@@ -1594,7 +1605,12 @@ public class RipSessionControl : UserControl, ITabSession
         // After Cancel the tab or window may be closing: leave it alone, the log names the folder
         if (token.IsCancellationRequested || result == RipResult.Cancelled)
             return;
-        var what = _queueRun ? "The encode queue has finished." : $"\"{_title.Text.Trim()}\" has finished.";
+        var took = TimeSpan.FromMilliseconds(Environment.TickCount64 - started);
+        // Nothing to tell when the queue was empty
+        if (summary.Rips > 0 || summary.Problem != null)
+            _finished.Show(summary, TabRip is var rip ? $"{rip.Title} {rip.Detail}".TrimEnd() : "", took, result == RipResult.Failed, folders, _logLocation);
+        var what = (_queueRun ? "The encode queue has finished." : $"\"{_title.Text.Trim()}\" has finished.")
+            + (summary.Rips > 0 ? $"{Environment.NewLine}{summary.Details(took)}" : "");
         var toName = result == RipResult.Success && _offerNames.Checked
             ? folders.Where(f => SeriesRenamer.IsSeriesFolder(f) && Directory.Exists(f)).ToList() : new List<string>();
         if (toName.Count > 0)
