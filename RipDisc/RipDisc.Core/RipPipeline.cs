@@ -251,6 +251,7 @@ public class RipPipeline
             FinalOutputDir = _separateFolder ? _finalOutputDir : null,
             Bluray = _options.Bluray,
             LibraryStyle = LibraryNaming.IsPlex(_options, _config) ? LibraryNaming.Plex : LibraryNaming.Jellyfin,
+            Quality = EncodeQuality.Of(_options.Quality).Key,
             QueuedAt = DateTime.Now
         });
 
@@ -663,6 +664,7 @@ public class RipPipeline
     {
         _stepTracker.SetCurrentStep(2);
         _lastWorkingDirectory = _finalOutputDir;
+        _logger.Log($"HandBrake preset: {EncodeQuality.Of(_options.Quality).Preset}");
         _logger.Log("STEP 2/4: Starting HandBrake encoding...");
         _ui.Write("\n[STEP 2/4] Starting HandBrake encoding...", MessageKind.Success);
 
@@ -908,7 +910,7 @@ public class RipPipeline
         var mkvName = Path.GetFileName(mkvFile);
 
         var baseArgs = $"-i \"{mkvFile}\" -o \"{outputFile}\" " +
-                      "--preset \"Fast 1080p30\" " +
+                      $"--preset \"{EncodeQuality.Of(_options.Quality).Preset}\" " +
                       "--all-audio ";
         // Blu-ray: only the forced subtitles (foreign-language lines) are burned in. Blu-ray
         // subtitles are pictures, which MP4 cannot hold as tracks: with --all-subtitles HandBrake

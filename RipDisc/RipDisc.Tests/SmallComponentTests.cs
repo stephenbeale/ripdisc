@@ -321,6 +321,32 @@ public class CommandLineParserTests
     }
 }
 
+public class EncodeQualityTests
+{
+    [Theory]
+    [InlineData(null, "Fast 1080p30")] // older settings and queued jobs
+    [InlineData("nonsense", "Fast 1080p30")]
+    [InlineData("HIGH", "HQ 1080p30 Surround")]
+    [InlineData("highest", "Super HQ 1080p30 Surround")]
+    public void Of_GivesHandBrakesPreset(string? key, string preset) => Assert.Equal(preset, EncodeQuality.Of(key).Preset);
+
+    [Fact]
+    public void Estimate_GoesByLogsOfTheSameQuality()
+    {
+        using var temp = new TempDir();
+        for (var i = 0; i < 3; i++)
+            File.WriteAllLines(temp.Combine($"{i}.log"), new[]
+            {
+                "[2026-12-01 21:00:00] STEP 1/4: Starting MakeMKV rip...", "[2026-12-01 21:30:00] STEP 1/4: MakeMKV rip complete - 1 file(s)",
+                "[2026-12-01 21:30:00] HandBrake preset: HQ 1080p30 Surround", "[2026-12-01 21:30:00] STEP 2/4: Starting HandBrake encoding...",
+                "[2026-12-01 23:00:00] STEP 2/4: HandBrake encoding complete"
+            });
+        Assert.Equal(3.0, RipTimeHistory.EncodeToRipRatio(temp.Path, bluray: false, quality: EncodeQuality.High));
+        Assert.Equal(RipTimeHistory.DefaultDvdRatio, RipTimeHistory.EncodeToRipRatio(temp.Path, bluray: false));
+        Assert.Equal(RipTimeHistory.DefaultDvdRatio * 4, RipTimeHistory.EncodeToRipRatio(temp.Path, bluray: false, quality: EncodeQuality.Highest));
+    }
+}
+
 public class RipTimeHistoryTests
 {
     private static string[] Log(string type, string ripStart, string ripEnd, string encStart, string encEnd) => new[]
@@ -336,7 +362,7 @@ public class RipTimeHistoryTests
     public void Parse_EncodeOverRipTime()
     {
         var r = RipTimeHistory.Parse(Log("Movie", "21:00:00", "21:30:00", "21:30:10", "21:45:10"));
-        Assert.Equal((0.5, false), r);
+        Assert.Equal((0.5, false, "Fast 1080p30"), r);
     }
 
     [Fact]

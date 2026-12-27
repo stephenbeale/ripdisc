@@ -42,6 +42,10 @@ public class RipSessionControl : UserControl, ITabSession
     // Read when the rip ends, so it stays enabled and can be changed while one runs
     // Film file naming for this tab's rips; "Make default" saves it to ripdisc-config.json
     private readonly ComboBox _libraryStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
+    private readonly ComboBox _quality = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330, AccessibleName = "Quality" };
+    private readonly LinkLabel _makeDefaultQuality = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
+    private string _defaultQuality = "";
+    private EncodeQuality _ripQuality = EncodeQuality.Standard;
     private readonly LinkLabel _makeDefaultStyle = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
     private readonly CheckBox _openWhenDone = new() { Text = "Open the finished files without asking", AutoSize = true };
 
@@ -150,6 +154,18 @@ public class RipSessionControl : UserControl, ITabSession
         if (SafeOutput(saved.OutputDrive) is { } outputDrive)
             _config.DefaultOutputDrive = outputDrive;
         _queue.Checked = saved.QueueEncode;
+        _quality.Items.AddRange(EncodeQuality.All.ToArray<object>());
+        _quality.SelectedItem = EncodeQuality.Of(saved.Quality);
+        _defaultQuality = EncodeQuality.Of(saved.Quality).Key;
+        _tips.SetToolTip(_quality, "HandBrake's presets: Fast 1080p30, HQ 1080p30 Surround, Super HQ 1080p30 Surround. Better ones take longer and make bigger files. A pick is for this tab; \"Make default\" keeps it for new tabs.");
+        _quality.SelectedIndexChanged += (_, _) => UpdateMakeDefaultQuality();
+        _makeDefaultQuality.LinkClicked += (_, _) =>
+        {
+            StoreDefaults(s => s.Quality = PickedQuality.Key);
+            _defaultQuality = PickedQuality.Key;
+            UpdateMakeDefaultQuality();
+        };
+        UpdateMakeDefaultQuality();
         Dock = DockStyle.Fill;
 
         BuildLayout();
@@ -258,6 +274,8 @@ public class RipSessionControl : UserControl, ITabSession
     {
         _makeDefaultOutput.Font = Theme.Small;
         _makeDefaultOutput.LinkColor = Theme.Link;
+        _makeDefaultQuality.Font = Theme.Small;
+        _makeDefaultQuality.LinkColor = Theme.Link;
         _makeDefaultStyle.Font = Theme.Small;
         _makeDefaultStyle.LinkColor = Theme.Link;
         _suggested.DropDownWidth = 640;
@@ -312,6 +330,9 @@ public class RipSessionControl : UserControl, ITabSession
         var style = output.Add(_libraryStyle);
         style.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         style.Margin = new Padding(0, 0, 0, 4);
+        output.Add(new Row((Card.Caption("Quality"), false), (_makeDefaultQuality, false)));
+        output.Add(_quality).Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _quality.Margin = new Padding(0, 0, 0, 4);
         foreach (var box in new[] { _bluray, _queue, _openWhenDone })
         {
             box.Margin = new Padding(0, 5, 0, 0);
@@ -1080,6 +1101,7 @@ public class RipSessionControl : UserControl, ITabSession
             Queue = _queue.Checked,
             Bluray = _bluray.Checked,
             LibraryStyle = PickedStyle,
+            Quality = PickedQuality.Key,
             OpenFolderWhenDone = false // done here instead, see ShowFinishedFolders
         };
 
@@ -1095,6 +1117,7 @@ public class RipSessionControl : UserControl, ITabSession
         }
         _queueRun = false;
         _ripOnly = options.Queue;
+        _ripQuality = PickedQuality;
         _rip = RipName.Of(options.Title, options.Series, options.HasSeasonFolder ? options.Season : null, options.Disc);
         _ripIsBluray = options.Bluray;
         _encodeRatio = null;
@@ -1294,6 +1317,10 @@ public class RipSessionControl : UserControl, ITabSession
 
     private string PickedStyle => Equals(_libraryStyle.SelectedItem, PlexChoice) ? LibraryNaming.Plex : LibraryNaming.Jellyfin;
 
+    private EncodeQuality PickedQuality => _quality.SelectedItem as EncodeQuality ?? EncodeQuality.Standard;
+
+    private void UpdateMakeDefaultQuality() => ShowDefaultLink(_makeDefaultQuality, PickedQuality.Key == _defaultQuality);
+
     // "Make default" beside the file naming, or "(default)" when it already is
     private void UpdateMakeDefaultStyle() =>
         ShowDefaultLink(_makeDefaultStyle, LibraryNaming.IsPlex(PickedStyle) == _config.PlexStyle);
@@ -1311,7 +1338,7 @@ public class RipSessionControl : UserControl, ITabSession
     {
         var disc = (_drive.SelectedItem as DriveItem)?.Letter;
         var output = (_outputDrive.SelectedItem as DriveItem)?.Letter;
-        var text = $"New tabs will start with:{Environment.NewLine}{Environment.NewLine}Disc drive: {(_drive.SelectedItem as DriveItem)?.Called ?? "(none)"}{Environment.NewLine}Save to: {(_outputDrive.SelectedItem as DriveItem)?.Called ?? "(none)"}{Environment.NewLine}File names for: {_libraryStyle.SelectedItem}{Environment.NewLine}Queue the encode: {(_queue.Checked ? "on" : "off")}{Environment.NewLine}{Environment.NewLine}Save these? rip-disc.ps1 keeps its own defaults.";
+        var text = $"New tabs will start with:{Environment.NewLine}{Environment.NewLine}Disc drive: {(_drive.SelectedItem as DriveItem)?.Called ?? "(none)"}{Environment.NewLine}Save to: {(_outputDrive.SelectedItem as DriveItem)?.Called ?? "(none)"}{Environment.NewLine}File names for: {_libraryStyle.SelectedItem}{Environment.NewLine}Quality: {PickedQuality}{Environment.NewLine}Queue the encode: {(_queue.Checked ? "on" : "off")}{Environment.NewLine}{Environment.NewLine}Save these? rip-disc.ps1 keeps its own defaults.";
         if (MessageBox.Show(this, text, "RipDisc - defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         StoreDefaults(s =>
@@ -1319,7 +1346,10 @@ public class RipSessionControl : UserControl, ITabSession
             s.DiscDrive = disc ?? s.DiscDrive;
             s.OutputDrive = output ?? s.OutputDrive;
             s.QueueEncode = _queue.Checked;
+            s.Quality = PickedQuality.Key;
         });
+        _defaultQuality = PickedQuality.Key;
+        UpdateMakeDefaultQuality();
         _config.DefaultInputDrive = disc ?? _config.DefaultInputDrive;
         _config.DefaultOutputDrive = output ?? _config.DefaultOutputDrive;
         UpdateMakeDefaultOutput();
@@ -1617,7 +1647,7 @@ public class RipSessionControl : UserControl, ITabSession
         _processQueue.Enabled = !running;
         _cancel.Enabled = running;
         _year.Enabled = _addId.Enabled = !running;
-        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _libraryStyle, _queue, _bluray, _suggested, _renameNow, _guessNote })
+        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _libraryStyle, _quality, _queue, _bluray, _suggested, _renameNow, _guessNote })
             c.Enabled = !running;
         _useSuggestion.Enabled = !running && _suggested.SelectedItem is TitleCandidate;
         _season.Enabled = !running && _series.Checked;
@@ -1675,7 +1705,7 @@ public class RipSessionControl : UserControl, ITabSession
     {
         var bluray = _ripIsBluray;
         var logs = _config.LogDirectory;
-        _ = Task.Run(() => RipTimeHistory.EncodeToRipRatio(logs, bluray)).ContinueWith(t =>
+        _ = Task.Run(() => RipTimeHistory.EncodeToRipRatio(logs, bluray, quality: _ripQuality)).ContinueWith(t =>
         {
             if (t.IsCompletedSuccessfully && _ripIsBluray == bluray)
                 _encodeRatio = t.Result;

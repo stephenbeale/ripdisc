@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Choice of Quality
+
+### Added
+- "Quality" under "Save to": Standard (HandBrake's Fast 1080p30, as before), High (HQ 1080p30 Surround) or Highest (Super HQ 1080p30 Surround). High and Highest keep more detail and surround sound, which Standard turns into stereo, but take longer and make bigger files. "Make default" keeps a pick for new tabs; a queued rip keeps its own. The scripts still use Fast 1080p30.
+
 ## Unreleased - Windows App: Logs Window, Shorter Close-Tab Question
 
 ### Added

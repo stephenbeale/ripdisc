@@ -74,6 +74,7 @@ public class QueueProcessor
                 OutputDrive = entry.OutputDrive,
                 Bluray = entry.Bluray,
                 LibraryStyle = entry.LibraryStyle ?? string.Empty,
+                Quality = entry.Quality ?? string.Empty,
                 OpenFolderWhenDone = OpenFolderWhenDone
             };
 
