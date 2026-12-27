@@ -11,6 +11,7 @@
   <ItemGroup>
     <EmbeddedResource Include="..\..\rename-series.ps1;..\..\SeriesRetroRename.ps1;..\..\SeriesEpisodes.ps1;..\..\Load-Config.ps1;..\..\undo-rename.ps1"
                       LogicalName="scripts/%(Filename)%(Extension)" Link="Scripts\%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\ripaudio\*.ps1" LogicalName="ripaudio/%(Filename)%(Extension)" Link="Scripts\ripaudio\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

@@ -105,6 +105,23 @@ public static class RipAudioLauncher
         return FindScript(appDir) ?? (configPath != null && Path.GetDirectoryName(configPath) is { } dir ? FindScript(dir) : null);
     }
 
+    /// <summary>
+    /// The script the Music tab runs: the user's own ripaudio when it is there and new enough,
+    /// else the copy carried in the app. Null when that could not be written.
+    /// </summary>
+    public static string? ScriptToRun(string? configuredPath, string appDir, string? configPath, string? packedRoot = null)
+    {
+        if (FindScript(configuredPath, appDir, configPath) is { } own && SupportsUnattended(own))
+            return own;
+        try
+        {
+            var folder = Path.Combine(packedRoot ?? PackedScripts.DefaultRoot, "ripaudio");
+            PackedScripts.Write("ripaudio/", folder);
+            return Path.Combine(folder, ScriptName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>Whether this rip-audio.ps1 has the no-questions mode the Music tab needs.</summary>
     public static bool SupportsUnattended(string scriptPath)
     {
