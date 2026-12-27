@@ -4,10 +4,17 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Suggestions Follow the Disc
+
+### Fixed
+- "Suggested" could still list titles for the disc before: after picking or editing a title, a new disc changed nothing, and ejecting did not clear the list. The list now always belongs to the disc in the drive.
+- A title picked with "Use" or "Look up..." is replaced when another disc goes in. A title typed by hand is still kept.
+- Reading the drives again with the same disc in no longer resets the season and disc number or searches again.
+
 ## 2026-12-27 - Windows App: Shorter Title Suggestions
 
 ### Changed
-- "Suggested" lists the cleaned disc title first, then each IMDb match as `Title (Year) [tt0000000]`. Actors and type tags are gone, in the "Look up..." window too. A match is only selected for you when it is a film of the same name; otherwise the cleaned title is.
+- "Suggested" lists the cleaned disc title first, then the best match as `Title (Year)`, `Title [tt0000000]` and both, then the other IMDb matches as `Title (Year) [tt0000000]`. Actors and type tags are gone, in the "Look up..." window too. A match is only selected for you when it is a film of the same name; otherwise the cleaned title is.
 - "Suggested" is above the name and year boxes. "Use" fills those boxes, and they can still be edited.
 
 ## 2026-12-26 - Windows App: Names the Episodes of a Series
