@@ -19,6 +19,21 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
+### 2026-12-27 (late evening) - Boxes that close, dark mode, sizes per quality (#276, #277, #278)
+
+**After beta.3, not in any release:** #276 Disc / Title / Save to open and close, and the form keeps the finished rip until a disc goes in, a tab is opened, or the title or drive changes (it used to guess the next disc at once); #277 circled arrow with Collapse / Expand; #278 dark mode (`Ui/Looks.cs`, `Ui/Palette.cs`, `ThemedForm`; setting `DarkMode`), box widths that do not jump (`ScrollArea`), Start rip opens the box that needs something, sizes in the quality choices.
+**Sizes measured:** six 30-second samples from two DVDs: High 1.6-2.0 times Standard (average 1.7), Highest 2.0-3.0. No Blu-ray measured. The user wanted 33% checked: it is far more.
+**New windows** must inherit `ThemedForm` and take colours from `Theme`, or they stay light. Message boxes stay light (.NET 8 has no dark mode).
+**User's copy** (`%LOCALAPPDATA%\RipTools\app`) is newer than beta.3. It has no `ripAudioPath`, so its Music tab does not find ripaudio.
+**The World at War S1 D2** was encoded on Standard at 19:08. The disc copies of an unfinished rip are still in `C:\Video\The World at War\Disc2` (same names and sizes): High versions can be made from them without the disc. Offered, not chosen.
+**Decided / asked:** Mac and Linux versions are on Roadmap.md; CD ripping without a second download is the next piece of work.
+
+### 2026-12-27 (late evening) - NEXT SESSION items
+
+1. Real checks: dark mode during a rip (also the Music tab and the rename window); a new disc after a finished rip guesses the next numbers; closed boxes remembered after a restart; a missing save drive.
+2. First real rip on High.
+3. Carry forward the list below.
+
 ### 2026-12-27 - Windows app 1.1.0-beta.2 and beta.3 released (#257-#273 MERGED, main = 0bdc073)
 
 **Released:** GitHub pre-releases `v1.1.0-beta.2` (#257-#263) and `v1.1.0-beta.3` (#264-#273), each with RipDiscGui.exe (unsigned) and a sha256 file. C# tests 377/377.

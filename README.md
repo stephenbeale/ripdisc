@@ -50,7 +50,7 @@ This repository contains two implementations of the same disc ripping workflow:
 
 The PowerShell version is the primary implementation and has the most features. The C# version covers core ripping functionality but is behind on some newer features (see [Feature Parity](#feature-parity) below).
 
-> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no genre folders or resume).
+> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no genre folders or resume). It has a dark mode (**Dark** at the top), three quality choices with their usual file sizes, and boxes that close to one line.
 
 ## Features
 
