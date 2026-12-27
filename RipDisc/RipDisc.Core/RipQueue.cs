@@ -20,6 +20,8 @@ public class QueueEntry
 
     /// <summary>The style picked for the rip; null in jobs queued without one (the config's is used).</summary>
     public string? LibraryStyle { get; set; }
+    /// <summary>The encode quality picked for the rip; null in older jobs (Standard).</summary>
+    public string? Quality { get; set; }
     public DateTime QueuedAt { get; set; }
 }
 

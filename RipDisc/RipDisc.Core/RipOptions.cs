@@ -37,6 +37,9 @@ public class RipOptions
     public bool Queue { get; set; }
     public bool Bluray { get; set; }
 
+    /// <summary>An <see cref="EncodeQuality"/> key. Empty means Standard.</summary>
+    public string Quality { get; set; } = string.Empty;
+
     /// <summary>"jellyfin" or "plex" for this rip only. Empty means use the config's libraryStyle.</summary>
     public string LibraryStyle { get; set; } = string.Empty;
 

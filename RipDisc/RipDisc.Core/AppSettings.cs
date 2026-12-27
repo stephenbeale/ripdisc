@@ -28,6 +28,9 @@ public class AppSettings
 
     public bool QueueEncode { get; set; }
 
+    /// <summary>An <see cref="EncodeQuality"/> key, or null for Standard.</summary>
+    public string? Quality { get; set; }
+
     /// <summary>Output drives the user said no to making the default, so they are not asked again.</summary>
     public List<string> DeclinedOutputDrives { get; set; } = new();
 

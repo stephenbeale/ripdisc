@@ -27,39 +27,42 @@ public static class RipTimeHistory
     }
 
     /// <summary>Median encode/rip time ratio of the newest matching logs, or the default.</summary>
-    public static double EncodeToRipRatio(string logDirectory, bool bluray, int newest = 40)
+    public static double EncodeToRipRatio(string logDirectory, bool bluray, int newest = 40, EncodeQuality? quality = null)
     {
+        quality ??= EncodeQuality.Standard;
+        var usual = Default(bluray) * quality.TimeFactor;
         try
         {
             if (!Directory.Exists(logDirectory))
-                return Default(bluray);
+                return usual;
             var ratios = new DirectoryInfo(logDirectory).GetFiles("*.log")
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .Select(f => TryRead(f.FullName))
-                .Where(r => r != null && r.Value.Bluray == bluray)
+                .Where(r => r != null && r.Value.Bluray == bluray && r.Value.Preset == quality.Preset)
                 .Take(newest)
                 .Select(r => r!.Value.Ratio)
                 .OrderBy(r => r)
                 .ToList();
-            return ratios.Count >= 3 ? ratios[ratios.Count / 2] : Default(bluray);
+            return ratios.Count >= 3 ? ratios[ratios.Count / 2] : usual;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return Default(bluray);
+            return usual;
         }
     }
 
-    /// <summary>Reads one log: (encode time / rip time, Blu-ray?), or null when it has no full rip and encode.</summary>
-    public static (double Ratio, bool Bluray)? TryRead(string path)
+    /// <summary>Reads one log: (encode time / rip time, Blu-ray?, HandBrake's preset), or null when it has no full rip and encode.</summary>
+    public static (double Ratio, bool Bluray, string Preset)? TryRead(string path)
     {
         try { return Parse(File.ReadLines(path)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    public static (double Ratio, bool Bluray)? Parse(IEnumerable<string> lines)
+    public static (double Ratio, bool Bluray, string Preset)? Parse(IEnumerable<string> lines)
     {
         DateTime? ripStart = null, ripEnd = null, encStart = null, encEnd = null;
         var bluray = false;
+        var preset = EncodeQuality.Standard.Preset; // logs from before there was a choice do not say
         foreach (var line in lines)
         {
             if (!bluray && (line.Contains("Feature-BluRay") || line.Contains(@"\Bluray\") ||
@@ -69,6 +72,7 @@ public static class RipTimeHistory
             if (!m.Success)
                 continue;
             var at = DateTime.ParseExact(m.Groups[1].Value, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            if (Regex.Match(line, @"HandBrake preset: (.+?)\s*$") is { Success: true } used) preset = used.Groups[1].Value;
             if (line.Contains("STEP 1/4: Starting MakeMKV")) ripStart = at;
             else if (line.Contains("MakeMKV rip complete")) ripEnd = at;
             else if (line.Contains("STEP 2/4: Starting HandBrake")) encStart = at;
@@ -81,7 +85,7 @@ public static class RipTimeHistory
         // Very short rips (a single trailer, a test) say little about a whole disc
         if (rip < 300 || enc <= 0)
             return null;
-        return (enc / rip, bluray);
+        return (enc / rip, bluray, preset);
     }
 
     /// <summary>"09:41", or "tomorrow 00:15" past midnight.</summary>
