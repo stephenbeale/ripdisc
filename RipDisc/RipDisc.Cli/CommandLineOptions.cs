@@ -44,7 +44,7 @@ public static class CommandLineParser
                     break;
 
                 case "-outputdrive":
-                    options.OutputDrive = DriveLetter.Normalize(RequireValue(args, ref i, "-outputDrive"));
+                    options.OutputDrive = OutputLocation.Normalize(RequireValue(args, ref i, "-outputDrive"));
                     break;
 
                 case "-queue":

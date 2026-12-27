@@ -7,6 +7,12 @@
     <RootNamespace>RipDisc.Core</RootNamespace>
   </PropertyGroup>
 
+  <!-- The app runs the real rename scripts, also when only the exe was downloaded -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\rename-series.ps1;..\..\SeriesRetroRename.ps1;..\..\SeriesEpisodes.ps1;..\..\Load-Config.ps1;..\..\undo-rename.ps1"
+                      LogicalName="scripts/%(Filename)%(Extension)" Link="Scripts\%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="RipDisc.Tests" />
   </ItemGroup>

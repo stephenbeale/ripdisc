@@ -11,7 +11,7 @@ public static class FileHelper
         if (!File.Exists(targetPath))
             return targetPath;
 
-        int counter = 1;
+        int counter = 2; // the file already there is the first
         do
         {
             var newName = $"{baseName}-{counter}{extension}";
@@ -20,6 +20,51 @@ public static class FileHelper
         } while (File.Exists(targetPath));
 
         return targetPath;
+    }
+
+    /// <summary>
+    /// Picks a free name and creates it as an empty file in one step, so two rips running at
+    /// once can never both be given the same output path.
+    /// </summary>
+    public static string ReserveUniqueFilePath(string destDir, string fileName)
+    {
+        while (true)
+        {
+            var path = GetUniqueFilePath(destDir, fileName);
+            try
+            {
+                using (new FileStream(path, FileMode.CreateNew)) { }
+                return path;
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                // Another rip took the name between the check and the create - try the next
+            }
+        }
+    }
+
+    /// <summary>Moves a file to a free name in destDir. Never replaces an existing file.</summary>
+    public static string MoveToUniquePath(string sourceFile, string destDir, string fileName)
+    {
+        while (true)
+        {
+            var path = GetUniqueFilePath(destDir, fileName);
+            try
+            {
+                File.Move(sourceFile, path);
+                return path;
+            }
+            catch (IOException) when (File.Exists(path) && File.Exists(sourceFile))
+            {
+                // Name taken since the check - try the next
+            }
+        }
+    }
+
+    public static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     public static (bool Ready, string Drive, string Message) TestDriveReady(string path)
@@ -86,7 +131,7 @@ public static class FileHelper
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = "explorer.exe",
-                Arguments = path,
+                Arguments = $"\"{path}\"", // quoted: Explorer splits an unquoted path at a comma
                 UseShellExecute = true
             });
         }

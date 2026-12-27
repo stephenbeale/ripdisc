@@ -6,6 +6,32 @@ PowerShell and C# tools for automated DVD and Blu-ray disc ripping using MakeMKV
 
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support%20RipDisc-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/stephenbeale)
 
+## Get started
+
+You need a Windows 10 or 11 PC with a DVD or Blu-ray drive, and about 10 GB free for a DVD (50 GB for a Blu-ray).
+
+1. **Download RipDisc.** Open the [releases page](https://github.com/stephenbeale/ripdisc/releases), get `RipDiscGui.exe` from the newest version at the top, and double-click it. There is nothing to install. If Windows says "Windows protected your PC", click **More info**, then **Run anyway** (the app is not code-signed yet).
+2. **Get the two free programs it uses.** RipDisc shows a box with a button for each, and ticks them off as they are found:
+   - **MakeMKV** reads the disc. Install it, then open it once.
+   - **HandBrakeCLI** makes the MP4. Press **Install**.
+3. **Put a disc in and press Start rip.** The title fills in from the disc. Check it, and pick the drive to save to.
+
+When it is done, the app offers to open the film. The folders and names suit Jellyfin or Plex, whichever you pick.
+
+![The RipDisc Windows app](assets/app.png)
+
+**Something not working?**
+
+| What you see | What to do |
+|---|---|
+| The box still asks for HandBrakeCLI | Press **Download page**, unzip the *command line* version, and put `HandBrakeCLI.exe` in the same folder as `RipDiscGui.exe` |
+| The box still asks for a program you have | Press **I have them already...** and choose where it is |
+| A Blu-ray will not rip | Open MakeMKV once by itself. It may ask to start its trial, or for a newer version or key |
+| "The drive disconnected" | The drive dropped off USB. Try another cable or port, plugged straight into the PC, then press **Start rip** again. The disc starts from the beginning |
+| The drive says "busy" | Another rip is using it. Wait for it, or pick another drive |
+
+Prefer to type commands, or want every feature? See [the PowerShell scripts](#powershell-scripts).
+
 ## Video walkthrough
 
 Watch how to use RipDisc:
@@ -20,11 +46,11 @@ This repository contains two implementations of the same disc ripping workflow:
 
 1. **PowerShell Script** (`rip-disc.ps1`) - Original implementation
 2. **C# Console Application** (`RipDisc/`) - Modern cross-language port
-3. **Windows app** (`RipDiscGui.exe`, in `RipDisc/`) - a simple window over the C# version. **Very much experimental** (see below)
+3. **Windows app** (`RipDiscGui.exe`, in `RipDisc/`) - a window over the C# version: tabs, title lookup, a preview of the file names, progress. **Beta**, and the easiest to start with (see [Get started](#get-started))
 
 The PowerShell version is the primary implementation and has the most features. The C# version covers core ripping functionality but is behind on some newer features (see [Feature Parity](#feature-parity) below).
 
-> **Experimental:** the Windows app `RipDiscGui.exe` is very much experimental. It has not yet completed a real rip, has fewer features than the PowerShell scripts (no title lookup, series episode naming or resume) and may change or break between versions. For everyday ripping, use `rip-disc.ps1`.
+> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no genre folders or resume).
 
 ## Features
 
@@ -108,31 +134,23 @@ Get a free API key at [themoviedb.org/settings/api](https://www.themoviedb.org/s
 
 Without a TMDb key, the script still works: TheDiscDB, the disc label and IMDb still give suggestions, and you can always type a title.
 
-## Getting Started
-
-### New to this? Start here:
+## PowerShell scripts
 
 Prefer to watch? See the [video walkthrough](https://www.youtube.com/watch?v=n2yGnC5RDSg).
 
-1. **Download** — Click the green **Code** button above, then **Download ZIP**. Extract it somewhere (e.g. `C:\RipDisc\`).
-2. **Double-click `Start.bat`** — This launches the setup wizard, which will:
-   - Check for MakeMKV and HandBrakeCLI on your system
-   - Help you install anything that's missing
-   - Ask you to pick your disc drive and output drive
-   - Save your settings so you only do this once
-3. **Rip a disc** — Open PowerShell in the RipDisc folder and run:
-
-```powershell
-.\rip-disc.ps1 -title "The Matrix"
-```
-
-Or leave out `-title` and pick from suggested titles (works without any key; a free TMDb key adds more suggestions — setup will explain):
+1. **Download.** Click the green **Code** button at the top of this page, then **Download ZIP**. Right-click the ZIP, choose **Extract All**, and pick a folder such as `C:\RipDisc`.
+2. **Double-click `Start.bat`.** It finds or helps you install MakeMKV and HandBrakeCLI, and asks for your drives. You only do this once. Pressing Enter takes the suggested answer.
+3. **Rip a disc.** Open the folder, right-click an empty space, choose **Open in Terminal**, and type:
 
 ```powershell
 .\rip-disc.ps1
 ```
 
-That's it. Insert a disc, run the script, and it handles ripping, encoding, and organising the files.
+It suggests titles for the disc in the drive and asks before it starts. To give the title yourself:
+
+```powershell
+.\rip-disc.ps1 -title "The Matrix"
+```
 
 ### Already familiar with PowerShell?
 
@@ -203,6 +221,15 @@ Enter keeps the standard movie folder. Documentaries, Tutorials, Fitness, Music 
 |--------|---------------------|--------|
 | 1. Title (default) | `title` | `E:\Surf\Slow Dance\` |
 | 2. Title (Year) | `title-year` | `E:\Surf\Slow Dance (2014)\` (helps Jellyfin/Plex match films) |
+
+The same step asks which media server the library is for, saved as `libraryStyle`. It changes only how a film's own files are named; series naming is the same in both:
+
+| Choice | `libraryStyle` | Film | Blu-ray version | Film on two discs | Extras folder |
+|---|---|---|---|---|---|
+| 1. Jellyfin (default) | `jellyfin` | `Film (1970)-Feature.mp4` | `Film (1970)-Feature-BluRay.mp4` | `-Part 1`, `-Part 2` | `extras\` |
+| 2. Plex | `plex` | `Film (1970).mp4` | `Film (1970) - BluRay.mp4` | ` - pt1`, ` - pt2` | `Other\` |
+
+Plex does not recognise an `extras` folder or a `-Feature` suffix; Jellyfin also reads `Other\`, so the Plex style works in both. Files already ripped are not renamed when the style changes.
 
 The year is decided in this order:
 1. `-Year 2014` on the command line is always used, even with style 1.
@@ -462,11 +489,10 @@ any manifest row that points anywhere other than the Disc folder, the series-lev
   suggested start episode (TheDiscDB's first episode, else the next after earlier discs, else
   `-startEpisode`/1, flagged as a guess), and it shows the confirmation table and accepts it as planned.
   Both automatic choices are written to the log. `rip-disc.ps1` has no equivalent non-interactive flag.
-- **Known limitation: `-queue` / C# `-processQueue`** - a queued rip's encode and organize run in the C#
-  queue processor, which does not have any of this: no `S##-E##` renames, extras detection, TheDiscDB
-  lookup, `Season 0` folder, manifest or undo. It still writes series files straight into the Season
-  folder with the older `Title-S##-...` prefix naming. Porting it has been deferred; for now, rip series
-  discs without `-queue` to get this naming.
+- **Known limitation: `-queue` / C# `-processQueue`** - a queued rip is encoded by the C# queue
+  processor, which leaves the files in `Season N\DiscN` with `Title-title_t00.mp4` names. Run
+  `rename-series.ps1` on the folder afterwards, or process the queue in the Windows app, which offers to
+  name the episodes when it has finished.
 
 Genre series (`-series` with `-documentary` etc.) keeps its own naming, described below.
 
@@ -517,9 +543,22 @@ RipDisc -processQueue                                             # After all ri
 E:\DVDs\MovieName\
 ├── MovieName-Feature.mp4
 └── extras\
-    ├── MovieName-trailer.mp4
-    └── MovieName-deleted-scenes.mp4
+    ├── MovieName-Extra01.mp4
+    └── MovieName-Extra02.mp4
 ```
+
+Extras are numbered in disc order. A Disc 2 or an `-Extras` disc carries on after the numbers already in `extras\`, so nothing is ever overwritten. Rename them to what they are (`Deleted Scenes.mp4`) whenever you like: Jellyfin shows the file name.
+
+**Blu-ray subtitles.** An MP4 cannot hold a Blu-ray's picture subtitles, so HandBrake keeps only the forced ones (burned in). Before the MKVs are deleted, the film's English and forced subtitle tracks are copied out with `ffmpeg` into files beside it, named so Jellyfin offers them as subtitle choices:
+
+```
+E:\Bluray\MovieName (2004)\
+├── MovieName (2004)-Feature-BluRay.mp4
+├── MovieName (2004)-Feature-BluRay.eng.sup
+└── MovieName (2004)-Feature-BluRay.eng.forced.sup
+```
+
+With no English track, every track is kept. Without `ffmpeg` (`choco install ffmpeg`) nothing is saved. The end screen lists what was saved and other places to get subtitles: Jellyfin's subtitle search (Open Subtitles plugin), an OpenSubtitles link for the film, and Subtitle Edit to turn a `.sup` into a text `.srt`.
 
 With `movieFolderNaming: title-year` (or `-Year`) the folder and file names carry the year: `E:\DVDs\MovieName (1999)\MovieName (1999)-Feature.mp4`.
 
@@ -698,7 +737,7 @@ The PowerShell scripts are the primary implementation. The C# version covers cor
 | Movie mode (Feature file + extras) | Yes | Yes |
 | Multi-disc concurrent ripping | Yes | Yes |
 | `-Bluray` output dir + forced subtitle scan | Yes | No |
-| `-Queue` / `-ProcessQueue` | Yes | Yes (queued series rips don't get episode naming - see TV series episode naming) |
+| `-Queue` / `-ProcessQueue` | Yes | Yes |
 | Window title management | Yes | Yes |
 | Session logging | Yes | Yes |
 | `-Documentary` flag | Yes | No |
@@ -708,11 +747,11 @@ The PowerShell scripts are the primary implementation. The C# version covers cor
 | Genre series (`-Documentary`/etc. combined with `-Series`) | Yes | No |
 | `-Extras` flag (direct output to extras dir) | Yes | No |
 | `-StartEpisode` parameter | Yes | No |
-| Episode naming (`S02-E01`), extras detection, rename manifest + undo | Yes | No |
+| Episode naming (`S02-E01`), extras detection, rename manifest + undo | Yes | Windows app (runs `rename-series.ps1`); not `RipDisc.exe` |
 | TheDiscDB disc lookup for series naming (`-NoDiscDb`) | Yes | No |
 | Composite mega-file detection | Yes | No |
 | Disc 1 temp dir isolation (`Disc1/`) | Yes | No |
-| Series per-disc encoding isolation | Yes | No |
+| Series per-disc encoding isolation | Yes | Yes |
 | Empty parent directory cleanup | Yes | No |
 | Eject retry with timeout popup | Yes | No |
 | Completion fanfare | Yes | No |
@@ -751,7 +790,7 @@ cd RipDisc
 .\build.bat
 ```
 
-Create self-contained executables (`RipDisc.exe` and the Windows app `RipDiscGui.exe`, no .NET install needed) in `RipDisc\publish\`. The Windows app is very much experimental:
+Create self-contained executables (`RipDisc.exe` and the Windows app `RipDiscGui.exe`, no .NET install needed) in `RipDisc\publish\`. The Windows app is in beta:
 ```bash
 cd RipDisc
 .\publish.bat
@@ -840,15 +879,18 @@ All other parameters work the same as `rip-disc.ps1`:
 
 ### Handling Partial or Corrupt Files
 
-Both `continue-rip.ps1` and recovery scripts skip files that already have a matching `.mp4`, so you may need to delete partial outputs first:
+`continue-rip.ps1` skips an MKV only when its MP4 is finished (a half-written MP4 has no index and cannot be played) and newer than the MKV. Otherwise it encodes again under a free name such as `title_t00-1.mp4`, so nothing needs deleting first. The old file stays where it was, for you to check and delete. `-Force` re-encodes everything the same way.
 
-```powershell
-# Delete the corrupt/partial output from the failed encode
-Remove-Item "F:\DVDs\Django Unchained\Django Unchained-O1_t00.mp4"
+Recovery scripts only check whether the `.mp4` exists, so delete a half-written one before running them.
 
-# Then resume — it will re-encode the deleted file and skip the rest
-.\continue-rip.ps1 -title "Django Unchained" -FromStep handbrake -OutputDrive F
-```
+### Your Existing Files Are Never Touched
+
+A rip only renames, moves or deletes files it made itself:
+
+- Films, artwork, `.nfo` files and subtitles already in the output folder keep their names and places.
+- Encodes never overwrite: a name that is taken gets a number: `-1`, `-2` and so on (from `-2` in the Windows app and `RipDisc.exe`).
+- Only the MKVs that were encoded are removed from the temp folder, and only when every one of them has an encode. The folder goes only if that leaves it empty.
+- The one exception is yours to choose: deleting an earlier rip's files from the temp folder. The Windows app and `RipDisc.exe` keep them unless you pick Delete and then confirm it.
 
 ### When Recovery Won't Work (Corrupt MKV)
 

@@ -37,7 +37,7 @@ function Get-Block {
 
 # Shared helpers the decision block calls (Load-Config.ps1, dot-sourced by both scripts)
 $cfgAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'Load-Config.ps1'), [ref]$null, [ref]$null)
-$cfgAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-FeatureNamePattern' }, $true) | ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
+$cfgAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Get-FeatureNamePattern', 'Get-FeatureSuffix', 'Get-FeatureExcludePattern' }, $true) | ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
 $script:AnyFeaturePattern = '-Feature(-BluRay)?\.[^.]+$'
 
 function Get-Line {
@@ -124,6 +124,7 @@ try {
     & $mk 'Metal-Part 1.mp4' 9000
     & $mk 'Metal-t00.mp4' 5000
     & $mk 'Metal-t01.mp4' 100
+    $script:OwnRipFiles = @('Metal-t00.mp4', 'Metal-t01.mp4')   # what this run encoded
 
     $BoundFake = @{ Disc = 2 }
     $Documentary = $true; $Series = $false; $Extras = $false; $Bluray = $false; $Disc = 2

@@ -465,7 +465,7 @@ function Get-UniqueFilePath {
     $extension = [System.IO.Path]::GetExtension($FileName)
     $targetPath = Join-Path $DestDir $FileName
 
-    if (!(Test-Path $targetPath)) {
+    if (!(Test-Path -LiteralPath $targetPath)) {
         return $targetPath
     }
 
@@ -474,7 +474,7 @@ function Get-UniqueFilePath {
         $newName = "$baseName-$counter$extension"
         $targetPath = Join-Path $DestDir $newName
         $counter++
-    } while (Test-Path $targetPath)
+    } while (Test-Path -LiteralPath $targetPath)
 
     return $targetPath
 }
@@ -1123,6 +1123,9 @@ function Clean-DiscName {
 
     # Replace underscores with spaces
     $cleaned = $cleaned -replace '_', ' '
+
+    # Drop characters a folder name cannot hold, e.g. the brackets in <HISTORY_OF_DAVID_COPPERFIELD>
+    $cleaned = $cleaned -replace '[<>:"/\\|?*]', ' '
 
     # Collapse multiple spaces and trim
     $cleaned = ($cleaned -replace '\s+', ' ').Trim()
@@ -3061,6 +3064,7 @@ $script:DiscDbLookup = $null
 $titleWasGiven = $title -ne ""
 $script:DiscLabelNote = $null
 $script:PickedTitleNote = $null
+$script:PickedImdbId = $null
 $script:SeriesHintNote = $null
 if ($title -eq "") {
     # No title provided - run full discovery
@@ -3198,6 +3202,7 @@ if ($title -eq "") {
     $title = $picked.Title
     # The log file is not open yet - written out with the session header
     $script:PickedTitleNote = "Title picked from disc: $(Format-TitleCandidate $picked -WithIds)"
+    $script:PickedImdbId = $picked.ImdbId
     # Later TMDb season lookups reuse the id instead of searching again
     $tmdbResult = if ($picked.TmdbId) { @{ Title = $picked.Title; Year = $picked.Year; MediaType = $picked.MediaType; Id = $picked.TmdbId } } else { $null }
     if ($picked.MediaType -eq 'tv' -and -not $Series) {
@@ -3565,7 +3570,7 @@ $previewSeason = if ($Season -gt 0) { "\Season $Season" } else { "" }
 $outputFolderPreview = if ($script:IsGenreSeries) { "$previewDrive\$($script:GenreFolder)\$safeTitle$previewSeason" }
     elseif ($Series) { "$previewDrive\Series\$safeTitle$previewSeason\Disc$Disc" }
     else { Join-Path $movieParentDir $script:MediaFolderName }
-if ($Extras -and -not $Series) { $outputFolderPreview = Join-Path $outputFolderPreview "extras" }
+if ($Extras -and -not $Series) { $outputFolderPreview = Join-Path $outputFolderPreview $script:ExtrasFolderName }
 $discTypeLabel = if ($Extras) { "Extras" } elseif ($script:FeaturePart) { "Part $Disc of the film" } elseif ($Disc -eq 1) { "Main Feature" } else { "Special Features" }
 $discPart = "$discTypeLabel$(if (-not $Extras) { " (Disc $Disc)" })"
 $seasonTagPreview = if ($Season -gt 0) { "S{0:D2}" -f $Season } else { "" }
@@ -3697,7 +3702,7 @@ if ($script:IsGenreSeries) {
 
 # Extras: encode directly into extras subdirectory of the title folder
 if ($Extras -and -not $Series) {
-    $finalOutputDir = Join-Path $finalOutputDir "extras"
+    $finalOutputDir = Join-Path $finalOutputDir $script:ExtrasFolderName
 }
 
 # Fail fast if the path didn't come out usable. A malformed or empty -OutputDrive can
@@ -3715,9 +3720,8 @@ if ([string]::IsNullOrWhiteSpace($finalOutputDir) -or $finalOutputDir -notmatch 
     exit 1
 }
 
-# Artwork already in the output folder (an existing film's Jellyfin images) - Step 3
-# keeps these and only deletes images that turned up during this run
-$script:PreexistingImages = Get-ImageFileNames -Dir $finalOutputDir
+# Files this run made (names in the output folder) - all Step 3 may rename or move
+$script:OwnRipFiles = @()
 
 # Fail fast if the destination drive itself isn't there. HandBrake encodes straight to
 # this drive, so continuing here just means finding out the hard way, part-way through
@@ -3890,6 +3894,42 @@ function Hide-RipProgressBar {
         Write-Progress -Id 1 -Activity "MakeMKV" -Completed
         $script:RipBarShown = $false
     }
+}
+
+# Stall watch for the MakeMKV loop. MakeMKV can go completely quiet: a USB drive that stops
+# answering holds up its own rip, and also every other rip still starting, because MakeMKV
+# checks all drives first (2026-12-21: Winstanley's Blu-ray drive G: stopped answering and
+# Oedipus Rex in D: waited behind it, both silent for hours, until the drives were replugged).
+# Progress lines can keep coming while it is stuck, so only bytes written or a moved percentage
+# count as activity. Returns 'ok', 'stalled' (the moment to warn) or 'warned' (still stalled).
+function Get-RipStallState {
+    param([datetime]$LastActivity, [datetime]$Now, [int]$StallSeconds, [bool]$Warned)
+    if (($Now - $LastActivity).TotalSeconds -lt $StallSeconds) { return 'ok' }
+    if ($Warned) { return 'warned' }
+    return 'stalled'
+}
+
+# What to tell the user when MakeMKV has done nothing for a while.
+function Get-RipStallMessage {
+    param([bool]$RipStarted, [string]$Drive, [int]$Minutes)
+    $lines = @("MakeMKV has done nothing for $Minutes minutes: nothing written, no progress.")
+    if ($RipStarted) {
+        $lines += "The drive $Drive has probably stopped answering."
+    } else {
+        $lines += "It has not started copying yet. MakeMKV checks every drive first, so a drive that has"
+        $lines += "stopped answering holds it up - this one ($Drive) or another one, even one ripping elsewhere."
+    }
+    $lines += "Unplug the drive's USB lead and plug it back in; the rip carries on if the drive comes back."
+    $lines += "Press S to stop this rip."
+    return $lines
+}
+
+# Bytes of MKV written so far in the rip folder (0 when there are none).
+function Get-RipFolderBytes {
+    param([string]$Folder)
+    $sum = (Get-ChildItem -LiteralPath $Folder -Filter '*.mkv' -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    if ($sum) { return [long]$sum }
+    return [long]0
 }
 
 # Parses makemkvcon's --progress=-same output line
@@ -4067,13 +4107,16 @@ $script:ForeignFeature = $false
 # file or swept into extras.
 if ($script:FeaturePart) {
     $featurePattern = Get-FeatureNamePattern -Part $Disc
-    $featureSuffix = "-Part $Disc"
+    $featureSuffix = Get-FeatureSuffix -Part $Disc
 } else {
     $featurePattern = Get-FeatureNamePattern -Bluray:$Bluray
-    $featureSuffix = "-Feature" + $(if ($Bluray) { "-BluRay" } else { "" })
+    $featureSuffix = Get-FeatureSuffix -Bluray:$Bluray
 }
-$featureExcludePattern = '-Part \d+\.[^.]+$|' + $script:AnyFeaturePattern
-$extrasDir = Join-Path $finalOutputDir "extras"
+$featureExcludePattern = Get-FeatureExcludePattern
+# Plex style names the main file after the folder: fill that name into the patterns
+$featurePattern = Resolve-FeaturePattern -Pattern $featurePattern -FolderName (Split-Path -Leaf $finalOutputDir)
+$featureExcludePattern = Resolve-FeaturePattern -Pattern $featureExcludePattern -FolderName (Split-Path -Leaf $finalOutputDir)
+$extrasDir = Join-Path $finalOutputDir $script:ExtrasFolderName
 
 # For disc 2+, ensure parent dir and extras folder exist upfront (disc 1 may still be running)
 if (-not $isMainFeatureDisc -and -not $Series) {
@@ -4270,6 +4313,15 @@ $preRipErrorCount = 0
 $preRipErrorThreshold = 50
 $preRipErrorDrive = ""
 $wasKilledForAuth = $false
+# Stall watch (Get-RipStallState): RIPDISC_STALL_SECONDS is for tests
+$stallSeconds = 300
+if ("$env:RIPDISC_STALL_SECONDS" -match '^\d+$' -and [int]$env:RIPDISC_STALL_SECONDS -gt 0) { $stallSeconds = [int]$env:RIPDISC_STALL_SECONDS }
+$wasKilledForStall = $false
+$stallWarned = $false
+$stallIcon = $null
+$lastActivity = Get-Date
+$lastFolderBytes = Get-RipFolderBytes -Folder $makemkvOutputDir
+$stallDrive = if ($DriveIndex -ge 0 -and -not ($script:LaunchParams -and $script:LaunchParams.ContainsKey('Drive'))) { $discSource } else { $driveLetter }
 # --progress=-same makes MakeMKV report progress on stdout. Those lines drive a Write-Progress bar
 # plus a console milestone every 10% instead of being printed raw (they arrive many times a second).
 $progressStartTime = $null
@@ -4291,9 +4343,57 @@ $proc.Start() | Out-Null
 
 $makemkvFullOutput = New-Object System.Collections.ArrayList
 
-# Read stdout line by line, checking for stuck retry loops
-while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
+# Read stdout line by line, checking for stuck retry loops. Read without blocking, so the stall
+# watch still runs when MakeMKV prints nothing at all.
+$readTask = $proc.StandardOutput.ReadLineAsync()
+while ($true) {
+    if (-not $readTask.Wait(2000)) {
+        $bytes = Get-RipFolderBytes -Folder $makemkvOutputDir
+        if ($bytes -ne $lastFolderBytes) { $lastFolderBytes = $bytes; $lastActivity = Get-Date }
+        $stallState = Get-RipStallState -LastActivity $lastActivity -Now (Get-Date) -StallSeconds $stallSeconds -Warned $stallWarned
+        if ($stallState -eq 'ok' -and $stallWarned) {
+            $stallWarned = $false
+            if ($stallIcon) { try { $stallIcon.Dispose() } catch {}; $stallIcon = $null }
+            $host.UI.RawUI.WindowTitle = $windowTitle
+            Hide-RipProgressBar
+            Write-Host "`nMakeMKV is working again." -ForegroundColor Green
+            Write-Log "MakeMKV working again after a stall"
+        } elseif ($stallState -eq 'stalled') {
+            $stallWarned = $true
+            $stallMinutes = [int][math]::Round($stallSeconds / 60)
+            Hide-RipProgressBar
+            Write-Host ""
+            foreach ($stallLine in (Get-RipStallMessage -RipStarted $ripStarted -Drive $stallDrive -Minutes $stallMinutes)) {
+                Hide-RipProgressBar
+                Write-Host $stallLine -ForegroundColor Yellow
+            }
+            Write-Log "MakeMKV stalled - nothing written and no progress for $stallMinutes min (rip started: $ripStarted)"
+            $host.UI.RawUI.WindowTitle = "$windowTitle - STALLED"
+            $stallIcon = Send-DriveDisconnectAlert -Title "rip-disc: MakeMKV stalled" -Message "$(Get-TitleSummary) - nothing for $stallMinutes minutes. Check the drives, or press S in the rip window to stop."
+        }
+        if ($stallWarned) {
+            $stopKey = $false
+            try { while ([Console]::KeyAvailable) { if ([Console]::ReadKey($true).Key -eq 'S') { $stopKey = $true } } } catch {}
+            if ($stopKey) {
+                $wasKilledForStall = $true
+                Hide-RipProgressBar
+                Write-Host "Stopping MakeMKV..." -ForegroundColor Yellow
+                Write-Log "User stopped MakeMKV after a stall"
+                try { $proc.Kill() } catch {}
+                break
+            }
+        }
+        continue
+    }
+    $line = $readTask.Result
+    if ($null -eq $line) { break }
+    $readTask = $proc.StandardOutput.ReadLineAsync()
     [void]$makemkvFullOutput.Add($line)
+    # A line that is not a repeated progress figure is activity
+    $stallProgress = ConvertFrom-MakeMkvProgressLine -Line $line
+    if (-not $stallProgress -or "$($stallProgress.Current)/$($stallProgress.Total)" -ne $lastProgressKey) {
+        if ($line -notmatch "at offset '\d+'") { $lastActivity = Get-Date }
+    }
 
     # Detect the point where MakeMKV stops enumerating drives and starts the actual rip
     # (Not "Current progress/operation": with --progress=-same those also appear while MakeMKV is
@@ -4418,6 +4518,8 @@ while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
 }
 
 try { $proc.WaitForExit() } catch {}
+if ($stallIcon) { try { $stallIcon.Dispose() } catch {}; $stallIcon = $null }
+if ($stallWarned) { $host.UI.RawUI.WindowTitle = $windowTitle }
 Write-Progress -Id 1 -Activity "MakeMKV" -Completed
 $script:RipBarShown = $false
 if ($progressStartTime) {
@@ -4432,7 +4534,7 @@ if ($progressStartTime) {
 $salvagedFiles = @(Get-ChildItem -Path $makemkvOutputDir -Filter "*.mkv" -ErrorAction SilentlyContinue)
 if ($wasKilledForStuck -and $salvagedFiles.Count -gt 0) {
     $makemkvExitCode = 0
-} elseif ($wasKilledForStuck -or $wasKilledForAuth) {
+} elseif ($wasKilledForStuck -or $wasKilledForAuth -or $wasKilledForStall) {
     $makemkvExitCode = 1
 } else {
     $makemkvExitCode = $proc.ExitCode
@@ -4440,7 +4542,7 @@ if ($wasKilledForStuck -and $salvagedFiles.Count -gt 0) {
 
 $makemkvOutputText = $makemkvFullOutput -join "`n"
 
-if (-not (Test-MakeMkvDriveDisconnected -OutputText $makemkvOutputText)) { break }
+if ($wasKilledForStall -or -not (Test-MakeMkvDriveDisconnected -OutputText $makemkvOutputText)) { break }
 Write-Log "MakeMKV attempt $ripAttempt/$maxRipAttempts - drive disconnected mid-rip"
 if ($ripAttempt -ge $maxRipAttempts) {
     Write-Host "`nThe drive disconnected again - giving up after $maxRipAttempts attempts." -ForegroundColor Red
@@ -4507,7 +4609,11 @@ if ($makemkvExitCode -ne 0) {
     # own unmistakable Windows error text and, unlike the checks below, means the disc WAS read
     # fine; something interrupted writing partway through, so "drive/disc not found" would be
     # actively misleading here.
-    if (Test-MakeMkvDriveDisconnected -OutputText $makemkvOutputText) {
+    if ($wasKilledForStall) {
+        $errorMessage = "MakeMKV stopped responding (nothing written for $([int][math]::Round($stallSeconds / 60)) minutes) and was stopped. A USB drive had probably stopped answering - this one or another, since MakeMKV checks every drive. Replug the drives, then run again"
+        Write-Host "`nERROR: $errorMessage" -ForegroundColor Red
+    }
+    elseif (Test-MakeMkvDriveDisconnected -OutputText $makemkvOutputText) {
         $errorMessage = "The drive disconnected (or the disc was ejected) partway through the rip - check the drive's USB/power connection and that the disc is still seated, then try again"
         Write-Host "`nERROR: $errorMessage" -ForegroundColor Red
     }
@@ -5005,7 +5111,8 @@ if (!(Test-Path $finalOutputDir)) {
     Write-Host "Directory already exists" -ForegroundColor Yellow
 }
 
-$mkvFiles = Get-ChildItem -Path $makemkvOutputDir -Filter "*.mkv"
+$mkvFiles = Get-ChildItem -LiteralPath $makemkvOutputDir -Filter "*.mkv"
+$sourceMkvPaths = @($mkvFiles | ForEach-Object { $_.FullName })   # all that Step 2 may delete afterwards
 
 # Series mode: detect and skip composite mega-file (all episodes in one)
 if ($Series -and $mkvFiles.Count -ge 3) {
@@ -5059,7 +5166,7 @@ foreach ($mkv in $mkvFiles) {
     $inputFile = $mkv.FullName
     $outputFile = $encodeTargets[$mkv.FullName]
     $recoveryLines += "# --- $($mkv.Name) ($([math]::Round($mkv.Length/1GB, 2)) GB) ---"
-    $recoveryLines += "if (!(Test-Path `"$outputFile`")) {"
+    $recoveryLines += "if (!(Test-Path -LiteralPath `"$outputFile`")) {"
     $recoveryLines += "    Write-Host `"Encoding: $($mkv.Name)`" -ForegroundColor Cyan"
     if ($Bluray) {
         # Blu-ray: scan for forced/foreign-language subs only, burn them in
@@ -5124,8 +5231,8 @@ foreach ($mkv in $mkvFiles) {
         Stop-WithError -Step "STEP 2/4: HandBrake encoding" -Message "HandBrake exited with code $handbrakeExitCode while encoding $($mkv.Name)"
     }
 
-    if (Test-Path $outputFile) {
-        $encodedSize = (Get-Item $outputFile).Length
+    if (Test-Path -LiteralPath $outputFile) {
+        $encodedSize = (Get-Item -LiteralPath $outputFile).Length
         Write-Timestamp "Encoding complete: $($mkv.Name)"
         Write-Host "`nEncoding complete: $($mkv.Name)" -ForegroundColor Green
         if ($script:RipTicketPath) { Update-RipTicket -Path $script:RipTicketPath -PartialFile '' }
@@ -5152,9 +5259,11 @@ Write-Host "File handle wait complete" -ForegroundColor Green
 
 # Delete MakeMKV temporary directory after successful encode
 Write-Host "`nChecking for successful encodes..." -ForegroundColor Yellow
-$encodedFiles = Get-ChildItem -Path $finalOutputDir -Filter "*.mp4"
+# Only this run's own encodes count: a film already in the folder must not vouch for them
+$encodedFiles = @($encodeTargets.Values | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-Item -LiteralPath $_ } | Where-Object { $_.Length -gt 0 })
+$script:OwnRipFiles = @($encodedFiles | ForEach-Object { $_.Name })
 $script:EncodedFilesTooSmall = $false
-if ($encodedFiles.Count -gt 0) {
+if ($encodedFiles.Count -gt 0 -and $encodedFiles.Count -eq $encodeTargets.Count) {
     # Safety check: verify largest encoded file is at least 100MB
     # If all files are suspiciously small, encoding likely failed silently
     $largestEncoded = $encodedFiles | Sort-Object Length -Descending | Select-Object -First 1
@@ -5174,10 +5283,39 @@ if ($encodedFiles.Count -gt 0) {
         Write-Log "Opened Recycle Bin for user review"
     } else {
         Write-Host "Found $($encodedFiles.Count) encoded file(s) (largest: $largestSizeMB MB)" -ForegroundColor Green
-        Write-Host "Removing temporary MakeMKV directory: $makemkvOutputDir" -ForegroundColor Yellow
-        Remove-Item -Path $makemkvOutputDir -Recurse -Force
-        Write-Host "Temporary files removed successfully" -ForegroundColor Green
-        Write-Log "Temporary MKV directory removed: $makemkvOutputDir"
+        # Blu-ray film: MP4 cannot hold the disc's picture subtitles (PGS), so copy the feature's
+        # English and forced tracks into .sup files beside it before its MKV is deleted
+        if ($Bluray -and $isMainFeatureDisc) {
+            $featureMkv = $sourceMkvPaths | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).Length } -Descending | Select-Object -First 1
+            if ($featureMkv -and $encodeTargets.ContainsKey($featureMkv)) {
+                Write-Host "Saving the film's subtitle tracks from the disc..." -ForegroundColor Yellow
+                try {
+                    $savedSubs = @(Save-BluraySubtitles -MkvPath $featureMkv -VideoPath $encodeTargets[$featureMkv])
+                } catch {
+                    $savedSubs = @()
+                    Write-Log "WARNING: could not save subtitle tracks: $_"
+                }
+                if ($savedSubs.Count -gt 0) {
+                    $script:OwnRipFiles += $savedSubs
+                    Write-Host "Saved $($savedSubs.Count) subtitle track(s): $($savedSubs -join ', ')" -ForegroundColor Green
+                    Write-Log "Saved subtitle tracks from $(Split-Path $featureMkv -Leaf): $($savedSubs -join ', ')"
+                } elseif (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+                    Write-Host "Subtitle tracks not saved: ffmpeg is not installed (choco install ffmpeg)" -ForegroundColor Gray
+                    Write-Log "Subtitle tracks not saved: ffmpeg not found"
+                } else {
+                    Write-Host "No subtitle tracks to save" -ForegroundColor Gray
+                    Write-Log "No subtitle tracks saved (none found, or ffmpeg failed)"
+                }
+            }
+        }
+        Write-Host "Removing $($sourceMkvPaths.Count) encoded MKV file(s): $makemkvOutputDir" -ForegroundColor Yellow
+        if (Remove-EncodedMkvs -Paths $sourceMkvPaths -Dir $makemkvOutputDir) {
+            Write-Host "Temporary files removed successfully" -ForegroundColor Green
+            Write-Log "Temporary MKV directory removed: $makemkvOutputDir"
+        } else {
+            Write-Host "Folder kept, it holds other files: $makemkvOutputDir" -ForegroundColor Yellow
+            Write-Log "Encoded MKVs removed; folder kept (holds other files): $makemkvOutputDir"
+        }
 
         # Clean up empty parent directories left behind (stop at temp root)
         $parentDir = Split-Path $makemkvOutputDir -Parent
@@ -5194,8 +5332,8 @@ if ($encodedFiles.Count -gt 0) {
         }
     }
 } else {
-    Write-Host "WARNING: No encoded files found. Keeping MakeMKV directory." -ForegroundColor Red
-    Write-Log "WARNING: No encoded files found - keeping MakeMKV directory"
+    Write-Host "WARNING: Not every title has an encoded file. Keeping MakeMKV directory." -ForegroundColor Red
+    Write-Log "WARNING: Only $($encodedFiles.Count) of $($encodeTargets.Count) encoded files found - keeping MakeMKV directory"
 }
 
 # ========== STEP 3: RENAME AND ORGANIZE ==========
@@ -5222,19 +5360,10 @@ if ($currentPath -ne $finalOutputDir.TrimEnd('\')) {
 
 Write-Host "Current directory: $finalOutputDir" -ForegroundColor Yellow
 
-# delete image files that appeared during this run; artwork that was already here is kept
-Write-Host "`nDeleting image files..." -ForegroundColor Yellow
-$imageFiles = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(jpg|jpeg|png|gif|bmp)$' -and $script:PreexistingImages -notcontains $_.Name }
-if ($script:PreexistingImages.Count -gt 0) {
-    Write-Host "Keeping $($script:PreexistingImages.Count) existing artwork file(s)" -ForegroundColor Gray
-}
-if ($imageFiles) {
-    Write-Host "Image files to delete: $($imageFiles.Count)" -ForegroundColor White
-    $imageFiles | ForEach-Object { Write-Host "  - $($_.Name)" -ForegroundColor Gray }
-    $imageFiles | Remove-Item -ErrorAction SilentlyContinue
-    Write-Host "Image files deleted" -ForegroundColor Green
-} else {
-    Write-Host "No image files found" -ForegroundColor Gray
+$otherFiles = @(Get-ChildItem -File | Where-Object { $script:OwnRipFiles -notcontains $_.Name })
+if ($otherFiles.Count -gt 0) {
+    Write-Host "Leaving $($otherFiles.Count) file(s) that are not from this rip as they are:" -ForegroundColor Gray
+    $otherFiles | ForEach-Object { Write-Host "  - $($_.Name)" -ForegroundColor Gray }
 }
 
 if ($script:IsGenreSeries) {
@@ -5278,7 +5407,7 @@ if ($script:IsGenreSeries) {
     }
     $firstEpisodeThisDisc = $nextEpisode
 
-    $episodeFiles = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(mp4|mkv)$' } | Sort-Object Name
+    $episodeFiles = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Extension -match '\.(mp4|mkv)$' } | Sort-Object Name
 
     # Episode titles: -EpisodeNames wins; otherwise fall back to the disc's own volume
     # label, which on a box set like this is the individual film's name. MakeMKV may not
@@ -5363,7 +5492,7 @@ if ($script:IsGenreSeries) {
     $null = Invoke-SeriesEpisodeRename -Directory $finalOutputDir -Title $dirName -Season $Season `
         -StartEpisode $StartEpisode -TmdbSeason $script:TmdbSeason -AllExtras:$Extras `
         -DiscDbDisc $(if ($script:DiscDbLookup) { $script:DiscDbLookup.Disc } else { $null }) `
-        -UndoScriptSource (Join-Path $PSScriptRoot 'undo-rename.ps1') -HandBrakePath $handbrakePath
+        -OnlyFiles $script:OwnRipFiles -UndoScriptSource (Join-Path $PSScriptRoot 'undo-rename.ps1') -HandBrakePath $handbrakePath
 
     # Keep files in disc subdirectory (Jellyfin scans recursively)
     Write-Host "Episodes kept in disc directory: $finalOutputDir" -ForegroundColor Green
@@ -5375,7 +5504,7 @@ if ($script:IsGenreSeries) {
     if ($isMainFeatureDisc) {
         Write-Host "`nPrefixing files with directory name..." -ForegroundColor Yellow
         $dirName = (Get-Item $finalOutputDir).Name
-        $filesToPrefix = Get-ChildItem -File | Where-Object { $_.Name -notlike ($dirName + "-*") }
+        $filesToPrefix = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Name -notlike ($dirName + "-*") }
         if ($filesToPrefix) {
             Write-Host "Files to prefix: $($filesToPrefix.Count)" -ForegroundColor White
             $filesToPrefix | ForEach-Object { Write-Host "  - $($_.Name)" -ForegroundColor Gray }
@@ -5387,11 +5516,13 @@ if ($script:IsGenreSeries) {
                 } else {
                     $newName = $dirName + "-" + $file.Name
                 }
+                $newName = Split-Path (Get-UniqueFilePath -DestDir $finalOutputDir -FileName $newName) -Leaf
                 $maxRetries = 10
                 $retryDelay = 5
                 for ($attempt = 1; $attempt -le $maxRetries; $attempt++) {
                     try {
                         Rename-Item -LiteralPath $file.FullName -NewName $newName -ErrorAction Stop
+                        $script:OwnRipFiles += $newName
                         break
                     } catch [System.IO.IOException] {
                         if ($attempt -eq $maxRetries) {
@@ -5416,7 +5547,7 @@ if ($script:IsGenreSeries) {
         # since $finalOutputDir here IS "<title>\extras") rather than trusting $safeTitle
         # as text - same self-correcting pattern as the Movie-mode branches above/below.
         $dirName = (Get-Item $finalOutputDir).Parent.Name
-        $filesToPrefix = Get-ChildItem -File | Where-Object { $_.Name -notlike ("$dirName-*") }
+        $filesToPrefix = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Name -notlike ("$dirName-*") }
         if ($filesToPrefix) {
             Write-Host "Files to prefix: $($filesToPrefix.Count)" -ForegroundColor White
             $filesToPrefix | ForEach-Object {
@@ -5427,11 +5558,13 @@ if ($script:IsGenreSeries) {
                     $newName = "$dirName-" + $file.Name
                 }
                 Write-Host "  - $($file.Name) -> $newName" -ForegroundColor Gray
+                $newName = Split-Path (Get-UniqueFilePath -DestDir $finalOutputDir -FileName $newName) -Leaf
                 $maxRetries = 10
                 $retryDelay = 5
                 for ($attempt = 1; $attempt -le $maxRetries; $attempt++) {
                     try {
                         Rename-Item -LiteralPath $file.FullName -NewName $newName -ErrorAction Stop
+                        $script:OwnRipFiles += $newName
                         break
                     } catch [System.IO.IOException] {
                         if ($attempt -eq $maxRetries) {
@@ -5453,7 +5586,7 @@ if ($script:IsGenreSeries) {
         # Disc 2+: prefix with "MovieName-Special Features-originalfilename"
         Write-Host "`nPrefixing special features files..." -ForegroundColor Yellow
         $dirName = (Get-Item $finalOutputDir).Name
-        $filesToPrefix = Get-ChildItem -File | Where-Object { $_.Name -notlike ($dirName + "-*") }
+        $filesToPrefix = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Name -notlike ($dirName + "-*") }
         if ($filesToPrefix) {
             Write-Host "Files to prefix: $($filesToPrefix.Count)" -ForegroundColor White
             $filesToPrefix | ForEach-Object {
@@ -5464,11 +5597,13 @@ if ($script:IsGenreSeries) {
                     $newName = $dirName + "-Special Features-" + $file.Name
                 }
                 Write-Host "  - $($file.Name) -> $newName" -ForegroundColor Gray
+                $newName = Split-Path (Get-UniqueFilePath -DestDir $finalOutputDir -FileName $newName) -Leaf
                 $maxRetries = 10
                 $retryDelay = 5
                 for ($attempt = 1; $attempt -le $maxRetries; $attempt++) {
                     try {
                         Rename-Item -LiteralPath $file.FullName -NewName $newName -ErrorAction Stop
+                        $script:OwnRipFiles += $newName
                         break
                     } catch [System.IO.IOException] {
                         if ($attempt -eq $maxRetries) {
@@ -5491,9 +5626,9 @@ if ($script:IsGenreSeries) {
     # Movie disc 1 only: add 'Feature' suffix to largest file
     if ($isMainFeatureDisc) {
         Write-Host "`nChecking for Feature file..." -ForegroundColor Yellow
-        $featureExists = Get-ChildItem -File | Where-Object { $_.Name -match $featurePattern }
+        $featureExists = Get-ChildItem -File | Where-Object { $_.Name -match $featurePattern -and $_.Extension -match '^\.(mp4|mkv|m4v|avi|mov|wmv)$' }
         if (!$featureExists) {
-            $largestFile = Get-ChildItem -File | Where-Object { $_.Name -notmatch $featureExcludePattern } | Sort-Object Length -Descending | Select-Object -First 1
+            $largestFile = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Name -notmatch $featureExcludePattern } | Sort-Object Length -Descending | Select-Object -First 1
             if ($largestFile) {
                 Write-Host "Largest file: $($largestFile.Name) ($([math]::Round($largestFile.Length/1GB, 2)) GB)" -ForegroundColor White
                 # -Bluray rips get "-Feature-BluRay" so Jellyfin can tell the Blu-ray version
@@ -5516,6 +5651,12 @@ if ($script:IsGenreSeries) {
                     }
                 }
                 Write-Host "Feature file renamed successfully" -ForegroundColor Green
+                $script:OwnRipFiles += $newName
+                $renamedSubs = @(Rename-SubtitleSidecars -Dir $largestFile.DirectoryName -OldBaseName $largestFile.BaseName -NewBaseName ([System.IO.Path]::GetFileNameWithoutExtension($newName)) -OnlyFiles $script:OwnRipFiles)
+                if ($renamedSubs.Count -gt 0) {
+                    $script:OwnRipFiles += $renamedSubs
+                    Write-Log "Subtitle files renamed to follow the film: $($renamedSubs -join ', ')"
+                }
                 Write-Log "Feature file: $($largestFile.Name) -> $newName ($([math]::Round($largestFile.Length/1GB, 2)) GB)"
             }
         } else {
@@ -5550,29 +5691,28 @@ if ($script:IsGenreSeries) {
     } elseif ($isMainFeatureDisc) {
         # Disc 1: move non-feature videos to extras
         Write-Host "`nChecking for non-feature videos..." -ForegroundColor Yellow
-        $nonFeatureVideos = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notlike "*Feature*" -and $_.Name -notmatch $featureExcludePattern }
+        $nonFeatureVideos = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and ($script:Config_LibraryStyle -eq 'plex' -or $_.Name -notlike "*Feature*") -and $_.Name -notmatch $featureExcludePattern }
         if ($nonFeatureVideos) {
             Write-Host "Non-feature videos found: $($nonFeatureVideos.Count)" -ForegroundColor White
             $nonFeatureVideos | ForEach-Object { Write-Host "  - $($_.Name)" -ForegroundColor Gray }
 
-            if (!(Test-Path "extras")) {
-                Write-Host "Creating extras directory..." -ForegroundColor Yellow
-                md extras | Out-Null
+            if (!(Test-Path -LiteralPath $extrasDir)) {
+                Write-Host "Creating extras directory ($script:ExtrasFolderName)..." -ForegroundColor Yellow
+                New-Item -ItemType Directory -Path $extrasDir -Force | Out-Null
                 Write-Host "Extras directory created" -ForegroundColor Green
             } else {
                 Write-Host "Extras directory already exists" -ForegroundColor Gray
             }
 
             Write-Host "Moving files to extras..." -ForegroundColor Yellow
-            foreach ($video in $nonFeatureVideos) {
-                $uniquePath = Get-UniqueFilePath -DestDir $extrasDir -FileName $video.Name
-                $newName = [System.IO.Path]::GetFileName($uniquePath)
-                if ($newName -ne $video.Name) {
-                    Write-Host "  - $($video.Name) -> $newName (renamed to avoid clash)" -ForegroundColor Yellow
-                } else {
-                    Write-Host "  - $($video.Name)" -ForegroundColor Gray
-                }
-                Move-Item -Path $video.FullName -Destination $uniquePath
+            # Numbered names ("Film-Extra01.mp4") instead of MakeMKV's "title_t01", in disc order
+            $filmName = Split-Path (Split-Path $extrasDir -Parent) -Leaf
+            foreach ($video in @($nonFeatureVideos | Sort-Object Name)) {
+                $newName = Get-NextExtraFileName -ExtrasDir $extrasDir -FilmName $filmName -Extension $video.Extension
+                $uniquePath = Join-Path $extrasDir $newName
+                Write-Host "  - $($video.Name) -> $script:ExtrasFolderName\$newName" -ForegroundColor Gray
+                Write-Log "Extra: $($video.Name) -> $script:ExtrasFolderName\$newName"
+                Move-Item -LiteralPath $video.FullName -Destination $uniquePath -ErrorAction Stop
             }
             Write-Host "Files moved to extras" -ForegroundColor Green
             Write-Log "Moved $($nonFeatureVideos.Count) non-feature file(s) to extras"
@@ -5583,6 +5723,14 @@ if ($script:IsGenreSeries) {
         # Extras disc: files already encoded directly into extras directory — no move needed
         Write-Host "`nExtras files already in: $finalOutputDir" -ForegroundColor Green
         Write-Log "Extras files encoded directly to extras directory — no move needed"
+        $filmName = Split-Path (Split-Path $finalOutputDir -Parent) -Leaf
+        foreach ($video in @(Get-ChildItem -LiteralPath $finalOutputDir -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notmatch '-Extra\d+\.[^.]+$' } | Sort-Object Name)) {
+            $newName = Get-NextExtraFileName -ExtrasDir $finalOutputDir -FilmName $filmName -Extension $video.Extension
+            Rename-Item -LiteralPath $video.FullName -NewName $newName -ErrorAction Stop
+            $script:OwnRipFiles += $newName
+            Write-Host "  - $($video.Name) -> $newName" -ForegroundColor Gray
+            Write-Log "Extra: $($video.Name) -> $newName"
+        }
     } else {
         # Disc 2+: move videos to extras folder (exclude Feature file from disc 1)
         Write-Host "`nMoving special features to extras folder..." -ForegroundColor Yellow
@@ -5596,18 +5744,17 @@ if ($script:IsGenreSeries) {
         }
 
         # Exclude Feature file (may have been created by disc 1)
-        $videoFiles = Get-ChildItem -File | Where-Object { $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notmatch '-Feature(-BluRay)?\.[^.]+$' }
+        $videoFiles = Get-ChildItem -File | Where-Object { $script:OwnRipFiles -contains $_.Name -and $_.Extension -match '\.(mp4|avi|mkv|mov|wmv)$' -and $_.Name -notmatch $featureExcludePattern }
         if ($videoFiles) {
             Write-Host "Videos to move: $($videoFiles.Count)" -ForegroundColor White
-            foreach ($video in $videoFiles) {
-                $uniquePath = Get-UniqueFilePath -DestDir $extrasDir -FileName $video.Name
-                $newName = [System.IO.Path]::GetFileName($uniquePath)
-                if ($newName -ne $video.Name) {
-                    Write-Host "  - $($video.Name) -> $newName (renamed to avoid clash)" -ForegroundColor Yellow
-                } else {
-                    Write-Host "  - $($video.Name)" -ForegroundColor Gray
-                }
-                Move-Item -Path $video.FullName -Destination $uniquePath
+            # Numbered names ("Film-Extra01.mp4") instead of MakeMKV's "title_t01", in disc order
+            $filmName = Split-Path (Split-Path $extrasDir -Parent) -Leaf
+            foreach ($video in @($videoFiles | Sort-Object Name)) {
+                $newName = Get-NextExtraFileName -ExtrasDir $extrasDir -FilmName $filmName -Extension $video.Extension
+                $uniquePath = Join-Path $extrasDir $newName
+                Write-Host "  - $($video.Name) -> $script:ExtrasFolderName\$newName" -ForegroundColor Gray
+                Write-Log "Extra: $($video.Name) -> $script:ExtrasFolderName\$newName"
+                Move-Item -LiteralPath $video.FullName -Destination $uniquePath -ErrorAction Stop
             }
             Write-Host "Files moved to extras" -ForegroundColor Green
             Write-Log "Moved $($videoFiles.Count) special features file(s) to extras"
@@ -5636,6 +5783,14 @@ Write-Host "========================================" -ForegroundColor Cyan
 # Always show title being processed
 Write-Host "`nProcessed: $(Get-TitleSummary)" -ForegroundColor White
 Write-Host "Final location: $finalOutputDir" -ForegroundColor White
+if ($Bluray -and $isMainFeatureDisc -and -not $script:ForeignFeature) {
+    $savedSubNames = @(Get-ChildItem -LiteralPath $finalOutputDir -File -Filter '*.sup' -ErrorAction SilentlyContinue | Where-Object { $script:OwnRipFiles -contains $_.Name } | ForEach-Object { $_.Name })
+    Write-Host "`n--- SUBTITLES ---" -ForegroundColor Cyan
+    foreach ($line in (Get-SubtitleHelpLines -Title $title -ImdbId $script:PickedImdbId -Saved $savedSubNames)) {
+        Write-Host $line -ForegroundColor $(if ($line -match '^\S') { 'White' } else { 'Gray' })
+    }
+    Write-Log "Subtitles saved: $(if ($savedSubNames) { $savedSubNames -join ', ' } else { 'none' })"
+}
 if ($script:PartialRipWarning) {
     Write-Host "INCOMPLETE DISC: $($script:PartialRipWarning) - rip it again for the rest." -ForegroundColor Red
 }

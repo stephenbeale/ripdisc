@@ -14,6 +14,8 @@
       $script:Config_DriveLabels     - Hashtable of drive index -> label
       $script:Config_TmdbApiKey      - TMDb API key (may be empty)
       $script:Config_MovieFolderNaming - 'title' or 'title-year' (movie / genre-film folders)
+      $script:Config_LibraryStyle    - 'jellyfin' (Title-Feature.mp4, extras\) or 'plex' (Title.mp4, Other\)
+      $script:ExtrasFolderName       - 'extras' or 'Other', from the library style
       $script:Config_AskFolderYear   - $false when the user chose "never ask" at the year prompt
       $script:Config_LibraryFolders  - Media server library folder names on the output drive (may be empty)
 #>
@@ -125,6 +127,15 @@ $script:Config_MovieFolderNaming = if ($cfg -and "$($cfg.movieFolderNaming)" -in
 # [N] at the year prompt saves askFolderYear = false; setup.ps1 step 7 turns it back on.
 # Years found without asking (the title picked from the list, an existing folder) still count.
 $script:Config_AskFolderYear = -not ($cfg -and $cfg.PSObject.Properties['askFolderYear'] -and $cfg.askFolderYear -eq $false)
+
+# Library style (setup.ps1 step 7) - how a film's files are named for the media server:
+#   jellyfin (default, the original naming): "Film (1970)-Feature.mp4", extras in "extras\",
+#             Blu-ray "-Feature-BluRay", parts "-Part 1"
+#   plex:     "Film (1970).mp4", extras in "Other\" (Jellyfin reads Other too),
+#             Blu-ray "Film (1970) - BluRay.mp4", parts "Film (1970) - pt1.mp4"
+# Plex does not know an "extras" folder or a "-Feature" suffix. Series naming is the same in both.
+$script:Config_LibraryStyle = if ($cfg -and "$($cfg.libraryStyle)" -in @('jellyfin', 'plex')) { "$($cfg.libraryStyle)".ToLower() } else { 'jellyfin' }
+$script:ExtrasFolderName = if ($script:Config_LibraryStyle -eq 'plex') { 'Other' } else { 'extras' }
 
 # Saves one setting into ripdisc-config.json, keeping every other key. Creates the file if
 # it is missing. Returns $true when written; a failure is reported, never fatal.
@@ -618,8 +629,16 @@ function Resolve-LegacySafeTitle {
 # "-Feature-BluRay" for -Bluray, else "-Feature". Version-specific on purpose: a genre
 # folder can hold the DVD "-Feature" and the Blu-ray "-Feature-BluRay" side by side
 # (Jellyfin shows them as two versions), so one must not count as the other's clash.
+#
+# Plex style names the main file after its folder ("Film (1970).mp4"), so its patterns hold
+# the placeholder {FOLDER}; Get-ExistingFeatureFile and Resolve-FeaturePattern fill it in.
 function Get-FeatureNamePattern {
-    param([switch]$Bluray, [int]$Part = 0)
+    param([switch]$Bluray, [int]$Part = 0, [string]$Style = $script:Config_LibraryStyle)
+    if ($Style -eq 'plex') {
+        if ($Part -gt 0) { return "^{FOLDER} - pt$Part\.[^.]+$" }
+        if ($Bluray) { return '^{FOLDER} - BluRay\.[^.]+$' }
+        return '^{FOLDER}\.[^.]+$'
+    }
     if ($Part -gt 0) { return "-Part $Part\.[^.]+$" }
     if ($Bluray) { return '-Feature-BluRay\.[^.]+$' }
     return '-Feature\.[^.]+$'
@@ -629,6 +648,34 @@ function Get-FeatureNamePattern {
 # these as this disc's largest file and never moves one into extras.
 $script:AnyFeaturePattern = '-Feature(-BluRay)?\.[^.]+$'
 
+# What Step 3 adds to the folder name for this run's main file: "-Feature", "-Feature-BluRay",
+# "-Part 2" (jellyfin) or "", " - BluRay", " - pt2" (plex).
+function Get-FeatureSuffix {
+    param([switch]$Bluray, [int]$Part = 0, [string]$Style = $script:Config_LibraryStyle)
+    if ($Style -eq 'plex') {
+        if ($Part -gt 0) { return " - pt$Part" }
+        if ($Bluray) { return ' - BluRay' }
+        return ''
+    }
+    if ($Part -gt 0) { return "-Part $Part" }
+    if ($Bluray) { return '-Feature-BluRay' }
+    return '-Feature'
+}
+
+# Every main file a folder can hold (either version, any part): never picked as this disc's
+# largest file and never moved into the extras folder.
+function Get-FeatureExcludePattern {
+    param([string]$Style = $script:Config_LibraryStyle)
+    if ($Style -eq 'plex') { return '^{FOLDER}( - BluRay| - pt\d+)?\.[^.]+$' }
+    return '-Part \d+\.[^.]+$|' + $script:AnyFeaturePattern
+}
+
+# Fills a pattern's {FOLDER} placeholder (plex style) with the folder's name, as a literal.
+function Resolve-FeaturePattern {
+    param([string]$Pattern, [string]$FolderName)
+    return $Pattern.Replace('{FOLDER}', [regex]::Escape("$FolderName"))
+}
+
 # The main-feature file already in $FolderPath (e.g. "Scarface-Feature.mp4"), or $null.
 # A Disc 1 rip must never be put in a folder that already holds a film: Step 3 would see
 # "Feature already exists" and sweep the new film into extras (Scarface 1932 into the
@@ -636,6 +683,7 @@ $script:AnyFeaturePattern = '-Feature(-BluRay)?\.[^.]+$'
 function Get-ExistingFeatureFile {
     param([string]$FolderPath, [Parameter(Mandatory)][string]$Pattern)
     if (-not $FolderPath -or -not (Test-Path -LiteralPath $FolderPath -PathType Container)) { return $null }
+    $Pattern = $Pattern.Replace('{FOLDER}', [regex]::Escape((Split-Path -Leaf $FolderPath)))
     $hit = Get-ChildItem -LiteralPath $FolderPath -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match $Pattern -and $_.Extension -match '^\.(mp4|mkv|m4v|avi|mov|wmv)$' } |
         Select-Object -First 1
@@ -668,8 +716,13 @@ function Read-FilmPartChoice {
     Write-Host "`nDisc $Disc holds a $len title - as long as a film. Is it Part $Disc of the film itself?" -ForegroundColor Cyan
     Write-Host "  (Long films such as Dances with Wolves or Gettysburg are split across two discs.)" -ForegroundColor Gray
     while ($true) {
-        Write-Host "  [P]     Yes - Part $Disc of the film: saved as `"$name-Part $Disc`" beside Disc 1, and Disc 1's" -ForegroundColor White
-        Write-Host "          `"-Feature`" file becomes `"-Part 1`" so Jellyfin plays the parts as one film" -ForegroundColor White
+        if ($script:Config_LibraryStyle -eq 'plex') {
+            Write-Host "  [P]     Yes - Part $Disc of the film: saved as `"$name - pt$Disc`" beside Disc 1, and Disc 1's" -ForegroundColor White
+            Write-Host "          film file becomes `"$name - pt1`" so Plex/Jellyfin play the parts as one film" -ForegroundColor White
+        } else {
+            Write-Host "  [P]     Yes - Part $Disc of the film: saved as `"$name-Part $Disc`" beside Disc 1, and Disc 1's" -ForegroundColor White
+            Write-Host "          `"-Feature`" file becomes `"-Part 1`" so Jellyfin plays the parts as one film" -ForegroundColor White
+        }
         Write-Host "  [Enter] No - a special-features disc (extras)" -ForegroundColor White
         Write-Host "  [A]     Abort (nothing ripped)" -ForegroundColor Gray
         $answer = & $ReadInput "Choice"
@@ -689,26 +742,89 @@ function Read-FilmPartChoice {
 # one film. Does nothing when a Part 1 already exists or there is no Feature. Returns
 # "old -> new" when it renamed, else $null. Rename errors are thrown to the caller.
 function Rename-FeatureToPartOne {
-    param([string]$FolderPath, [switch]$Bluray)
+    param([string]$FolderPath, [switch]$Bluray, [string]$Style = $script:Config_LibraryStyle)
     if (-not $FolderPath -or -not (Test-Path -LiteralPath $FolderPath -PathType Container)) { return $null }
-    if (Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Part 1)) { return $null }
-    $feature = Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Bluray:$Bluray)
+    if (Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Part 1 -Style $Style)) { return $null }
+    $feature = Get-ExistingFeatureFile -FolderPath $FolderPath -Pattern (Get-FeatureNamePattern -Bluray:$Bluray -Style $Style)
     if (-not $feature) { return $null }
-    $newName = $feature -replace '-Feature(-BluRay)?(\.[^.]+)$', '-Part 1$2'
+    # plex: "Film (1970).mp4" or "Film (1970) - BluRay.mp4" -> "Film (1970) - pt1.mp4"
+    $newName = if ($Style -eq 'plex') { (Split-Path -Leaf $FolderPath) + ' - pt1' + [System.IO.Path]::GetExtension($feature) }
+               else { $feature -replace '-Feature(-BluRay)?(\.[^.]+)$', '-Part 1$2' }
     if ($newName -eq $feature -or (Test-Path -LiteralPath (Join-Path $FolderPath $newName))) { return $null }
     Rename-Item -LiteralPath (Join-Path $FolderPath $feature) -NewName $newName -ErrorAction Stop
     return "$feature -> $newName"
 }
 
-# Names of the image files already in $Dir (empty when it does not exist). Taken before
-# a run so Step 3's image clean-up only removes images that appeared during the run and
-# never an existing film's Jellyfin artwork (folder.jpg, backdrop.jpg ...) when a Disc 2,
-# -Extras or continue run writes into that film's folder.
-function Get-ImageFileNames {
+# ========== NEVER TOUCH FILES THIS RIP DID NOT MAKE ==========
+# The output folder may already hold someone's library (films, artwork, .nfo, subtitles).
+# Step 3 only renames and moves names in $script:OwnRipFiles, nothing in the output folder is
+# deleted, and only MKVs that were encoded are removed from the temp folder.
+
+# True when an MP4 was finished: HandBrake writes the "moov" index last, so a half-written
+# file has none and cannot be played. Reads only the top-level box headers.
+function Test-Mp4Complete {
+    param([Parameter(Mandatory)][string]$Path)
+    $stream = $null
+    try {
+        $stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+        $header = New-Object byte[] 16
+        $pos = [long]0
+        while ($pos + 8 -le $stream.Length) {
+            $stream.Position = $pos
+            $read = $stream.Read($header, 0, 16)
+            if ($read -lt 8) { return $false }
+            $size = ([long]$header[0] * 16777216) + ([long]$header[1] * 65536) + ([long]$header[2] * 256) + [long]$header[3]
+            $type = [System.Text.Encoding]::ASCII.GetString($header, 4, 4)
+            if ($size -eq 1) {
+                if ($read -lt 16) { return $false }
+                $size = [long]0
+                for ($i = 8; $i -lt 16; $i++) { $size = $size * 256 + $header[$i] }
+            } elseif ($size -eq 0) {
+                $size = $stream.Length - $pos
+            }
+            if ($size -lt 8 -or $pos + $size -gt $stream.Length) { return $false }
+            if ($type -eq 'moov') { return $true }
+            $pos += $size
+        }
+        return $false
+    } catch {
+        return $false
+    } finally {
+        if ($stream) { $stream.Dispose() }
+    }
+}
+
+# The finished encode of $Mkv already in $Dir (FileInfo), or $null. The same name is not
+# enough: every disc has a title_t00, and an interrupted encode leaves half a file. It must
+# be complete and no older than the MKV. "-1", "-2" are the names rip-disc.ps1 uses when the
+# plain one was taken.
+function Get-FinishedEncode {
+    param([Parameter(Mandatory)][System.IO.FileInfo]$Mkv, [Parameter(Mandatory)][string]$Dir)
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return $null }
+    $pattern = '^' + [regex]::Escape($Mkv.BaseName) + '(-\d+)?\.mp4$'
+    return Get-ChildItem -LiteralPath $Dir -File |
+        Where-Object { $_.Name -match $pattern -and $_.LastWriteTimeUtc -ge $Mkv.LastWriteTimeUtc -and (Test-Mp4Complete $_.FullName) } |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+}
+
+# Names in $Dir that still carry MakeMKV's title number (title_t00.mp4, Southpaw-t01.mp4,
+# Cream-title_t02-1.mp4): what an interrupted rip leaves behind, less any half-written MP4. Used only when resuming at
+# Step 3, where the MKVs are gone and the name is all there is to go on.
+function Get-RawRipFileNames {
     param([string]$Dir)
     if (-not $Dir -or -not (Test-Path -LiteralPath $Dir -PathType Container)) { return @() }
-    return @(Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Extension -match '^\.(jpg|jpeg|png|gif|bmp)$' } | ForEach-Object { $_.Name })
+    return @(Get-ChildItem -LiteralPath $Dir -File |
+        Where-Object { $_.Name -match '(^|[_-])t\d{2,}(-\d+)?\.(mp4|avi|mkv|mov|wmv)$' -and ($_.Extension -ne '.mp4' -or (Test-Mp4Complete $_.FullName)) } | ForEach-Object { $_.Name })
+}
+
+# Removes the MKVs that were encoded, then $Dir if that leaves it empty. Never recursive.
+# Returns $true when the folder itself was removed.
+function Remove-EncodedMkvs {
+    param([string[]]$Paths, [Parameter(Mandatory)][string]$Dir)
+    foreach ($p in $Paths) { Remove-Item -LiteralPath $p -Force -ErrorAction Stop }
+    if (@(Get-ChildItem -LiteralPath $Dir -Force -ErrorAction Stop).Count -gt 0) { return $false }
+    Remove-Item -LiteralPath $Dir -Force -ErrorAction Stop
+    return $true
 }
 
 # True when this window is Windows Terminal. WT_SESSION is only set for shells Terminal starts
@@ -896,4 +1012,146 @@ if (-not $script:Config_HandBrakePath) {
     Write-Host "  Or run: .\setup.ps1" -ForegroundColor Yellow
     Write-Host "  Or set path in ripdisc-config.json" -ForegroundColor Yellow
     exit 1
+}
+
+# ========== EXTRAS NAMES AND BLU-RAY SUBTITLES ==========
+
+# Next free extras name in $ExtrasDir: "<Film>-Extra01.mp4", "<Film>-Extra02.mp4"...
+# Numbering carries on after the highest "<Film>-Extra##" already there (any extension), so
+# a Disc 2 never reuses Disc 1's numbers and nothing is ever overwritten.
+function Get-NextExtraFileName {
+    param([Parameter(Mandatory)][string]$ExtrasDir, [Parameter(Mandatory)][string]$FilmName,
+          [Parameter(Mandatory)][string]$Extension, [string[]]$AlsoTaken = @())
+    $pattern = '^' + [regex]::Escape($FilmName) + '-Extra(\d+)(?:\.|$)'
+    $existing = @()
+    if (Test-Path -LiteralPath $ExtrasDir) {
+        $existing = @(Get-ChildItem -LiteralPath $ExtrasDir -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    }
+    $highest = 0
+    foreach ($name in @($existing) + @($AlsoTaken)) {
+        $m = [regex]::Match([string]$name, $pattern, 'IgnoreCase')
+        if ($m.Success -and [int]$m.Groups[1].Value -gt $highest) { $highest = [int]$m.Groups[1].Value }
+    }
+    $n = $highest + 1
+    while ($true) {
+        $name = '{0}-Extra{1:D2}{2}' -f $FilmName, $n, $Extension
+        if (-not (Test-Path -LiteralPath (Join-Path $ExtrasDir $name)) -and $AlsoTaken -notcontains $name) { return $name }
+        $n++
+    }
+}
+
+# Subtitle tracks of a Blu-ray feature worth keeping beside the MP4. MP4 cannot hold Blu-ray
+# picture subtitles (PGS), so without this they are lost when the MKV is deleted. Keeps
+# English and untagged tracks, and every forced track; with no English at all, keeps them all.
+# $Streams: objects with Index, Codec, Language, Forced (from Get-MkvSubtitleStreams).
+function Select-SubtitleStreamsToKeep {
+    param([object[]]$Streams)
+    $pgs = @($Streams | Where-Object { $_ -and $_.Codec -eq 'hdmv_pgs_subtitle' })
+    if ($pgs.Count -eq 0) { return @() }
+    $english = @($pgs | Where-Object { $_.Forced -or (-not $_.Language) -or $_.Language -in @('eng', 'en', 'und') })
+    if (@($english | Where-Object { $_.Language -in @('eng', 'en') }).Count -eq 0) { return $pgs }
+    return $english
+}
+
+# Jellyfin-style sidecar names for kept tracks: "<video base>.eng.sup", "<video base>.eng.forced.sup";
+# a second track with the same language and flag gets ".2", ".3"... Names in $Taken are avoided.
+function Get-SubtitleSidecarNames {
+    param([Parameter(Mandatory)][string]$VideoBaseName, [object[]]$Streams, [string[]]$Taken = @())
+    $used = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($t in $Taken) { [void]$used.Add($t) }
+    $result = @()
+    foreach ($s in $Streams) {
+        $lang = if ($s.Language) { $s.Language.ToLowerInvariant() } else { 'und' }
+        $stem = "$VideoBaseName.$lang" + $(if ($s.Forced) { '.forced' } else { '' })
+        $name = "$stem.sup"
+        $k = 2
+        while ($used.Contains($name)) { $name = "$stem.$k.sup"; $k++ }
+        [void]$used.Add($name)
+        $result += [pscustomobject]@{ Index = $s.Index; Name = $name; Language = $lang; Forced = [bool]$s.Forced }
+    }
+    return $result
+}
+
+# Subtitle streams in a video file, read with ffprobe (no drive access, the file only).
+function Get-MkvSubtitleStreams {
+    param([Parameter(Mandatory)][string]$FfprobePath, [Parameter(Mandatory)][string]$Path)
+    try {
+        $json = & $FfprobePath -v error -select_streams s -show_entries 'stream=index,codec_name:stream_tags=language:stream_disposition=forced' -of json -- $Path 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $json) { return @() }
+        $data = ($json -join "`n") | ConvertFrom-Json
+    } catch {
+        return @()   # ffprobe missing or unreadable output: no tracks, the rip carries on
+    }
+    return @($data.streams | ForEach-Object {
+        [pscustomobject]@{
+            Index = [int]$_.index; Codec = [string]$_.codec_name
+            Language = $(if ($_.tags -and $_.tags.language) { [string]$_.tags.language } else { '' })
+            Forced = [bool]($_.disposition -and $_.disposition.forced -eq 1)
+        }
+    })
+}
+
+# Copies the feature's kept subtitle tracks out of the MKV into .sup files beside the MP4,
+# in one pass, never overwriting (ffmpeg -n). Returns the names written (only files that
+# exist and are not empty), or an empty list when ffmpeg/ffprobe are missing or it fails.
+function Save-BluraySubtitles {
+    param([Parameter(Mandatory)][string]$MkvPath, [Parameter(Mandatory)][string]$VideoPath,
+          [string]$FfmpegPath, [string]$FfprobePath)
+    if (-not $FfmpegPath) { $FfmpegPath = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source }
+    if (-not $FfprobePath) { $FfprobePath = (Get-Command ffprobe -ErrorAction SilentlyContinue).Source }
+    if (-not $FfmpegPath -or -not $FfprobePath) { return @() }
+    $keep = Select-SubtitleStreamsToKeep -Streams (Get-MkvSubtitleStreams -FfprobePath $FfprobePath -Path $MkvPath)
+    if (@($keep).Count -eq 0) { return @() }
+    $dir = [System.IO.Path]::GetDirectoryName($VideoPath)
+    $base = [System.IO.Path]::GetFileNameWithoutExtension($VideoPath)
+    $taken = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    $plan = Get-SubtitleSidecarNames -VideoBaseName $base -Streams $keep -Taken $taken
+    $ffArgs = @('-v', 'error', '-n', '-i', $MkvPath)
+    foreach ($p in $plan) { $ffArgs += @('-map', "0:$($p.Index)", '-c', 'copy', (Join-Path $dir $p.Name)) }
+    & $FfmpegPath @ffArgs 2>&1 | Out-Null
+    return @($plan | Where-Object {
+        $f = Join-Path $dir $_.Name
+        (Test-Path -LiteralPath $f) -and (Get-Item -LiteralPath $f).Length -gt 0
+    } | ForEach-Object { $_.Name })
+}
+
+# Renames a video's subtitle sidecars ("<old base>.eng.sup") to follow the video's new name.
+# Only names in $OnlyFiles are touched; a target that already exists is left alone.
+# Returns the new names.
+function Rename-SubtitleSidecars {
+    param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][string]$OldBaseName,
+          [Parameter(Mandatory)][string]$NewBaseName, [string[]]$OnlyFiles = @())
+    $renamed = @()
+    $prefix = "$OldBaseName."
+    foreach ($f in @(Get-ChildItem -LiteralPath $Dir -File -Filter '*.sup' -ErrorAction SilentlyContinue)) {
+        if (-not $f.Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($OnlyFiles -notcontains $f.Name) { continue }
+        $newName = $NewBaseName + $f.Name.Substring($OldBaseName.Length)
+        if (Test-Path -LiteralPath (Join-Path $Dir $newName)) { continue }
+        Rename-Item -LiteralPath $f.FullName -NewName $newName -ErrorAction Stop
+        $renamed += $newName
+    }
+    return $renamed
+}
+
+# End-screen lines on where to get subtitles for a Blu-ray film: what was saved from the disc,
+# then other places to look. OpenSubtitles links go straight to the film when its IMDb id is
+# known ("tt0405159"), otherwise to a title search.
+function Get-SubtitleHelpLines {
+    param([string]$Title, [string]$ImdbId, [string[]]$Saved = @())
+    $lines = @()
+    if (@($Saved).Count -gt 0) {
+        $lines += "Saved from the disc (Jellyfin shows them as subtitle choices):"
+        $lines += @($Saved | ForEach-Object { "  $_" })
+    } else {
+        $lines += "No subtitle tracks were saved from the disc (MP4 cannot hold Blu-ray subtitles)."
+    }
+    $lines += "Other ways to get subtitles:"
+    $lines += "  1. Jellyfin: open the film > ... > Edit subtitles > Search (needs the free Open Subtitles plugin)"
+    $digits = if ($ImdbId -match '^tt(\d+)$') { $Matches[1] } else { $null }
+    $url = if ($digits) { "https://www.opensubtitles.org/en/search/sublanguageid-eng/imdbid-$digits" }
+           else { "https://www.opensubtitles.org/en/search2/sublanguageid-eng/moviename-$([uri]::EscapeDataString($Title))" }
+    $lines += "  2. OpenSubtitles: $url"
+    $lines += "  3. Subtitle Edit (free) turns a .sup into a text .srt, for players that cannot show picture subtitles"
+    return $lines
 }
