@@ -33,6 +33,8 @@ public class RipSessionControl : UserControl, ITabSession
     private readonly NumericUpDown _disc = new() { Minimum = 1, Maximum = 99, Value = 1, Width = 60 };
     private readonly ComboBox _drive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly ComboBox _outputDrive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly LinkLabel _nameDisc = new() { Text = "Name this drive", AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
+    private readonly LinkLabel _nameOutput = new() { Text = "Name this drive", AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
     private readonly LinkLabel _makeDefaultOutput = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
     private readonly CheckBox _queue = new() { Text = "Rip now, encode later (adds to the queue)", AutoSize = true };
     private readonly CheckBox _bluray = new() { Text = "This is a Blu-ray", AutoSize = true };
@@ -251,7 +253,20 @@ public class RipSessionControl : UserControl, ITabSession
         _makeDefaultOutput.LinkClicked += (_, _) => MakeOutputDriveDefault();
 
         var disc = new Card("Disc");
-        disc.AddField("Disc drive", new Row((_drive, true), (_fromDisc, false)));
+        foreach (var link in new[] { _nameDisc, _nameOutput })
+        {
+            link.Font = Theme.Small;
+            link.LinkColor = Theme.Link;
+            _tips.SetToolTip(link, "Give the drive your own name, shown in every list");
+        }
+        _nameDisc.LinkClicked += (_, _) => NameDrive(_drive);
+        _nameOutput.LinkClicked += (_, _) => NameDrive(_outputDrive);
+        NameDriveDialog.Names.Changed += DriveNamesChanged;
+        Disposed += (_, _) => NameDriveDialog.Names.Changed -= DriveNamesChanged;
+        disc.Add(new Row((Card.Caption("Disc drive"), false), (_nameDisc, false)));
+        var discRow = disc.Add(new Row((_drive, true), (_fromDisc, false)));
+        discRow.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        discRow.Margin = new Padding(0, 0, 0, 4);
 
         var title = new Card("Title");
         title.AddField("Suggested", new Row((_suggested, true), (_useSuggestion, false)));
@@ -267,7 +282,7 @@ public class RipSessionControl : UserControl, ITabSession
         _series.CheckedChanged += (_, _) => naming.Visible = _series.Checked;
 
         var output = new Card("Save to");
-        output.Add(new Row((Card.Caption("Drive or folder"), false), (_makeDefaultOutput, false)));
+        output.Add(new Row((Card.Caption("Drive or folder"), false), (_makeDefaultOutput, false), (_nameOutput, false)));
         var place = output.Add(new Row((_outputDrive, true), (_pickFolder, false)));
         place.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         place.Margin = new Padding(0, 0, 0, 4);
@@ -361,7 +376,7 @@ public class RipSessionControl : UserControl, ITabSession
                 continue;
 
             if (drive.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Network)
-                _outputDrive.Items.Add(new DriveItem(letter, DescribeDisk(drive), null));
+                _outputDrive.Items.Add(DescribeDisk(letter, drive));
         }
 
         SelectOrAdd(_outputDrive, defaultOutput);
@@ -376,7 +391,7 @@ public class RipSessionControl : UserControl, ITabSession
             if (match == null)
             {
                 match = OutputLocation.IsFolder(letter) ? new DriveItem(letter, DescribeFolder(letter), null)
-                    : new DriveItem(letter, $"{letter} (not connected)", null, Missing: true);
+                    : new DriveItem(letter, " - not connected", null, Missing: true);
                 combo.Items.Insert(0, match);
             }
             combo.SelectedItem = match;
@@ -478,17 +493,17 @@ public class RipSessionControl : UserControl, ITabSession
         if (letter == null)
             return null;
         if (busy.Drives.Contains(letter, StringComparer.OrdinalIgnoreCase))
-            return new DriveItem(letter, $"{letter} (busy - another rip is using it)", null, DiscKind.Unknown, Busy: true);
+            return new DriveItem(letter, " - busy, another rip is using it", null, DiscKind.Unknown, Busy: true);
         // A MakeMKV rip whose drive is not known could be reading this one: do not read it
         if (busy.UnknownMakeMkvRips > 0)
-            return new DriveItem(letter, $"{letter} (not read - a MakeMKV rip is running, drive not known)", null, DiscKind.Unknown, Unsure: true);
+            return new DriveItem(letter, " - not read, a MakeMKV rip is running", null, DiscKind.Unknown, Unsure: true);
 
         Task<DriveItem?> read = Task.Run<DriveItem?>(() =>
         {
             try
             {
                 if (!drive.IsReady)
-                    return new DriveItem(letter, $"{letter} (no disc)", null);
+                    return new DriveItem(letter, " - no disc", null);
                 var kind = DiscType.Detect(drive.RootDirectory.FullName, drive.VolumeLabel);
                 var what = kind switch
                 {
@@ -497,13 +512,13 @@ public class RipSessionControl : UserControl, ITabSession
                     DiscKind.Dvd => " - DVD",
                     _ => ""
                 };
-                return new DriveItem(letter, $"{letter} [{drive.VolumeLabel}]{what}", drive.VolumeLabel, kind);
+                return new DriveItem(letter, $" [{drive.VolumeLabel}]{what}", drive.VolumeLabel, kind);
             }
-            catch (IOException) { return new DriveItem(letter, letter, null); }
-            catch (UnauthorizedAccessException) { return new DriveItem(letter, letter, null); }
+            catch (IOException) { return new DriveItem(letter, "", null); }
+            catch (UnauthorizedAccessException) { return new DriveItem(letter, "", null); }
         });
         var finished = await Task.WhenAny(read, Task.Delay(DriveReadTimeout));
-        return finished == read ? read.Result : new DriveItem(letter, $"{letter} (still reading the disc...)", null, LateRead: read);
+        return finished == read ? read.Result : new DriveItem(letter, " - still reading the disc...", null, LateRead: read);
     }
 
     /// <summary>
@@ -572,31 +587,31 @@ public class RipSessionControl : UserControl, ITabSession
             ClearSuggestions();
         if (item?.Busy == true)
         {
-            _statusLabel.Text = $"{item.Letter} is busy - another rip is using it. Pick another drive.";
+            _statusLabel.Text = $"{item.Called} is busy - another rip is using it. Pick another drive.";
             if (userAsked)
-                MessageBox.Show(this, $"{item.Letter} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) is using it, so RipDisc does not read it. Pick another drive, or wait until that rip finishes.",
+                MessageBox.Show(this, $"{item.Called} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) is using it, so RipDisc does not read it. Pick another drive, or wait until that rip finishes.",
                     "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         if (item?.Unsure == true)
         {
-            _statusLabel.Text = $"{item.Letter} not read - a MakeMKV rip is running and its drive is not known.";
+            _statusLabel.Text = $"{item.Called} not read - a MakeMKV rip is running and its drive is not known.";
             if (userAsked)
-                MessageBox.Show(this, $"A MakeMKV rip is running and RipDisc cannot tell which drive it is using, so {item.Letter} is not read in case it is that one. Type the title yourself, or wait until that rip finishes.",
+                MessageBox.Show(this, $"A MakeMKV rip is running and RipDisc cannot tell which drive it is using, so {item.Called} is not read in case it is that one. Type the title yourself, or wait until that rip finishes.",
                     "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         if (item?.LateRead != null)
         {
-            _statusLabel.Text = $"{item.Letter} is still reading its disc - the title fills in when it answers.";
+            _statusLabel.Text = $"{item.Called} is still reading its disc - the title fills in when it answers.";
             if (userAsked)
-                MessageBox.Show(this, $"{item.Letter} is still reading its disc. The title fills in by itself when the drive answers. If it never does, eject the disc and put it back in, or type the title.",
+                MessageBox.Show(this, $"{item.Called} is still reading its disc. The title fills in by itself when the drive answers. If it never does, eject the disc and put it back in, or type the title.",
                     "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         if (item?.Kind == DiscKind.AudioCd)
         {
-            _statusLabel.Text = $"{item.Letter} holds a music CD - press From disc to rip it in a Music tab";
+            _statusLabel.Text = $"{item.Called} holds a music CD - press From disc to rip it in a Music tab";
             if (userAsked)
                 OfferRipAudio(item);
             return;
@@ -741,8 +756,8 @@ public class RipSessionControl : UserControl, ITabSession
 
     private static string DescribeFolder(string folder)
     {
-        try { return $"{folder} ({new DriveInfo(folder[..2]).AvailableFreeSpace / 1_000_000_000.0:0} GB free)"; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return $"{folder} (not connected)"; }
+        try { return $" ({new DriveInfo(folder[..2]).AvailableFreeSpace / 1_000_000_000.0:0} GB free)"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return " (not connected)"; }
     }
 
     private static string? SafeOutput(string? location)
@@ -753,16 +768,15 @@ public class RipSessionControl : UserControl, ITabSession
         catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { return null; }
     }
 
-    private static string DescribeDisk(DriveInfo drive)
+    private static DriveItem DescribeDisk(string letter, DriveInfo drive)
     {
         try
         {
-            if (!drive.IsReady)
-                return $"{SafeNormalize(drive.Name)} (not ready)";
-            var label = string.IsNullOrWhiteSpace(drive.VolumeLabel) ? "" : $" {drive.VolumeLabel}";
-            return $"{SafeNormalize(drive.Name)}{label} ({drive.AvailableFreeSpace / 1_000_000_000.0:0} GB free)";
+            return drive.IsReady
+                ? new DriveItem(letter, $" - {drive.AvailableFreeSpace / 1_000_000_000.0:0} GB free", null, DiskLabel: drive.VolumeLabel)
+                : new DriveItem(letter, " - not ready", null);
         }
-        catch (IOException) { return $"{SafeNormalize(drive.Name)}"; }
+        catch (IOException) { return new DriveItem(letter, "", null); }
     }
 
     private static string? SafeNormalize(string? drive)
@@ -777,7 +791,7 @@ public class RipSessionControl : UserControl, ITabSession
     {
         if (_drive.SelectedItem is DriveItem { Missing: true } missing)
         {
-            MessageBox.Show(this, $"Windows cannot see {missing.Letter}. Check the drive's USB and power leads, or pick another drive.",
+            MessageBox.Show(this, $"Windows cannot see {missing.Called}. Check the drive's USB and power leads, or pick another drive.",
                 "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             await RefreshOpticalDrivesAsync();
             return;
@@ -796,13 +810,13 @@ public class RipSessionControl : UserControl, ITabSession
                 // Never start with a title the user has not seen
                 if (_title.Text != titleBefore || (_drive.SelectedItem as DriveItem)?.Letter != busy.Letter)
                 {
-                    _statusLabel.Text = $"{busy.Letter} is free now - check the title, then press Start rip again.";
+                    _statusLabel.Text = $"{busy.Called} is free now - check the title, then press Start rip again.";
                     return;
                 }
             }
             else
             {
-                MessageBox.Show(this, $"{busy.Letter} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
+                MessageBox.Show(this, $"{busy.Called} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
                     "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -818,13 +832,13 @@ public class RipSessionControl : UserControl, ITabSession
                 return;
             if (now.Drives.Contains(selectedDrive.Letter, StringComparer.OrdinalIgnoreCase))
             {
-                MessageBox.Show(this, $"{selectedDrive.Letter} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) started using it. Pick another drive, or wait until that rip finishes.",
+                MessageBox.Show(this, $"{selectedDrive.Called} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) started using it. Pick another drive, or wait until that rip finishes.",
                     "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 await RefreshOpticalDrivesAsync();
                 return;
             }
             if (now.UnknownMakeMkvRips > 0 &&
-                MessageBox.Show(this, $"A MakeMKV rip is running and RipDisc cannot tell which drive it is using. If it is {selectedDrive.Letter}, starting here would disturb it.\n\nRip from {selectedDrive.Letter} anyway?",
+                MessageBox.Show(this, $"A MakeMKV rip is running and RipDisc cannot tell which drive it is using. If it is {selectedDrive.Called}, starting here would disturb it.\n\nRip from {selectedDrive.Called} anyway?",
                     "RipDisc", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
         }
@@ -1080,7 +1094,7 @@ public class RipSessionControl : UserControl, ITabSession
     {
         var disc = (_drive.SelectedItem as DriveItem)?.Letter;
         var output = (_outputDrive.SelectedItem as DriveItem)?.Letter;
-        var text = $"New tabs will start with:{Environment.NewLine}{Environment.NewLine}Disc drive: {disc ?? "(none)"}{Environment.NewLine}Save to: {output ?? "(none)"}{Environment.NewLine}File names for: {_libraryStyle.SelectedItem}{Environment.NewLine}Queue the encode: {(_queue.Checked ? "on" : "off")}{Environment.NewLine}{Environment.NewLine}Save these? rip-disc.ps1 keeps its own defaults.";
+        var text = $"New tabs will start with:{Environment.NewLine}{Environment.NewLine}Disc drive: {(_drive.SelectedItem as DriveItem)?.Called ?? "(none)"}{Environment.NewLine}Save to: {(_outputDrive.SelectedItem as DriveItem)?.Called ?? "(none)"}{Environment.NewLine}File names for: {_libraryStyle.SelectedItem}{Environment.NewLine}Queue the encode: {(_queue.Checked ? "on" : "off")}{Environment.NewLine}{Environment.NewLine}Save these? rip-disc.ps1 keeps its own defaults.";
         if (MessageBox.Show(this, text, "RipDisc - defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         StoreDefaults(s =>
@@ -1103,7 +1117,7 @@ public class RipSessionControl : UserControl, ITabSession
         // A folder is often for one kind of film: "Make default" is there for it, no question
         if (drive.Length == 0 || OutputLocation.IsFolder(drive) || !AppSettings.Load(AppSettings.DefaultPath).ShouldOfferOutputDrive(drive, SafeOutput(_config.DefaultOutputDrive)))
             return;
-        var yes = MessageBox.Show(this, $"Make {drive} your default output drive? New tabs then start with it.{Environment.NewLine}{Environment.NewLine}No: it is not asked again for {drive}. \"Save as defaults\" changes it any time.",
+        var yes = MessageBox.Show(this, $"Make {(_outputDrive.SelectedItem as DriveItem)?.Called ?? drive} your default output drive? New tabs then start with it.{Environment.NewLine}{Environment.NewLine}No: it is not asked again for {drive}. \"Save as defaults\" changes it any time.",
             "RipDisc - defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
         StoreDefaults(s => { if (yes) s.OutputDrive = drive; else s.DeclinedOutputDrives.Add(drive); });
         if (yes)
@@ -1350,12 +1364,31 @@ public class RipSessionControl : UserControl, ITabSession
     }
 
     // "Make default" beside the output drive, or "(default)" when it already is
+    private void NameDrive(ComboBox list)
+    {
+        if (list.SelectedItem is DriveItem drive && !NameDriveDialog.Ask(this, drive.Letter, drive.Called))
+            _statusLabel.Text = "The name could not be saved. It lasts until RipDisc is closed.";
+    }
+
+    // Named in any tab: show it here too
+    private void DriveNamesChanged(object? sender, EventArgs e)
+    {
+        _suppressDriveChanged = true;
+        try
+        {
+            NameDriveDialog.Redraw(_drive);
+            NameDriveDialog.Redraw(_outputDrive);
+        }
+        finally { _suppressDriveChanged = false; }
+    }
+
     private void UpdateMakeDefaultOutput()
     {
         var picked = (_outputDrive.SelectedItem as DriveItem)?.Letter;
         var isDefault = picked != null && string.Equals(picked, SafeOutput(_config.DefaultOutputDrive), StringComparison.OrdinalIgnoreCase);
         ShowDefaultLink(_makeDefaultOutput, isDefault);
         _makeDefaultOutput.Visible = picked != null;
+        _nameOutput.Visible = picked != null && !OutputLocation.IsFolder(picked);
     }
 
     private static void ShowDefaultLink(LinkLabel link, bool isDefault)
@@ -1501,7 +1534,7 @@ public class RipSessionControl : UserControl, ITabSession
         var page = new TaskDialogPage
         {
             Caption = "RipDisc - music CD",
-            Heading = $"{item.Letter} holds a music CD",
+            Heading = $"{item.Called} holds a music CD",
             Text = "This tab rips DVDs and Blu-rays. Rip the CD in a Music tab instead? It has the music options " +
                    "(format, cover art, album and artist) and rips with ripaudio, showing its progress there." + also,
             Icon = TaskDialogIcon.Information,
@@ -1513,7 +1546,7 @@ public class RipSessionControl : UserControl, ITabSession
         var answer = TaskDialog.ShowDialog(this, page);
         if (answer == TaskDialogButton.Cancel || answer.Tag is not int choice)
             return;
-        AppendLog($"{item.Letter} holds a music CD - opening a Music tab for it.", MessageKind.Success);
+        AppendLog($"{item.Called} holds a music CD - opening a Music tab for it.", MessageKind.Success);
         MusicTabRequested?.Invoke(this, new MusicTabRequest(item.Letter, musicDrives, output, CloseRequestingTab: choice == 1));
     }
 
@@ -1529,7 +1562,7 @@ public class RipSessionControl : UserControl, ITabSession
         public override string ToString() => Display;
     }
 
-    private sealed record DriveItem(string Letter, string Display, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false, bool Unsure = false, Task<DriveItem?>? LateRead = null, bool Missing = false)
+    private sealed record DriveItem(string Letter, string State, string? Label, DiscKind Kind = DiscKind.Unknown, bool Busy = false, bool Unsure = false, Task<DriveItem?>? LateRead = null, bool Missing = false, string? DiskLabel = null)
     {
         public DriveUse Use => this switch
         {
@@ -1542,6 +1575,9 @@ public class RipSessionControl : UserControl, ITabSession
             _ => DriveUse.NoDisc
         };
 
-        public override string ToString() => Display;
+        /// <summary>"Elements (F:)"</summary>
+        public string Called => NameDriveDialog.Names.Called(Letter, DiskLabel);
+
+        public override string ToString() => Called + State;
     }
 }

@@ -87,6 +87,11 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         _queue.CheckedChanged += (_, _) => _drive.Enabled = !_queue.Checked && !IsRunning;
         UpdateQuality();
 
+        // The items are letters; the list shows the drives' names
+        _drive.FormattingEnabled = true;
+        _drive.Format += (_, e) => e.Value = NameDriveDialog.Names.Called((string)e.ListItem!);
+        NameDriveDialog.Names.Changed += DriveNamesChanged;
+        Disposed += (_, _) => NameDriveDialog.Names.Changed -= DriveNamesChanged;
         foreach (var d in musicDrives.Distinct(StringComparer.OrdinalIgnoreCase))
             _drive.Items.Add(d);
         if (drive != null && !_drive.Items.Contains(drive))
@@ -102,7 +107,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             _drive.SelectedIndex = 0;
 
         foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Network))
-            _outputDrive.Items.Add(new OutputItem(d.Name.TrimEnd('\\'), Describe(d)));
+            _outputDrive.Items.Add(Describe(d));
         var wanted = OutputLocation.DriveOf(outputDrive ?? _config.DefaultOutputDrive);
         _outputDrive.SelectedItem = _outputDrive.Items.Cast<OutputItem>()
             .FirstOrDefault(i => i.Letter.Equals(wanted.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) ?? (_outputDrive.Items.Count > 0 ? _outputDrive.Items[0] : null);
@@ -131,18 +136,25 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         PerformLayout();
     }
 
-    private sealed record OutputItem(string Letter, string Display)
+    private sealed record OutputItem(string Letter, string? DiskLabel, string State)
     {
-        public override string ToString() => Display;
+        public override string ToString() => NameDriveDialog.Names.Called(Letter, DiskLabel) + State;
     }
 
-    private static string Describe(DriveInfo d)
+    private static OutputItem Describe(DriveInfo d)
     {
+        var letter = d.Name.TrimEnd('\\');
         try
         {
-            return d.IsReady ? $"{d.Name.TrimEnd('\\')} {d.VolumeLabel} ({d.AvailableFreeSpace / 1_000_000_000.0:0} GB free)".Replace("  ", " ") : $"{d.Name.TrimEnd('\\')} (not ready)";
+            return d.IsReady ? new OutputItem(letter, d.VolumeLabel, $" - {d.AvailableFreeSpace / 1_000_000_000.0:0} GB free") : new OutputItem(letter, null, " - not ready");
         }
-        catch (IOException) { return d.Name.TrimEnd('\\'); }
+        catch (IOException) { return new OutputItem(letter, null, ""); }
+    }
+
+    private void DriveNamesChanged(object? sender, EventArgs e)
+    {
+        NameDriveDialog.Redraw(_drive);
+        NameDriveDialog.Redraw(_outputDrive);
     }
 
     private void UpdateQuality()

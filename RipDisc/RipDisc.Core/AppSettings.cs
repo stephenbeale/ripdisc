@@ -28,6 +28,9 @@ public class AppSettings
     /// <summary>Output drives the user said no to making the default, so they are not asked again.</summary>
     public List<string> DeclinedOutputDrives { get; set; } = new();
 
+    /// <summary>The user's names for drives, by the drive's own ID (see <see cref="Core.DriveNames"/>).</summary>
+    public Dictionary<string, string>? DriveNames { get; set; }
+
     /// <summary>Offer to make a drive the default: it is not already, and was not turned down before.</summary>
     public bool ShouldOfferOutputDrive(string drive, string? currentDefault) =>
         !string.Equals(drive, currentDefault, StringComparison.OrdinalIgnoreCase) &&

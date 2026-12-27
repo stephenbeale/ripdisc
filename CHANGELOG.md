@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Names for Drives
+
+### Added
+- "Name this drive" beside each drive list gives a drive your own name. It shows first in every list and message, "Films disk (F:)", and stays with the drive when its letter changes.
+- Drives without a name of yours show what they are: "Blu-ray drive (G:)", "DVD drive (D:)", or a disk's label, "Elements (F:)".
+
 ## 2026-12-27 - Windows App 1.1.0-beta.2: Guesses the Next Disc of a Series
 
 ### Added
