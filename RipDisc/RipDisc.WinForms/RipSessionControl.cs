@@ -173,8 +173,8 @@ public class RipSessionControl : UserControl, ITabSession
 
         _tips.SetToolTip(_season, "0 = extras and specials (Season 0 folder). None, below 0 = no season folder");
         _series.CheckedChanged += (_, _) => { _season.Enabled = _series.Checked; };
-        _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) FillFromDisc(userAsked: false); };
-        _fromDisc.Click += (_, _) => FillFromDisc(userAsked: true);
+        _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) { EndRest(); FillFromDisc(userAsked: false); } };
+        _fromDisc.Click += (_, _) => { EndRest(); FillFromDisc(userAsked: true); };
         _tips.SetToolTip(_fromDisc, "Fill the title (and season/disc for a series) from the disc's label");
         _lookUp.Click += (_, _) => LookUpTitle();
         _tips.SetToolTip(_lookUp, "Find the title and year on IMDb");
@@ -194,8 +194,8 @@ public class RipSessionControl : UserControl, ITabSession
                 AppSettings.Update(AppSettings.DefaultPath, s => s.AddImdbId = _addId.Checked);
         };
         _libraryStyle.SelectedIndexChanged += (_, _) => ShowImdbId();
-        _title.TextChanged += (_, _) => FormChanged();
-        _series.CheckedChanged += (_, _) => FormChanged();
+        _title.TextChanged += (_, _) => { FormChanged(); EndRest(); };
+        _series.CheckedChanged += (_, _) => { FormChanged(); EndRest(); };
         Load += async (_, _) => await RefreshOpticalDrivesAsync();
         _start.Click += async (_, _) => await StartRipAsync();
         _processQueue.Click += async (_, _) => await ProcessQueueAsync();
@@ -505,8 +505,8 @@ public class RipSessionControl : UserControl, ITabSession
                     foreach (var item in items.Where(i => i != null))
                         _drive.Items.Add(item!);
                     SelectOrAdd(_drive, selected);
-                    // A running tab keeps showing the drive it is ripping
-                    if (!IsRunning)
+                    // A running tab keeps showing the drive it is ripping, a finished one the drive it used
+                    if (!IsRunning && !_resting)
                         _drive.SelectedIndex = Core.FreeDrive.Pick(_drive.Items.Cast<DriveItem>().Select(d => d.Use).ToList(), _drive.SelectedIndex);
                 }
                 finally
@@ -646,7 +646,7 @@ public class RipSessionControl : UserControl, ITabSession
     /// </summary>
     private void FillFromDisc(bool userAsked)
     {
-        if (_cancellation != null)
+        if (_cancellation != null || (_resting && !userAsked))
             return;
 
         var item = _drive.SelectedItem as DriveItem;
@@ -1142,7 +1142,6 @@ public class RipSessionControl : UserControl, ITabSession
         _ripIsBluray = options.Bluray;
         _encodeRatio = null;
         ReadEncodeRatio();
-        var rippedDisc = _filledDisc;
         await RunAsync($"Ripping {title}", (ui, token) =>
         {
             var pipeline = new RipPipeline(options, _config, ui)
@@ -1155,9 +1154,6 @@ public class RipSessionControl : UserControl, ITabSession
             var result = pipeline.Run(token);
             return (result, pipeline.FolderToOpen is { } folder ? new[] { folder } : Array.Empty<string>());
         });
-        // Unless another disc is in already: that one had its own guess
-        if (!IsDisposed && options.Series && _lastResult == RipResult.Success && _filledDisc == rippedDisc)
-            GuessNextDisc();
     }
 
     private static string DescribeRip(RipOptions options) =>
@@ -1189,19 +1185,20 @@ public class RipSessionControl : UserControl, ITabSession
         var bluray = _bluray.Checked;
         var year = _year.Text.Trim();
         var key = $"{title}|{year}|{(_addId.Checked ? _imdbId : "")}|{output}|{bluray}|{_filledDisc}";
-        if (key == _guessedFor || _discChosen || _cancellation != null)
+        if (key == _guessedFor || _discChosen || _resting || _cancellation != null)
             return;
         _guessedFor = key;
         var (season, disc, config) = (_labelSeason, _labelDisc, _config);
         var (entered, other) = await FindFolderAsync(title, year);
         var guess = await Task.Run(() => SeriesProgress.Next(SeriesProgress.Find(title, output, bluray, config, other ?? entered), season, disc));
-        if (IsDisposed || key != _guessedFor || _discChosen || _cancellation != null)
+        if (IsDisposed || key != _guessedFor || _discChosen || _resting || _cancellation != null)
             return;
         // The numbers guessed for another series mean nothing for this one
         if (guess != null)
             SetDisc(guess.Season, guess.Disc);
-        else if (_guess != null && _labelSeason == 0 && _labelDisc == 0)
+        else if ((_guess != null || _numbersUsed) && _labelSeason == 0 && _labelDisc == 0)
             SetDisc(1, 1);
+        _numbersUsed = false;
         _guess = guess;
         ShowGuess();
     }
@@ -1250,13 +1247,36 @@ public class RipSessionControl : UserControl, ITabSession
         ShowGuess();
     }
 
-    /// <summary>A disc of a series is done: the next disc in this tab is probably the one after it.</summary>
-    private void GuessNextDisc()
+    // A rip has ended: the form goes on showing that rip. Nothing is guessed or filled in, and no
+    // other drive is picked, until a disc goes in or the user changes the title or the drive.
+    private bool _resting;
+    private bool _numbersUsed; // the season and disc are those of a finished rip
+
+    private void Rest(RipResult result)
     {
-        _guessedFor = null;
+        _resting = true;
+        _guessNote.Visible = false;
+        if (result != RipResult.Success)
+            return; // probably the same disc again: its numbers stay
+        _numbersUsed = true;
         _discChosen = false;
         _labelSeason = _labelDisc = 0;
+    }
+
+    private void EndRest()
+    {
+        if (!_resting)
+            return;
+        _resting = false;
+        _guessedFor = null;
         _previewTimer.Start();
+    }
+
+    /// <summary>A disc went into one of these drives. It is for this tab when it is in front, or has that drive picked.</summary>
+    public void DiscInserted(IReadOnlyCollection<string> drives, bool inFront)
+    {
+        if (drives.Count > 0 && (inFront || drives.Contains((_drive.SelectedItem as DriveItem)?.Letter ?? "", StringComparer.OrdinalIgnoreCase)))
+            EndRest();
     }
 
     private async Task UpdatePreviewAsync()
@@ -1498,6 +1518,7 @@ public class RipSessionControl : UserControl, ITabSession
             return;
 
         _lastResult = null;
+        _resting = false;
         _log.Clear();
         ResetProgress();
         SetRunning(true);
@@ -1544,6 +1565,8 @@ public class RipSessionControl : UserControl, ITabSession
         if (result == RipResult.Failed)
             System.Media.SystemSounds.Exclamation.Play();
         CaptionChanged?.Invoke(this, EventArgs.Empty);
+        if (!_queueRun)
+            Rest(result);
         // A disc change during the rip marked this tab's own drive as busy; it is not any more
         _ = RefreshOpticalDrivesAsync();
 

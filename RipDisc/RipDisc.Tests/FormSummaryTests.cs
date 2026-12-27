@@ -5,6 +5,9 @@ namespace RipDisc.Tests;
 
 public class FormSummaryTests
 {
+    [Fact]
+    public void DriveLetters_ReadWindowsBits() => Assert.Equal(new[] { "D:", "G:" }, DriveLetters.FromMask(8 | 64));
+
     [Theory]
     [InlineData("", "", false, 1, 1, "No title yet")]
     [InlineData("The Lion King", "1994", false, 1, 1, "The Lion King (1994)")]

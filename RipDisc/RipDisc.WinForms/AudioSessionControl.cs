@@ -379,6 +379,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
 
     // Music tabs read no drives on their own (a label read can disturb a rip); nothing to refresh
     public Task RefreshOpticalDrivesAsync() => Task.CompletedTask;
+    public void DiscInserted(IReadOnlyCollection<string> drives, bool inFront) { }
     // The tool paths in Settings are not used here
     public string? LogLocation { get; private set; }
     public void ReloadConfig() { }
