@@ -13,6 +13,9 @@ public sealed record EncodeQuality(string Key, string Label, string Preset, doub
     public static readonly EncodeQuality Highest = new("highest", "Highest (most detail, surround, slowest)", "Super HQ 1080p30 Surround", 4);
     public static readonly IReadOnlyList<EncodeQuality> All = new[] { Standard, High, Highest };
 
+    /// <summary>"High"</summary>
+    public string ShortName => Label.Split(" (")[0];
+
     /// <summary>Anything unknown or empty is Standard, what every rip used before there was a choice.</summary>
     public static EncodeQuality Of(string? key) =>
         All.FirstOrDefault(q => q.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) ?? Standard;

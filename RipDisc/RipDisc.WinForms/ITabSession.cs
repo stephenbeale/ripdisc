@@ -14,6 +14,8 @@ internal interface ITabSession
     string? LogLocation { get; }
     void StopRun();
     Task RefreshOpticalDrivesAsync();
+    /// <summary>A disc went into one of these drives; called before the drives are read again.</summary>
+    void DiscInserted(IReadOnlyCollection<string> drives, bool inFront);
     /// <summary>The settings were changed; a running rip keeps the ones it started with.</summary>
     void ReloadConfig();
     event EventHandler? CaptionChanged;

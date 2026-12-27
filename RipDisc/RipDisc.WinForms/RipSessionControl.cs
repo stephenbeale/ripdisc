@@ -173,8 +173,8 @@ public class RipSessionControl : UserControl, ITabSession
 
         _tips.SetToolTip(_season, "0 = extras and specials (Season 0 folder). None, below 0 = no season folder");
         _series.CheckedChanged += (_, _) => { _season.Enabled = _series.Checked; };
-        _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) FillFromDisc(userAsked: false); };
-        _fromDisc.Click += (_, _) => FillFromDisc(userAsked: true);
+        _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) { EndRest(); FillFromDisc(userAsked: false); } };
+        _fromDisc.Click += (_, _) => { EndRest(); FillFromDisc(userAsked: true); };
         _tips.SetToolTip(_fromDisc, "Fill the title (and season/disc for a series) from the disc's label");
         _lookUp.Click += (_, _) => LookUpTitle();
         _tips.SetToolTip(_lookUp, "Find the title and year on IMDb");
@@ -194,8 +194,8 @@ public class RipSessionControl : UserControl, ITabSession
                 AppSettings.Update(AppSettings.DefaultPath, s => s.AddImdbId = _addId.Checked);
         };
         _libraryStyle.SelectedIndexChanged += (_, _) => ShowImdbId();
-        _title.TextChanged += (_, _) => FormChanged();
-        _series.CheckedChanged += (_, _) => FormChanged();
+        _title.TextChanged += (_, _) => { FormChanged(); EndRest(); };
+        _series.CheckedChanged += (_, _) => { FormChanged(); EndRest(); };
         Load += async (_, _) => await RefreshOpticalDrivesAsync();
         _start.Click += async (_, _) => await StartRipAsync();
         _processQueue.Click += async (_, _) => await ProcessQueueAsync();
@@ -291,7 +291,7 @@ public class RipSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_pickFolder, "Save into a folder you choose. The title's own folder is made inside it");
         _makeDefaultOutput.LinkClicked += (_, _) => MakeOutputDriveDefault();
 
-        var disc = new Card("Disc");
+        var disc = new Card("Disc", () => _drive.SelectedItem?.ToString() ?? "No drive picked");
         foreach (var link in new[] { _nameDisc, _nameOutput })
         {
             link.Font = Theme.Small;
@@ -307,7 +307,7 @@ public class RipSessionControl : UserControl, ITabSession
         discRow.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         discRow.Margin = new Padding(0, 0, 0, 4);
 
-        var title = new Card("Title");
+        var title = _titleCard = new Card("Title", () => FormSummary.Title(_title.Text, _year.Text, _series.Checked, _season.Season, (int)_disc.Value));
         title.AddField("Suggested", new Row((_suggested, true), (_useSuggestion, false)));
         title.AddField("Name and year", new Row((_title, true), (_year, false), (_lookUp, false)));
         title.Add(_addId);
@@ -321,7 +321,7 @@ public class RipSessionControl : UserControl, ITabSession
         naming.Visible = _series.Checked;
         _series.CheckedChanged += (_, _) => naming.Visible = _series.Checked;
 
-        var output = new Card("Save to");
+        var output = new Card("Save to", () => FormSummary.SaveTo((_outputDrive.SelectedItem as DriveItem)?.Called ?? "", LibraryNaming.IsPlex(PickedStyle), PickedQuality, _bluray.Checked, _queue.Checked));
         output.Add(new Row((Card.Caption("Drive or folder"), false), (_makeDefaultOutput, false), (_nameOutput, false)));
         var place = output.Add(new Row((_outputDrive, true), (_pickFolder, false)));
         place.Anchor = AnchorStyles.Left | AnchorStyles.Right;
@@ -341,11 +341,31 @@ public class RipSessionControl : UserControl, ITabSession
 
         var form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Window };
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (var card in new[] { disc, title, output })
+        var cards = new Dictionary<string, Card> { ["Disc"] = disc, ["Title"] = title, ["Save to"] = output };
+        var closed = AppSettings.Load(AppSettings.DefaultPath).ClosedCards ?? new();
+        foreach (var (name, card) in cards)
         {
             card.Dock = DockStyle.Fill;
             form.Controls.Add(card);
+            card.Open = !closed.Contains(name);
+            // New tabs, and the next start, open the same way
+            card.Toggled += (_, _) => AppSettings.Update(AppSettings.DefaultPath, s =>
+                s.ClosedCards = (s.ClosedCards ?? new()).Where(n => n != name).Concat(card.Open ? Array.Empty<string>() : new[] { name }).ToList());
         }
+        void Refresh(object? sender, EventArgs e)
+        {
+            foreach (var card in cards.Values)
+                card.RefreshSummary();
+        }
+        foreach (var box in new[] { _title, _year })
+            box.TextChanged += Refresh;
+        foreach (var list in new[] { _drive, _outputDrive, _libraryStyle, _quality })
+            list.SelectedIndexChanged += Refresh;
+        foreach (var tick in new[] { _series, _bluray, _queue })
+            tick.CheckedChanged += Refresh;
+        _season.ValueChanged += Refresh;
+        _disc.ValueChanged += Refresh;
+        _previewTimer.Tick += Refresh; // a new name for a drive
         // A short window scrolls the form; the buttons below it stay in view
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Window, Margin = Padding.Empty };
         scroll.Controls.Add(form);
@@ -485,8 +505,8 @@ public class RipSessionControl : UserControl, ITabSession
                     foreach (var item in items.Where(i => i != null))
                         _drive.Items.Add(item!);
                     SelectOrAdd(_drive, selected);
-                    // A running tab keeps showing the drive it is ripping
-                    if (!IsRunning)
+                    // A running tab keeps showing the drive it is ripping, a finished one the drive it used
+                    if (!IsRunning && !_resting)
                         _drive.SelectedIndex = Core.FreeDrive.Pick(_drive.Items.Cast<DriveItem>().Select(d => d.Use).ToList(), _drive.SelectedIndex);
                 }
                 finally
@@ -626,7 +646,7 @@ public class RipSessionControl : UserControl, ITabSession
     /// </summary>
     private void FillFromDisc(bool userAsked)
     {
-        if (_cancellation != null)
+        if (_cancellation != null || (_resting && !userAsked))
             return;
 
         var item = _drive.SelectedItem as DriveItem;
@@ -1011,14 +1031,14 @@ public class RipSessionControl : UserControl, ITabSession
         if (title.Length == 0)
         {
             MessageBox.Show(this, "Enter a title first.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            _title.Focus();
+            FocusIn(_title);
             return;
         }
         var year = _year.Text.Trim();
         if (year.Length > 0 && !MovieFolder.IsYear(year))
         {
             MessageBox.Show(this, "The year needs four digits, like 2011, or leave it empty.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            _year.Focus();
+            FocusIn(_year);
             return;
         }
         if (!_series.Checked && year.Length == 0 && _config.AskForYear && MovieFolder.YearInTitle(title).Length == 0 && !HasFolderFromEarlierDisc(title))
@@ -1064,7 +1084,7 @@ public class RipSessionControl : UserControl, ITabSession
             {
                 MessageBox.Show(this, "The title has nothing that can be used as a folder name. Type the title in words.",
                     "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                _title.Focus();
+                FocusIn(_title);
                 return;
             }
             var answer = MessageBox.Show(this,
@@ -1072,7 +1092,7 @@ public class RipSessionControl : UserControl, ITabSession
                 "RipDisc - clean the title", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
             if (answer != DialogResult.Yes)
             {
-                _title.Focus();
+                FocusIn(_title);
                 return;
             }
             _title.Text = cleaned;
@@ -1122,7 +1142,6 @@ public class RipSessionControl : UserControl, ITabSession
         _ripIsBluray = options.Bluray;
         _encodeRatio = null;
         ReadEncodeRatio();
-        var rippedDisc = _filledDisc;
         await RunAsync($"Ripping {title}", (ui, token) =>
         {
             var pipeline = new RipPipeline(options, _config, ui)
@@ -1135,9 +1154,6 @@ public class RipSessionControl : UserControl, ITabSession
             var result = pipeline.Run(token);
             return (result, pipeline.FolderToOpen is { } folder ? new[] { folder } : Array.Empty<string>());
         });
-        // Unless another disc is in already: that one had its own guess
-        if (!IsDisposed && options.Series && _lastResult == RipResult.Success && _filledDisc == rippedDisc)
-            GuessNextDisc();
     }
 
     private static string DescribeRip(RipOptions options) =>
@@ -1169,19 +1185,20 @@ public class RipSessionControl : UserControl, ITabSession
         var bluray = _bluray.Checked;
         var year = _year.Text.Trim();
         var key = $"{title}|{year}|{(_addId.Checked ? _imdbId : "")}|{output}|{bluray}|{_filledDisc}";
-        if (key == _guessedFor || _discChosen || _cancellation != null)
+        if (key == _guessedFor || _discChosen || _resting || _cancellation != null)
             return;
         _guessedFor = key;
         var (season, disc, config) = (_labelSeason, _labelDisc, _config);
         var (entered, other) = await FindFolderAsync(title, year);
         var guess = await Task.Run(() => SeriesProgress.Next(SeriesProgress.Find(title, output, bluray, config, other ?? entered), season, disc));
-        if (IsDisposed || key != _guessedFor || _discChosen || _cancellation != null)
+        if (IsDisposed || key != _guessedFor || _discChosen || _resting || _cancellation != null)
             return;
         // The numbers guessed for another series mean nothing for this one
         if (guess != null)
             SetDisc(guess.Season, guess.Disc);
-        else if (_guess != null && _labelSeason == 0 && _labelDisc == 0)
+        else if ((_guess != null || _numbersUsed) && _labelSeason == 0 && _labelDisc == 0)
             SetDisc(1, 1);
+        _numbersUsed = false;
         _guess = guess;
         ShowGuess();
     }
@@ -1230,13 +1247,36 @@ public class RipSessionControl : UserControl, ITabSession
         ShowGuess();
     }
 
-    /// <summary>A disc of a series is done: the next disc in this tab is probably the one after it.</summary>
-    private void GuessNextDisc()
+    // A rip has ended: the form goes on showing that rip. Nothing is guessed or filled in, and no
+    // other drive is picked, until a disc goes in or the user changes the title or the drive.
+    private bool _resting;
+    private bool _numbersUsed; // the season and disc are those of a finished rip
+
+    private void Rest(RipResult result)
     {
-        _guessedFor = null;
+        _resting = true;
+        _guessNote.Visible = false;
+        if (result != RipResult.Success)
+            return; // probably the same disc again: its numbers stay
+        _numbersUsed = true;
         _discChosen = false;
         _labelSeason = _labelDisc = 0;
+    }
+
+    private void EndRest()
+    {
+        if (!_resting)
+            return;
+        _resting = false;
+        _guessedFor = null;
         _previewTimer.Start();
+    }
+
+    /// <summary>A disc went into one of these drives. It is for this tab when it is in front, or has that drive picked.</summary>
+    public void DiscInserted(IReadOnlyCollection<string> drives, bool inFront)
+    {
+        if (drives.Count > 0 && (inFront || drives.Contains((_drive.SelectedItem as DriveItem)?.Letter ?? "", StringComparer.OrdinalIgnoreCase)))
+            EndRest();
     }
 
     private async Task UpdatePreviewAsync()
@@ -1316,6 +1356,16 @@ public class RipSessionControl : UserControl, ITabSession
     private const string PlexChoice = "Plex (Film.mp4, Other folder)";
 
     private string PickedStyle => Equals(_libraryStyle.SelectedItem, PlexChoice) ? LibraryNaming.Plex : LibraryNaming.Jellyfin;
+
+    private Card? _titleCard;
+
+    // A box that has to be filled in is opened first
+    private void FocusIn(Control control)
+    {
+        if (_titleCard != null)
+            _titleCard.Open = true;
+        control.Focus();
+    }
 
     private EncodeQuality PickedQuality => _quality.SelectedItem as EncodeQuality ?? EncodeQuality.Standard;
 
@@ -1468,6 +1518,7 @@ public class RipSessionControl : UserControl, ITabSession
             return;
 
         _lastResult = null;
+        _resting = false;
         _log.Clear();
         ResetProgress();
         SetRunning(true);
@@ -1514,6 +1565,8 @@ public class RipSessionControl : UserControl, ITabSession
         if (result == RipResult.Failed)
             System.Media.SystemSounds.Exclamation.Play();
         CaptionChanged?.Invoke(this, EventArgs.Empty);
+        if (!_queueRun)
+            Rest(result);
         // A disc change during the rip marked this tab's own drive as busy; it is not any more
         _ = RefreshOpticalDrivesAsync();
 

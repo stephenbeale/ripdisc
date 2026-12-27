@@ -288,7 +288,27 @@ public class MainForm : Form
         }
         // A disc inserted or ejected: every tab re-reads the labels
         if (m.Msg == WM_DEVICECHANGE && (m.WParam == DBT_DEVICEARRIVAL || m.WParam == DBT_DEVICEREMOVECOMPLETE))
-            BeginInvoke(() => { foreach (var s in Sessions) _ = s.RefreshOpticalDrivesAsync(); });
+        {
+            var inserted = m.WParam == DBT_DEVICEARRIVAL ? OpticalDrives(m.LParam) : Array.Empty<string>();
+            BeginInvoke(() =>
+            {
+                foreach (var s in Sessions)
+                {
+                    s.DiscInserted(inserted, inFront: s == Current);
+                    _ = s.RefreshOpticalDrivesAsync();
+                }
+            });
+        }
+    }
+
+    // The optical drives a DEV_BROADCAST_VOLUME message is about, "D:". Drive types only: no disc is read
+    private static string[] OpticalDrives(IntPtr message)
+    {
+        const int volume = 2;
+        if (message == IntPtr.Zero || System.Runtime.InteropServices.Marshal.ReadInt32(message, 4) != volume)
+            return Array.Empty<string>();
+        return DriveLetters.FromMask(System.Runtime.InteropServices.Marshal.ReadInt32(message, 12))
+            .Where(d => new DriveInfo(d).DriveType == DriveType.CDRom).ToArray();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

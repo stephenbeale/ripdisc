@@ -31,6 +31,9 @@ public class AppSettings
     /// <summary>An <see cref="EncodeQuality"/> key, or null for Standard.</summary>
     public string? Quality { get; set; }
 
+    /// <summary>Boxes of the form the user has closed, by heading.</summary>
+    public List<string>? ClosedCards { get; set; }
+
     /// <summary>Output drives the user said no to making the default, so they are not asked again.</summary>
     public List<string> DeclinedOutputDrives { get; set; } = new();
 
