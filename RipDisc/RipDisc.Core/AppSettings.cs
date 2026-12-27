@@ -31,6 +31,9 @@ public class AppSettings
     /// <summary>An <see cref="EncodeQuality"/> key, or null for Standard.</summary>
     public string? Quality { get; set; }
 
+    /// <summary>The dark look, switched with Dark / Light at the top of the window.</summary>
+    public bool DarkMode { get; set; }
+
     /// <summary>Boxes of the form the user has closed, by heading.</summary>
     public List<string>? ClosedCards { get; set; }
 

@@ -5,7 +5,7 @@ using RipDisc.WinForms.Ui;
 namespace RipDisc.WinForms;
 
 /// <summary>The version, what the app stands on, and the licence key box.</summary>
-internal sealed class AboutDialog : Form
+internal sealed class AboutDialog : ThemedForm
 {
     private readonly LicenceStore _licences = new();
     private readonly Label _state = new() { AutoSize = true, MaximumSize = new Size(440, 0), Margin = new Padding(0, 0, 0, 4) };

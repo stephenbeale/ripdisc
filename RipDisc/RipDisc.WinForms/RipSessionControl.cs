@@ -157,7 +157,7 @@ public class RipSessionControl : UserControl, ITabSession
         _quality.Items.AddRange(EncodeQuality.All.ToArray<object>());
         _quality.SelectedItem = EncodeQuality.Of(saved.Quality);
         _defaultQuality = EncodeQuality.Of(saved.Quality).Key;
-        _tips.SetToolTip(_quality, "HandBrake's presets: Fast 1080p30, HQ 1080p30 Surround, Super HQ 1080p30 Surround. Better ones take longer and make bigger files. A pick is for this tab; \"Make default\" keeps it for new tabs.");
+        _tips.SetToolTip(_quality, "HandBrake's presets: Fast 1080p30, HQ 1080p30 Surround, Super HQ 1080p30 Surround. Better ones keep more detail, take longer and make bigger files. The sizes are typical for a DVD and depend on the disc. A pick is for this tab; \"Make default\" keeps it for new tabs.");
         _quality.SelectedIndexChanged += (_, _) => UpdateMakeDefaultQuality();
         _makeDefaultQuality.LinkClicked += (_, _) =>
         {
@@ -291,7 +291,7 @@ public class RipSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_pickFolder, "Save into a folder you choose. The title's own folder is made inside it");
         _makeDefaultOutput.LinkClicked += (_, _) => MakeOutputDriveDefault();
 
-        var disc = new Card("Disc", () => _drive.SelectedItem?.ToString() ?? "No drive picked");
+        var disc = _discCard = new Card("Disc", () => _drive.SelectedItem?.ToString() ?? "No drive picked");
         foreach (var link in new[] { _nameDisc, _nameOutput })
         {
             link.Font = Theme.Small;
@@ -321,7 +321,7 @@ public class RipSessionControl : UserControl, ITabSession
         naming.Visible = _series.Checked;
         _series.CheckedChanged += (_, _) => naming.Visible = _series.Checked;
 
-        var output = new Card("Save to", () => FormSummary.SaveTo((_outputDrive.SelectedItem as DriveItem)?.Called ?? "", LibraryNaming.IsPlex(PickedStyle), PickedQuality, _bluray.Checked, _queue.Checked));
+        var output = _outputCard = new Card("Save to", () => FormSummary.SaveTo((_outputDrive.SelectedItem as DriveItem)?.Called ?? "", LibraryNaming.IsPlex(PickedStyle), PickedQuality, _bluray.Checked, _queue.Checked));
         output.Add(new Row((Card.Caption("Drive or folder"), false), (_makeDefaultOutput, false), (_nameOutput, false)));
         var place = output.Add(new Row((_outputDrive, true), (_pickFolder, false)));
         place.Anchor = AnchorStyles.Left | AnchorStyles.Right;
@@ -367,8 +367,7 @@ public class RipSessionControl : UserControl, ITabSession
         _disc.ValueChanged += Refresh;
         _previewTimer.Tick += Refresh; // a new name for a drive
         // A short window scrolls the form; the buttons below it stay in view
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Window, Margin = Padding.Empty };
-        scroll.Controls.Add(form);
+        var scroll = new ScrollArea(form);
 
         var actions = new Row((_start, true), (_cancel, false)) { Dock = DockStyle.Fill };
         var more = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0) };
@@ -960,8 +959,15 @@ public class RipSessionControl : UserControl, ITabSession
 
     private async Task StartRipAsync()
     {
+        if (_drive.SelectedItem == null)
+        {
+            FocusIn(_drive);
+            MessageBox.Show(this, "Pick the drive the disc is in first.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         if (_drive.SelectedItem is DriveItem { Missing: true } missing)
         {
+            FocusIn(_drive);
             MessageBox.Show(this, $"Windows cannot see {missing.Called}. Check the drive's USB and power leads, or pick another drive.",
                 "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             await RefreshOpticalDrivesAsync();
@@ -987,6 +993,7 @@ public class RipSessionControl : UserControl, ITabSession
             }
             else
             {
+                FocusIn(_drive);
                 MessageBox.Show(this, $"{busy.Called} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) is using it. Pick another drive, or wait until that rip finishes.",
                     "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
@@ -1003,6 +1010,7 @@ public class RipSessionControl : UserControl, ITabSession
                 return;
             if (now.Drives.Contains(selectedDrive.Letter, StringComparer.OrdinalIgnoreCase))
             {
+                FocusIn(_drive);
                 MessageBox.Show(this, $"{selectedDrive.Called} is busy - another rip (another tab, MakeMKV, ripaudio or cyanrip) started using it. Pick another drive, or wait until that rip finishes.",
                     "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 await RefreshOpticalDrivesAsync();
@@ -1027,18 +1035,28 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         }
 
+        // Looked at again: it may have been plugged in since the list was made
+        if (_outputDrive.SelectedItem is not DriveItem target || (target.Missing && !await Task.Run(() => Directory.Exists(target.Letter + "\\"))))
+        {
+            FocusIn(_outputDrive);
+            MessageBox.Show(this, _outputDrive.SelectedItem is DriveItem gone
+                    ? $"Windows cannot see {gone.Called}, where the files should go. Plug it in, or pick another drive or folder." : "Pick where the files should go first.",
+                "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
         var title = _title.Text.Trim();
         if (title.Length == 0)
         {
-            MessageBox.Show(this, "Enter a title first.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             FocusIn(_title);
+            MessageBox.Show(this, "Enter a title first.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         var year = _year.Text.Trim();
         if (year.Length > 0 && !MovieFolder.IsYear(year))
         {
-            MessageBox.Show(this, "The year needs four digits, like 2011, or leave it empty.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             FocusIn(_year);
+            MessageBox.Show(this, "The year needs four digits, like 2011, or leave it empty.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         if (!_series.Checked && year.Length == 0 && _config.AskForYear && MovieFolder.YearInTitle(title).Length == 0 && !HasFolderFromEarlierDisc(title))
@@ -1048,6 +1066,7 @@ public class RipSessionControl : UserControl, ITabSession
             if (_series.Checked)
             {
                 // The pick was a TV series: the season and disc need checking before a rip
+                FocusIn(_season);
                 _statusLabel.Text = "TV series ticked - check the season and disc, then press Start rip";
                 return;
             }
@@ -1069,6 +1088,7 @@ public class RipSessionControl : UserControl, ITabSession
                 // Another name, or a film that is a series after all: its season and disc were not seen yet
                 if (_series.Checked && (!wasSeries || !_title.Text.Trim().Equals(title, StringComparison.OrdinalIgnoreCase)))
                 {
+                    FocusIn(_season);
                     _statusLabel.Text = "Title set - check the season and disc, then press Start rip";
                     return;
                 }
@@ -1357,13 +1377,14 @@ public class RipSessionControl : UserControl, ITabSession
 
     private string PickedStyle => Equals(_libraryStyle.SelectedItem, PlexChoice) ? LibraryNaming.Plex : LibraryNaming.Jellyfin;
 
-    private Card? _titleCard;
+    private Card? _discCard, _titleCard, _outputCard;
 
     // A box that has to be filled in is opened first
     private void FocusIn(Control control)
     {
-        if (_titleCard != null)
-            _titleCard.Open = true;
+        var card = control == _drive ? _discCard : control == _outputDrive ? _outputCard : _titleCard;
+        if (card != null)
+            card.Open = true;
         control.Focus();
     }
 

@@ -195,8 +195,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             card.Dock = DockStyle.Fill;
             form.Controls.Add(card);
         }
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Window, Margin = Padding.Empty };
-        scroll.Controls.Add(form);
+        var scroll = new ScrollArea(form);
 
         var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, 12, 0), BackColor = Theme.Window };
         left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));

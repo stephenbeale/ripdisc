@@ -13,6 +13,7 @@ static class Program
         using (mutex)
         {
             ApplicationConfiguration.Initialize();
+            Ui.Looks.Set(Core.AppSettings.Load(Core.AppSettings.DefaultPath).DarkMode);
             Application.Run(new MainForm());
         }
     }

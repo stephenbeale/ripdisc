@@ -5,7 +5,7 @@ using RipDisc.WinForms.Ui;
 namespace RipDisc.WinForms;
 
 /// <summary>Where the tools and the temporary folder are; saved to ripdisc-config.json.</summary>
-internal sealed class SettingsDialog : Form
+internal sealed class SettingsDialog : ThemedForm
 {
     public const string MakeMkvPage = "https://www.makemkv.com/download/";
     public const string HandBrakePage = "https://handbrake.fr/downloads2.php";
