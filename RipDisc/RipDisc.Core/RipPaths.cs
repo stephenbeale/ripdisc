@@ -4,6 +4,7 @@ namespace RipDisc.Core;
 public class RipPaths
 {
     public required string DriveLetter { get; init; }
+    /// <summary>The drive, or the folder the user picked.</summary>
     public required string OutputDriveLetter { get; init; }
     public required string MakeMkvOutputDir { get; init; }
     public required string FinalOutputDir { get; init; }
@@ -14,7 +15,7 @@ public class RipPaths
     {
         var driveLetter = Core.DriveLetter.Normalize(
             string.IsNullOrWhiteSpace(options.Drive) ? config.DefaultInputDrive : options.Drive);
-        var outputDriveLetter = Core.DriveLetter.Normalize(
+        var output = OutputLocation.Normalize(
             string.IsNullOrWhiteSpace(options.OutputDrive) ? config.DefaultOutputDrive : options.OutputDrive);
 
         var makemkvOutputDir = options.Disc > 1
@@ -24,7 +25,7 @@ public class RipPaths
         string finalOutputDir;
         if (options.Series)
         {
-            var seriesBaseDir = $@"{outputDriveLetter}\Series\{options.Title}";
+            var seriesBaseDir = Path.Combine(OutputLocation.LibraryFolder(output, series: true, options.Bluray), options.Title);
             var seasonDir = options.HasSeasonFolder
                 ? Path.Combine(seriesBaseDir, $"Season {options.Season}")
                 : seriesBaseDir;
@@ -37,7 +38,7 @@ public class RipPaths
         else
         {
             // Blu-rays go to their own library folder, as rip-disc.ps1 does
-            var parentDir = $@"{outputDriveLetter}\{MovieFolder.Library(options.Bluray)}";
+            var parentDir = OutputLocation.LibraryFolder(output, series: false, options.Bluray);
             var folder = MovieFolder.IsYear(options.Year)
                 ? MovieFolder.Name(options.Title, options.Year)
                 : MovieFolder.FindExisting(parentDir, options.Title) ?? options.Title;
@@ -47,7 +48,7 @@ public class RipPaths
         return new RipPaths
         {
             DriveLetter = driveLetter,
-            OutputDriveLetter = outputDriveLetter,
+            OutputDriveLetter = output,
             MakeMkvOutputDir = makemkvOutputDir,
             FinalOutputDir = finalOutputDir,
             ExtrasFolderName = LibraryNaming.ExtrasFolder(config.PlexStyle)

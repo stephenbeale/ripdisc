@@ -2,6 +2,33 @@ using RipDisc.Core;
 
 namespace RipDisc.Tests;
 
+public class OutputLocationTests
+{
+    private static string Final(string output, Action<RipOptions>? change = null)
+    {
+        var options = new RipOptions { Title = "Heat", Year = "1995", OutputDrive = output };
+        change?.Invoke(options);
+        return RipPaths.Create(options, new RipConfig()).FinalOutputDir;
+    }
+
+    [Theory]
+    [InlineData("Q:", @"Q:\DVDs\Heat (1995)")]
+    [InlineData(@"Q:\", @"Q:\DVDs\Heat (1995)")]
+    [InlineData(@"Q:\My Films", @"Q:\My Films\Heat (1995)")]
+    [InlineData(@"Q:\My Films\", @"Q:\My Films\Heat (1995)")]
+    [InlineData("Q:/Films/Crime", @"Q:\Films\Crime\Heat (1995)")]
+    public void Film(string output, string expected) => Assert.Equal(expected, Final(output));
+
+    [Fact]
+    public void Series_GoesStraightIntoAPickedFolder() =>
+        Assert.Equal(@"Q:\TV\Fargo\Season 2\Disc1", Final(@"Q:\TV", o => { o.Title = "Fargo"; o.Series = true; o.Season = 2; }));
+
+    [Theory]
+    [InlineData(@"Q:\TV", "Q:")]
+    [InlineData("Q", "Q:")]
+    public void DriveOf(string location, string expected) => Assert.Equal(expected, OutputLocation.DriveOf(location));
+}
+
 public class DriveLetterTests
 {
     [Theory]

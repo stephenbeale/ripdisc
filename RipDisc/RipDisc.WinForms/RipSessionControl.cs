@@ -19,6 +19,7 @@ public class RipSessionControl : UserControl, ITabSession
     // Matches from IMDb, filled by itself when a disc's title is read
     private readonly ComboBox _suggested = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 450 };
     private readonly FlatButton _useSuggestion = new() { Text = "Use", AutoSize = true, Enabled = false };
+    private readonly FlatButton _pickFolder = new() { Text = "Folder...", AutoSize = true };
     private CancellationTokenSource? _searchCancellation;
     private readonly CheckBox _series = new() { Text = "TV series", AutoSize = true };
     // Season 1 by default; 0 is Jellyfin's extras/specials season; None is a series with no season folders
@@ -121,7 +122,7 @@ public class RipSessionControl : UserControl, ITabSession
         var saved = AppSettings.Load(AppSettings.DefaultPath);
         if (SafeNormalize(saved.DiscDrive) is { } discDrive)
             _config.DefaultInputDrive = discDrive;
-        if (SafeNormalize(saved.OutputDrive) is { } outputDrive)
+        if (SafeOutput(saved.OutputDrive) is { } outputDrive)
             _config.DefaultOutputDrive = outputDrive;
         _queue.Checked = saved.QueueEncode;
         Dock = DockStyle.Fill;
@@ -230,6 +231,8 @@ public class RipSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_useSuggestion, "Put the suggested title and year in the boxes below, where you can change them");
         ShowSuggestionText("(fills in when a disc is read)");
         _outputDrive.SelectedIndexChanged += (_, _) => UpdateMakeDefaultOutput();
+        _pickFolder.Click += (_, _) => PickOutputFolder();
+        _tips.SetToolTip(_pickFolder, "Save into a folder you choose. The title's own folder is made inside it");
         _makeDefaultOutput.LinkClicked += (_, _) => MakeOutputDriveDefault();
 
         var disc = new Card("Disc");
@@ -245,7 +248,10 @@ public class RipSessionControl : UserControl, ITabSession
         _series.CheckedChanged += (_, _) => naming.Visible = _series.Checked;
 
         var output = new Card("Save to");
-        output.AddField("Drive", new Row((_outputDrive, true), (_makeDefaultOutput, false)));
+        output.Add(new Row((Card.Caption("Drive or folder"), false), (_makeDefaultOutput, false)));
+        var place = output.Add(new Row((_outputDrive, true), (_pickFolder, false)));
+        place.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        place.Margin = new Padding(0, 0, 0, 4);
         output.AddField("File names for", _libraryStyle);
         foreach (var box in new[] { _bluray, _queue, _openWhenDone })
         {
@@ -331,7 +337,7 @@ public class RipSessionControl : UserControl, ITabSession
     private void FillDrives()
     {
         var defaultInput = SafeNormalize(_config.DefaultInputDrive);
-        var defaultOutput = SafeNormalize(_config.DefaultOutputDrive);
+        var defaultOutput = SafeOutput(_config.DefaultOutputDrive);
 
         foreach (var drive in DriveInfo.GetDrives())
         {
@@ -354,7 +360,8 @@ public class RipSessionControl : UserControl, ITabSession
             var match = combo.Items.Cast<DriveItem>().FirstOrDefault(d => d.Letter.Equals(letter, StringComparison.OrdinalIgnoreCase));
             if (match == null)
             {
-                match = new DriveItem(letter, $"{letter} (not connected)", null, Missing: true);
+                match = OutputLocation.IsFolder(letter) ? new DriveItem(letter, DescribeFolder(letter), null)
+                    : new DriveItem(letter, $"{letter} (not connected)", null, Missing: true);
                 combo.Items.Insert(0, match);
             }
             combo.SelectedItem = match;
@@ -688,6 +695,41 @@ public class RipSessionControl : UserControl, ITabSession
         _statusLabel.Text = $"Title set to {pick.Title}{(pick.Year.Length > 0 ? $" ({pick.Year})" : "")}{(pick.IsSeries ? " - TV series ticked, check the season" : "")}";
     }
 
+    private void PickOutputFolder()
+    {
+        var current = (_outputDrive.SelectedItem as DriveItem)?.Letter;
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = "Choose the folder to save rips in",
+            UseDescriptionForTitle = true,
+            InitialDirectory = current == null ? "" : current + "\\"
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+        if (dialog.SelectedPath.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            MessageBox.Show(this, "RipDisc needs a folder on a drive with a letter. Give the network folder a drive letter in Windows first (Map network drive).",
+                "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (SafeOutput(dialog.SelectedPath) is { } location)
+            SelectOrAdd(_outputDrive, location);
+    }
+
+    private static string DescribeFolder(string folder)
+    {
+        try { return $"{folder} ({new DriveInfo(folder[..2]).AvailableFreeSpace / 1_000_000_000.0:0} GB free)"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return $"{folder} (not connected)"; }
+    }
+
+    private static string? SafeOutput(string? location)
+    {
+        if (string.IsNullOrWhiteSpace(location))
+            return null;
+        try { return OutputLocation.Normalize(location); }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { return null; }
+    }
+
     private static string DescribeDisk(DriveInfo drive)
     {
         try
@@ -895,7 +937,7 @@ public class RipSessionControl : UserControl, ITabSession
     {
         var disc = (_drive.SelectedItem as DriveItem)?.Letter;
         var output = (_outputDrive.SelectedItem as DriveItem)?.Letter;
-        var text = $"New tabs will start with:{Environment.NewLine}{Environment.NewLine}Disc drive: {disc ?? "(none)"}{Environment.NewLine}Output drive: {output ?? "(none)"}{Environment.NewLine}Queue the encode: {(_queue.Checked ? "on" : "off")}{Environment.NewLine}{Environment.NewLine}Save these? rip-disc.ps1 keeps its own defaults.";
+        var text = $"New tabs will start with:{Environment.NewLine}{Environment.NewLine}Disc drive: {disc ?? "(none)"}{Environment.NewLine}Save to: {output ?? "(none)"}{Environment.NewLine}Queue the encode: {(_queue.Checked ? "on" : "off")}{Environment.NewLine}{Environment.NewLine}Save these? rip-disc.ps1 keeps its own defaults.";
         if (MessageBox.Show(this, text, "RipDisc - defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         StoreDefaults(s =>
@@ -912,7 +954,8 @@ public class RipSessionControl : UserControl, ITabSession
     /// <summary>A rip to a drive that is not the default: offers to make it so, once per drive.</summary>
     private void OfferOutputDefault(string drive)
     {
-        if (drive.Length == 0 || !AppSettings.Load(AppSettings.DefaultPath).ShouldOfferOutputDrive(drive, SafeNormalize(_config.DefaultOutputDrive)))
+        // A folder is often for one kind of film: "Make default" is there for it, no question
+        if (drive.Length == 0 || OutputLocation.IsFolder(drive) || !AppSettings.Load(AppSettings.DefaultPath).ShouldOfferOutputDrive(drive, SafeOutput(_config.DefaultOutputDrive)))
             return;
         var yes = MessageBox.Show(this, $"Make {drive} your default output drive? New tabs then start with it.{Environment.NewLine}{Environment.NewLine}No: it is not asked again for {drive}. \"Save as defaults\" changes it any time.",
             "RipDisc - defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
@@ -947,7 +990,7 @@ public class RipSessionControl : UserControl, ITabSession
 
     /// <summary>Disc 2 of a film goes in Disc 1's folder, whose name settles the year.</summary>
     private bool HasFolderFromEarlierDisc(string title) =>
-        _disc.Value > 1 && _outputDrive.SelectedItem is DriveItem output && MovieFolder.FindExisting($@"{output.Letter}\{MovieFolder.Library(_bluray.Checked)}", title) != null;
+        _disc.Value > 1 && _outputDrive.SelectedItem is DriveItem output && MovieFolder.FindExisting(OutputLocation.LibraryFolder(output.Letter, series: false, _bluray.Checked), title) != null;
 
     private async Task ProcessQueueAsync()
     {
@@ -1106,7 +1149,7 @@ public class RipSessionControl : UserControl, ITabSession
         _processQueue.Enabled = !running;
         _cancel.Enabled = running;
         _year.Enabled = !running && !_series.Checked;
-        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _queue, _bluray, _suggested, _renameNow })
+        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _queue, _bluray, _suggested, _renameNow })
             c.Enabled = !running;
         _useSuggestion.Enabled = !running && _suggested.SelectedItem is TitleCandidate;
         _season.Enabled = !running && _series.Checked;
@@ -1158,7 +1201,7 @@ public class RipSessionControl : UserControl, ITabSession
     private void UpdateMakeDefaultOutput()
     {
         var picked = (_outputDrive.SelectedItem as DriveItem)?.Letter;
-        var isDefault = picked != null && string.Equals(picked, SafeNormalize(_config.DefaultOutputDrive), StringComparison.OrdinalIgnoreCase);
+        var isDefault = picked != null && string.Equals(picked, SafeOutput(_config.DefaultOutputDrive), StringComparison.OrdinalIgnoreCase);
         _makeDefaultOutput.Text = isDefault ? "(default)" : "Make default";
         _makeDefaultOutput.LinkArea = isDefault ? new LinkArea(0, 0) : new LinkArea(0, _makeDefaultOutput.Text.Length);
         _makeDefaultOutput.Visible = picked != null;

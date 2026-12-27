@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Save to a Folder
+
+### Added
+- "Folder..." beside the output drive saves rips into any folder, for example `F:\Films`. The title's own folder is made straight inside it, with no `DVDs`, `Bluray` or `Series` folder between. "Make default" and the encode queue keep the folder. `RipDisc.exe -outputDrive "F:\Films"` works too; the PowerShell scripts still take a drive letter only.
+
 ## 2026-12-27 - Windows App: Suggestions Follow the Disc
 
 ### Fixed

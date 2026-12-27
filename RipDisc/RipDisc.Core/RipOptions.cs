@@ -25,7 +25,7 @@ public class RipOptions
 
     public int DriveIndex { get; set; } = -1;
 
-    /// <summary>Empty means use the config's defaultOutputDrive.</summary>
+    /// <summary>A drive ("F:") or a folder ("F:\Films"), see <see cref="OutputLocation"/>. Empty means use the config's defaultOutputDrive.</summary>
     public string OutputDrive { get; set; } = string.Empty;
 
     public bool Queue { get; set; }
@@ -36,6 +36,28 @@ public class RipOptions
     /// opens <see cref="RipPipeline.FolderToOpen"/> itself, so its tick box can be changed mid-rip.
     /// </summary>
     public bool OpenFolderWhenDone { get; set; } = true;
+}
+
+/// <summary>
+/// Where rips are saved: a drive ("F:"), which gets the DVDs, Bluray and Series folders, or a
+/// folder the user picked ("F:\Films"), which the title's folder goes straight into.
+/// </summary>
+public static class OutputLocation
+{
+    public static bool IsFolder(string? location) =>
+        location != null && System.Text.RegularExpressions.Regex.IsMatch(location.Trim(), @"^[A-Za-z]:[\\/]+[^\\/\s]");
+
+    public static string Normalize(string location) =>
+        IsFolder(location) ? Path.GetFullPath(location.Trim()).TrimEnd('\\') : DriveLetter.Normalize(location);
+
+    /// <summary>The drive a location is on: "F:" for "F:\Films".</summary>
+    public static string DriveOf(string location) =>
+        IsFolder(location) ? location.Trim()[..2] : DriveLetter.Normalize(location);
+
+    /// <summary>The folder a film's or series' own folder goes in.</summary>
+    public static string LibraryFolder(string location, bool series, bool bluray) =>
+        IsFolder(location) ? Normalize(location)
+        : $@"{DriveLetter.Normalize(location)}\{(series ? "Series" : MovieFolder.Library(bluray))}";
 }
 
 public static class DriveLetter

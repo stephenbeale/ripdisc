@@ -20,7 +20,7 @@ public class AppSettings
     /// <summary>"D:", or null to use ripdisc-config.json's defaultInputDrive.</summary>
     public string? DiscDrive { get; set; }
 
-    /// <summary>"F:", or null to use ripdisc-config.json's defaultOutputDrive.</summary>
+    /// <summary>"F:" or a folder like "F:\Films", or null to use ripdisc-config.json's defaultOutputDrive.</summary>
     public string? OutputDrive { get; set; }
 
     public bool QueueEncode { get; set; }

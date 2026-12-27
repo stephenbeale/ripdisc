@@ -103,7 +103,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
 
         foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Network))
             _outputDrive.Items.Add(new OutputItem(d.Name.TrimEnd('\\'), Describe(d)));
-        var wanted = outputDrive ?? _config.DefaultOutputDrive;
+        var wanted = OutputLocation.DriveOf(outputDrive ?? _config.DefaultOutputDrive);
         _outputDrive.SelectedItem = _outputDrive.Items.Cast<OutputItem>()
             .FirstOrDefault(i => i.Letter.Equals(wanted.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) ?? (_outputDrive.Items.Count > 0 ? _outputDrive.Items[0] : null);
 
