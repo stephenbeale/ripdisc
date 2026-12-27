@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Season Is a Counter
+
+### Changed
+- Season is an up/down counter like Disc, not a drop-down. Below 1 are "0 extras" (Season 0 folder) and "None" (no season folder).
+
 ## Unreleased - Windows App: Season and Disc on Each Tab
 
 ### Changed
