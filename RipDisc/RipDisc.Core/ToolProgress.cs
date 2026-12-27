@@ -10,7 +10,30 @@ public enum ProgressTool { MakeMkv, HandBrake }
 /// whole MakeMKV save or the current HandBrake encode; <see cref="Eta"/> is HandBrake's own
 /// estimate (MakeMKV gives none).
 /// </summary>
-public record ToolProgressUpdate(ProgressTool Tool, double Percent, TimeSpan? Eta);
+public record ToolProgressUpdate(ProgressTool Tool, double Percent, TimeSpan? Eta)
+{
+    /// <summary>MakeMKV is still reading the disc's contents; its percentage is not the rip's.</summary>
+    public bool Scanning { get; init; }
+}
+
+/// <summary>
+/// Follows one run's output. MakeMKV prints the same progress lines while it scans the disc,
+/// up to 100%, and starts again from 0 when it saves; only the saving is the rip.
+/// </summary>
+public class ToolProgressReader
+{
+    private static readonly Regex SavingStarted = new(@"^\s*(Saving \d+ titles|Current operation: Saving)", RegexOptions.Compiled);
+    private bool _saving;
+
+    /// <summary>The progress in the line, or null for any other output.</summary>
+    public ToolProgressUpdate? Read(string line)
+    {
+        if (SavingStarted.IsMatch(line))
+            _saving = true;
+        var progress = ToolProgress.Parse(line);
+        return progress is { Tool: ProgressTool.MakeMkv } && !_saving ? progress with { Percent = 0, Scanning = true } : progress;
+    }
+}
 
 /// <summary>Recognises the progress lines MakeMKV and HandBrakeCLI print, so a front end can show a bar instead.</summary>
 public static class ToolProgress

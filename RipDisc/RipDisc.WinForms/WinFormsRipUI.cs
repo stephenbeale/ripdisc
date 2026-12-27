@@ -19,17 +19,18 @@ public class WinFormsRipUI : IRipUI
     // Progress lines move the progress bar instead of filling the log. Only a change of a
     // whole percent (or of HandBrake's estimate) is posted, so the UI thread is not flooded.
     private ToolProgressUpdate? _lastProgress;
+    private readonly ToolProgressReader _progress = new();
 
     public void WriteProcessOutput(string line)
     {
-        var progress = ToolProgress.Parse(line);
+        var progress = _progress.Read(line);
         if (progress == null)
         {
             Post(() => _form.AppendToolOutput(line));
             return;
         }
         var last = _lastProgress;
-        if (last != null && last.Tool == progress.Tool && (int)last.Percent == (int)progress.Percent && last.Eta == progress.Eta)
+        if (last != null && last.Tool == progress.Tool && last.Scanning == progress.Scanning && (int)last.Percent == (int)progress.Percent && last.Eta == progress.Eta)
             return;
         _lastProgress = progress;
         Post(() => _form.ShowToolProgress(progress));
