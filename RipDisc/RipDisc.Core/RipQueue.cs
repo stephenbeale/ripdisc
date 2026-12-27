@@ -5,12 +5,23 @@ namespace RipDisc.Core;
 public class QueueEntry
 {
     public string Title { get; set; } = string.Empty;
+    public string? Year { get; set; }
+    /// <summary>See <see cref="RipOptions.Folder"/>; missing in older jobs.</summary>
+    public string? Folder { get; set; }
     public bool Series { get; set; }
     public int Season { get; set; }
+    public bool SpecialsSeason { get; set; }
     public int Disc { get; set; } = 1;
     public string OutputDrive { get; set; } = "E:";
     public string MakeMkvOutputDir { get; set; } = string.Empty;
+    /// <summary>Set when the user chose a separate folder; null means the one the title gives.</summary>
+    public string? FinalOutputDir { get; set; }
     public bool Bluray { get; set; }
+
+    /// <summary>The style picked for the rip; null in jobs queued without one (the config's is used).</summary>
+    public string? LibraryStyle { get; set; }
+    /// <summary>The encode quality picked for the rip; null in older jobs (Standard).</summary>
+    public string? Quality { get; set; }
     public DateTime QueuedAt { get; set; }
 }
 

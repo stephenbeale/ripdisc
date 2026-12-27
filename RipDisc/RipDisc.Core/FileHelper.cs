@@ -11,7 +11,7 @@ public static class FileHelper
         if (!File.Exists(targetPath))
             return targetPath;
 
-        int counter = 1;
+        int counter = 2; // the file already there is the first
         do
         {
             var newName = $"{baseName}-{counter}{extension}";
@@ -131,7 +131,7 @@ public static class FileHelper
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = "explorer.exe",
-                Arguments = path,
+                Arguments = $"\"{path}\"", // quoted: Explorer splits an unquoted path at a comma
                 UseShellExecute = true
             });
         }

@@ -23,7 +23,7 @@ public sealed class QueueProcessorTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
-    private QueueProcessor CreateProcessor() => new(_config, _ui, (options, entry) =>
+    private QueueProcessor CreateProcessor(bool openFolder = true) => new(_config, _ui, (options, entry) =>
     {
         _encodedTitles.Add(options.Title);
         var paths = new RipPaths
@@ -34,7 +34,7 @@ public sealed class QueueProcessorTests : IDisposable
             FinalOutputDir = _temp.Combine("Out", options.Title)
         };
         return new RipPipeline(options, _config, _ui, paths, _runner, _environment);
-    });
+    }) { OpenFolderWhenDone = openFolder };
 
     private QueueEntry Enqueue(string title, int minutesAgo)
     {
@@ -68,6 +68,22 @@ public sealed class QueueProcessorTests : IDisposable
     }
 
     [Fact]
+    public void QueuedJob_KeepsTheStyleAndQualityPickedForIt()
+    {
+        var dir = _temp.Combine("Video", "Alpha");
+        var paths = new RipPaths { DriveLetter = "D:", OutputDriveLetter = "X:", MakeMkvOutputDir = dir, FinalOutputDir = _temp.Combine("Out", "Alpha") };
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        var options = new RipOptions { Title = "Alpha", Queue = true, LibraryStyle = "plex", Quality = "high" };
+        Assert.Equal(RipResult.Success, new RipPipeline(options, _config, _ui, paths, _runner, _environment).Run());
+        Assert.Equal("plex", new RipQueue(_config.QueueFilePath).Read().Single().LibraryStyle);
+
+        Assert.Equal(RipResult.Success, CreateProcessor().ProcessAll());
+        Assert.True(File.Exists(_temp.Combine("Out", "Alpha", "Alpha.mp4")));
+        Assert.False(_config.PlexStyle);
+        Assert.Contains("--preset \"HQ 1080p30 Surround\"", _runner.Calls.Last(c => c.FileName == "HandBrakeCLI.exe").Arguments);
+    }
+
+    [Fact]
     public void FailedJob_StopsAndKeepsRemainingJobs()
     {
         Enqueue("Alpha", 2);
@@ -79,6 +95,19 @@ public sealed class QueueProcessorTests : IDisposable
         Assert.Equal(RipResult.Failed, result);
         Assert.Equal(new[] { "Alpha" }, _encodedTitles);
         Assert.Equal(new[] { "Alpha", "Beta" }, new RipQueue(_config.QueueFilePath).Read().Select(e => e.Title));
+    }
+
+    [Fact]
+    public void OpenFolderOff_ListsEachJobsFolderWithoutOpeningIt()
+    {
+        Enqueue("Alpha", 2);
+        Enqueue("Beta", 1);
+        var processor = CreateProcessor(openFolder: false);
+
+        Assert.Equal(RipResult.Success, processor.ProcessAll());
+
+        Assert.Empty(_environment.Opened);
+        Assert.Equal(new[] { _temp.Combine("Out", "Alpha"), _temp.Combine("Out", "Beta") }, processor.FoldersToOpen);
     }
 
     [Fact]

@@ -19,6 +19,8 @@ public class RipPipeline
     // 4-hour safety-net timeout: generous enough to never interrupt any realistic rip (even
     // a large Blu-ray box set), but bounded enough to eventually recover from a genuinely
     // stuck MakeMKV process instead of hanging forever with no recourse.
+    // A dual-layer DVD holds 8.5 GB, so a bigger title came from a Blu-ray
+
     private static readonly TimeSpan MakeMkvTimeout = TimeSpan.FromHours(4);
 
     private readonly RipOptions _options;
@@ -35,14 +37,23 @@ public class RipPipeline
     // move or delete files in this list: the output folder may already hold someone's
     // library (films, artwork, .nfo files), and none of that is ours to touch.
     private readonly List<string> _ownFiles = new();
+    // Subtitle files saved beside the feature, and where the feature's MP4 sits in _ownFiles
+    private readonly List<string> _subtitleFiles = new();
+    private int _featureEncodeIndex = -1;
+
+    // A single DVD title cannot be bigger than DVD-9 (8.5 GB, as rip-disc.ps1 counts it).
+    // Settable so tests need not write 9 GB files.
+    internal long DvdTitleLimitBytes { get; set; } = 9_126_805_504;
 
     private string _makemkvOutputDir;
-    private readonly string _finalOutputDir;
-    private readonly string _extrasDir;
+    private string _finalOutputDir;
+    private string _extrasDir;
     private readonly string _driveLetter;
     private readonly string _outputDriveLetter;
-    private readonly string _windowTitle;
+    private string _windowTitle;
     private readonly bool _isMainFeatureDisc;
+    // The user chose "Film-2": a queued job must remember it, the title alone gives "Film"
+    private bool _separateFolder;
 
     public RipPipeline(RipOptions options, RipConfig config, IRipUI ui)
         : this(options, config, ui, RipPaths.Create(options, config), new ProcessRunner(), new WindowsRipEnvironment())
@@ -70,7 +81,7 @@ public class RipPipeline
         if (options.Series)
         {
             _windowTitle = options.Title;
-            if (options.Season > 0)
+            if (options.HasSeasonFolder)
                 _windowTitle += $" S{options.Season}";
             _windowTitle += $" Disc {options.Disc}";
         }
@@ -84,6 +95,21 @@ public class RipPipeline
 
     public string MakeMkvOutputDir => _makemkvOutputDir;
     public string FinalOutputDir => _finalOutputDir;
+
+    /// <summary>Called on the pipeline's thread once the disc is ripped and ejected: the drive is free again.</summary>
+    public Action? DiscFinished { get; init; }
+
+    /// <summary>Whether another running rip will save in this folder, so it is not offered as free.</summary>
+    public Func<string, bool>? FolderInUse { get; init; }
+
+    /// <summary>Called when the user picks another disc number, with the new folder.</summary>
+    public Action<string>? FinalFolderChanged { get; init; }
+
+    /// <summary>
+    /// The folder worth looking at once the run has ended: the finished files, or after a
+    /// failure the leftovers. Null when there is none (a queued rip, nothing made yet).
+    /// </summary>
+    public string? FolderToOpen { get; private set; }
     public string LogFilePath => _logger.LogFilePath;
 
     public RipResult Run(CancellationToken cancellationToken = default)
@@ -92,17 +118,27 @@ public class RipPipeline
         return Execute(() =>
         {
             LogSessionStart();
-            if (!ConfirmStart() || !ConfirmExistingFilmFolder())
+            if (!ConfirmStart() || !ConfirmExistingFolder())
                 return RipResult.Cancelled;
 
             _ui.SetStatus(_windowTitle);
             ShowHeader();
 
-            // Ensure extras directory exists for non-main feature discs
-            EnsureExtrasDirectoryForNonMainDisc();
-
             if (!Step1_MakeMKVRip())
                 return RipResult.Cancelled;
+
+            // Before the queue entry is written, so a queued job carries the corrected flag
+            // Switching moves a film to the Blu-ray library, whose folder has not been asked about
+            var folderBefore = _finalOutputDir;
+            CheckForUnmarkedBluray();
+            if (_finalOutputDir != folderBefore && !ConfirmExistingFolder())
+            {
+                _ui.Write($"The ripped MKV(s) are kept in {_makemkvOutputDir}", MessageKind.Warning);
+                return RipResult.Cancelled;
+            }
+
+            if (!_options.Queue)
+                EnsureExtrasDirectoryForNonMainDisc();
 
             if (_options.Queue)
             {
@@ -128,6 +164,14 @@ public class RipPipeline
         _makemkvOutputDir = path;
     }
 
+    /// <summary>Where the finished files go, when it is not the folder the title gives.</summary>
+    public void SetFinalOutputDir(string path)
+    {
+        var extrasName = Path.GetFileName(_extrasDir);
+        _finalOutputDir = path;
+        _extrasDir = Path.Combine(path, extrasName);
+    }
+
     public RipResult RunFromQueue(CancellationToken cancellationToken = default)
     {
         _cancellationToken = cancellationToken;
@@ -137,7 +181,7 @@ public class RipPipeline
             _logger.Log($"Title: {_options.Title}");
             _logger.Log($"Type: {(_options.Series ? "TV Series" : "Movie")}");
             _logger.Log($"Disc: {_options.Disc}");
-            if (_options.Series && _options.Season > 0)
+            if (_options.HasSeasonFolder)
                 _logger.Log($"Season: {_options.Season}");
             _logger.Log($"Output: {_finalOutputDir}");
 
@@ -196,12 +240,18 @@ public class RipPipeline
         var count = queue.Append(new QueueEntry
         {
             Title = _options.Title,
+            Year = _options.Year,
+            Folder = _options.Folder,
             Series = _options.Series,
             Season = _options.Season,
+            SpecialsSeason = _options.SpecialsSeason,
             Disc = _options.Disc,
             OutputDrive = _outputDriveLetter,
             MakeMkvOutputDir = _makemkvOutputDir,
+            FinalOutputDir = _separateFolder ? _finalOutputDir : null,
             Bluray = _options.Bluray,
+            LibraryStyle = LibraryNaming.IsPlex(_options, _config) ? LibraryNaming.Plex : LibraryNaming.Jellyfin,
+            Quality = EncodeQuality.Of(_options.Quality).Key,
             QueuedAt = DateTime.Now
         });
 
@@ -228,7 +278,7 @@ public class RipPipeline
         _logger.Log($"Title: {_options.Title}");
         _logger.Log($"Type: {(_options.Series ? "TV Series" : "Movie")}");
         _logger.Log($"Disc: {_options.Disc}{((_options.Disc > 1 && !_options.Series) ? " (Special Features)" : "")}");
-        if (_options.Series && _options.Season > 0)
+        if (_options.HasSeasonFolder)
             _logger.Log($"Season: {_options.Season}");
         if (_options.DriveIndex >= 0)
             _logger.Log($"Drive Index: {_options.DriveIndex}");
@@ -257,7 +307,7 @@ public class RipPipeline
 
         if (_options.Series)
         {
-            if (_options.Season > 0)
+            if (_options.HasSeasonFolder)
             {
                 var seasonTag = $"S{_options.Season:D2}";
                 _ui.Write($"Type: TV Series - Season {_options.Season} ({seasonTag}), Disc {_options.Disc}");
@@ -314,35 +364,103 @@ public class RipPipeline
     }
 
     /// <summary>
-    /// Two films with the same title (Scarface 1932 and 1983) would share a folder. Nothing in
-    /// it would be overwritten, but the films would be mixed up, so ask before ripping.
+    /// The folder already holds videos. Nothing in it would be overwritten, but the user picks
+    /// where this rip goes before the disc is read. False means cancel.
     /// </summary>
-    private bool ConfirmExistingFilmFolder()
+    private bool ConfirmExistingFolder()
     {
-        if (!_isMainFeatureDisc || !Directory.Exists(_finalOutputDir))
+        // Disc 2+ of a film adds extras to its folder, and specials share Season 0: both expected
+        var sharedSeason = _options.Series && _options.SpecialsSeason && _options.Season == 0;
+        if ((!_isMainFeatureDisc && !_options.Series) || sharedSeason || !Directory.Exists(_finalOutputDir))
             return true;
 
-        var existingVideos = Directory.GetFiles(_finalOutputDir).Where(IsVideoFile).ToArray();
-        if (existingVideos.Length == 0)
+        var existing = Directory.GetFiles(_finalOutputDir).Where(IsVideoFile).ToArray();
+        if (existing.Length == 0)
             return true;
 
-        _ui.Write("");
-        _ui.Write($"WARNING: {_finalOutputDir} already holds {existingVideos.Length} video file(s):", MessageKind.Warning);
-        foreach (var file in existingVideos)
-            _ui.Write($"  - {Path.GetFileName(file)} ({ToGB(new FileInfo(file).Length)} GB)", MessageKind.Detail);
-        _ui.Write("If that is a different film, answer No and add the year to the title, e.g. \"Scarface (1932)\".", MessageKind.Warning);
+        _ui.Write($"{_finalOutputDir} already holds {existing.Length} video file(s)", MessageKind.Warning);
+        var about = $"This folder already holds {existing.Length} video file(s):\n{_finalOutputDir}\n\n{DescribeFiles(existing)}\n\n" +
+            "Files already there are never changed or replaced.";
+        return _options.Series ? ChooseSeriesFolder(about) : ChooseFilmFolder(about);
+    }
 
-        if (_ui.Confirm("This film's folder already holds a video. Add this rip beside it? (Existing files are not changed)",
-                defaultAnswer: false))
+    private bool ChooseFilmFolder(string about)
+    {
+        var folder = Path.GetFileName(_finalOutputDir);
+        var film = Path.GetFileName(FileHelper.GetUniqueFilePath(_finalOutputDir, $"{folder}{FeatureSuffix}.mp4"));
+        var ownFolder = FreeFolder(_finalOutputDir);
+        var choice = _ui.Choose($"{about}\n\nIf it is a different film with the same name, cancel and fill in the year instead.\n\nWhere should this rip go?", new[]
+        {
+            $"Keep both in this folder. This film is saved as {film}",
+            $"Use a separate folder: {Path.GetFileName(ownFolder)}"
+        });
+        if (choice == 1)
+        {
+            SetFinalOutputDir(ownFolder);
+            _separateFolder = true;
+            _ui.Write($"This rip goes to {_finalOutputDir}", MessageKind.Success);
+            _logger.Log($"User chose a separate folder: {_finalOutputDir}");
+            return true;
+        }
+        return KeepBothOrCancel(choice);
+    }
+
+    private bool ChooseSeriesFolder(string about)
+    {
+        // The usual cause is a disc number left as it was. Only a "DiscN" name is one the renamer reads
+        var parent = Path.GetDirectoryName(_finalOutputDir)!;
+        var disc = _options.Disc + 1;
+        while (Path.Combine(parent, $"Disc{disc}") is var next && (Directory.Exists(next) || FolderInUse?.Invoke(next) == true))
+            disc++;
+        var choice = _ui.Choose($"{about}\n\nIs the disc number right? Where should this rip go?", new[]
+        {
+            $"Save it as Disc {disc} instead, the next free disc number",
+            "Keep both in this folder. A name that is taken gets a number, like -2"
+        });
+        if (choice != 0)
+            return KeepBothOrCancel(choice == 1 ? 0 : -1);
+
+        _logger.Log($"User chose to save this as Disc {disc} instead of Disc {_options.Disc}");
+        _options.Disc = disc;
+        SetFinalOutputDir(Path.Combine(parent, $"Disc{disc}"));
+        FinalFolderChanged?.Invoke(_finalOutputDir);
+        _windowTitle = $"{_options.Title}{(_options.HasSeasonFolder ? $" S{_options.Season}" : "")} Disc {disc}";
+        _ui.Write($"This rip is now Disc {disc}: {_finalOutputDir}", MessageKind.Success);
+        return true;
+    }
+
+    private bool KeepBothOrCancel(int choice)
+    {
+        if (choice == 0)
         {
             _logger.Log($"User chose to add this rip to the existing folder {_finalOutputDir}");
             return true;
         }
-
-        _ui.Write("Aborted - nothing ripped, existing files left untouched.", MessageKind.Warning);
-        _logger.Log($"Aborted: {_finalOutputDir} already holds a video");
+        _ui.Write("Cancelled - existing files left untouched.", MessageKind.Warning);
+        _logger.Log($"Cancelled: {_finalOutputDir} already holds a video");
         return false;
     }
+
+    /// <summary>The first of "folder-2", "folder-3"... that does not exist.</summary>
+    private static string FreeFolder(string folder)
+    {
+        var n = 2;
+        while (Directory.Exists($"{folder}-{n}") || File.Exists($"{folder}-{n}"))
+            n++;
+        return $"{folder}-{n}";
+    }
+
+    private static string DescribeFiles(IReadOnlyCollection<string> files)
+    {
+        const int most = 6;
+        var lines = files.Take(most).Select(f => new FileInfo(f)).Select(f => $"  {f.Name} ({DescribeSize(f.Length)}, {f.LastWriteTime:d MMM yyyy})").ToList();
+        if (files.Count > most)
+            lines.Add($"  and {files.Count - most} more");
+        return string.Join("\n", lines);
+    }
+
+    private static string DescribeSize(long bytes) =>
+        bytes >= 100L << 20 ? $"{ToGB(bytes)} GB" : $"{Math.Ceiling(bytes / 1048576.0):0} MB";
 
     private string GetDriveHint(int driveIndex) => _config.GetDriveLabel(driveIndex);
 
@@ -366,7 +484,7 @@ public class RipPipeline
 
         if (_options.Series)
         {
-            if (_options.Season > 0)
+            if (_options.HasSeasonFolder)
             {
                 var seasonTag = $"S{_options.Season:D2}";
                 _ui.Write($"Season: {_options.Season} ({seasonTag})");
@@ -457,6 +575,9 @@ public class RipPipeline
         if (rippedFiles.Length == 0)
             throw new ProcessingException(Step1Label, MakeMkvErrorAnalyzer.AnalyzeNoFilesError(output));
 
+        if (!ConfirmPartialSave(MakeMkvSaveSummary.Parse(output)))
+            return false;
+
         // Show success
         _ui.Write("");
         _ui.Write("MakeMKV rip complete!", MessageKind.Success);
@@ -477,6 +598,7 @@ public class RipPipeline
         _environment.EjectDrive(_driveLetter);
         _ui.Write("Disc ejected successfully", MessageKind.Success);
         _logger.Log($"Disc ejected from drive {_driveLetter}");
+        DiscFinished?.Invoke();
         return true;
     }
 
@@ -497,60 +619,52 @@ public class RipPipeline
             return true;
         }
 
-        // Directory exists with files
-        _ui.Write($"\nWARNING: Directory already exists with {existingFiles.Length} file(s):", MessageKind.Warning);
-        _ui.Write($"  {_makemkvOutputDir}");
+        var size = DescribeSize(existingFiles.Sum(f => new FileInfo(f).Length));
+        _ui.Write($"\n{_makemkvOutputDir} already holds {existingFiles.Length} file(s), {size}", MessageKind.Warning);
+        var newDir = FreeFolder(_makemkvOutputDir);
 
-        foreach (var file in existingFiles)
+        while (true)
         {
-            var fileInfo = new FileInfo(file);
-            _ui.Write($"  - {fileInfo.Name} ({ToGB(fileInfo.Length)} GB)", MessageKind.Detail);
-        }
+            var choice = _ui.Choose(
+                $"The temporary folder still holds {existingFiles.Length} file(s) from an earlier rip:\n{_makemkvOutputDir}\n\n{DescribeFiles(existingFiles)}\n\n" +
+                "They may be a finished rip that was never encoded.\n\nWhat should happen to them?", new[]
+            {
+                $"Keep them. This rip uses a new folder: {Path.GetFileName(newDir)}",
+                $"Delete them ({size}) and use the folder again"
+            });
 
-        // Find next available suffix
-        int suffix = 1;
-        string suffixedDir;
-        do
-        {
-            suffixedDir = $"{_makemkvOutputDir}-{suffix}";
-            suffix++;
-        } while (Directory.Exists(suffixedDir));
+            if (choice == 0)
+            {
+                Directory.CreateDirectory(newDir);
+                _makemkvOutputDir = newDir;
+                _ui.Write($"Existing files kept. Using {newDir}", MessageKind.Success);
+                _logger.Log($"User kept the existing files; ripping to {newDir}");
+                return true;
+            }
 
-        var choice = _ui.Choose("Choose an option:", new[]
-        {
-            "Delete existing files and reuse directory",
-            $"Use suffixed directory: {suffixedDir}"
-        });
+            if (choice != 1)
+            {
+                _ui.Write("Cancelled - existing files left untouched.", MessageKind.Warning);
+                _logger.Log("Cancelled at the existing temporary files question");
+                return false;
+            }
 
-        if (choice == 0)
-        {
-            _ui.Write("Deleting existing files...", MessageKind.Warning);
+            if (!_ui.Confirm($"Delete these {existingFiles.Length} file(s) for good?\n\n{DescribeFiles(existingFiles)}\n\nThis cannot be undone.", defaultAnswer: false))
+                continue; // back to the choice
+
             foreach (var file in existingFiles)
                 File.Delete(file);
             _ui.Write($"Deleted {existingFiles.Length} existing file(s)", MessageKind.Success);
             _logger.Log($"User chose to delete {existingFiles.Length} existing file(s) in {_makemkvOutputDir}");
             return true;
         }
-
-        if (choice == 1)
-        {
-            _makemkvOutputDir = suffixedDir;
-
-            Directory.CreateDirectory(suffixedDir);
-            _ui.Write($"Using suffixed directory: {suffixedDir}", MessageKind.Success);
-            _logger.Log($"User chose suffixed directory: {suffixedDir}");
-            return true;
-        }
-
-        _ui.Write("Aborted - existing files left untouched.", MessageKind.Warning);
-        _logger.Log("Aborted at the existing-directory prompt");
-        return false;
     }
 
     private void Step2_HandBrakeEncoding()
     {
         _stepTracker.SetCurrentStep(2);
         _lastWorkingDirectory = _finalOutputDir;
+        _logger.Log($"HandBrake preset: {EncodeQuality.Of(_options.Quality).Preset}");
         _logger.Log("STEP 2/4: Starting HandBrake encoding...");
         _ui.Write("\n[STEP 2/4] Starting HandBrake encoding...", MessageKind.Success);
 
@@ -575,6 +689,7 @@ public class RipPipeline
 
         // Encode each MKV file
         var mkvFiles = Directory.GetFiles(_makemkvOutputDir, "*.mkv");
+        var encodedTo = new Dictionary<string, string>();
         int fileCount = 0;
 
         foreach (var mkvFile in mkvFiles)
@@ -611,6 +726,7 @@ public class RipPipeline
                 throw;
             }
             _ownFiles.Add(outputFile);
+            encodedTo[mkvFile] = outputFile;
 
             var outputInfo = new FileInfo(outputFile);
             _ui.Write("");
@@ -627,18 +743,183 @@ public class RipPipeline
         _environment.WaitForFileHandles();
         _ui.Write("File handle wait complete", MessageKind.Success);
 
+        if (_options.Bluray && _isMainFeatureDisc)
+            SaveFeatureSubtitles(encodedTo);
+
         RemoveEncodedMkvs(mkvFiles);
+    }
+
+    /// <summary>
+    /// Some titles failed to save. Asks before encoding what was saved; the default is to stop,
+    /// keeping the saved MKVs, because the film itself may be the one missing.
+    /// </summary>
+    private bool ConfirmPartialSave(MakeMkvSaveSummary summary)
+    {
+        if (summary.Failed == 0)
+            return true;
+        var total = summary.Saved + summary.Failed;
+        _logger.Log($"INCOMPLETE DISC: MakeMKV saved {summary.Saved} of {total} titles, {summary.Failed} failed");
+        foreach (var line in summary.FailureLines)
+            _logger.Log($"  MakeMKV: {line}");
+        _ui.Write($"\nINCOMPLETE DISC: MakeMKV saved {summary.Saved} of {total} titles - {summary.Failed} failed.", MessageKind.Error);
+        foreach (var line in summary.FailureLines)
+            _ui.Write($"  {line}", MessageKind.Detail);
+        var carryOn = _ui.Confirm(
+            $"MakeMKV saved only {summary.Saved} of {total} titles; {summary.Failed} failed (often a dirty or scratched disc).\n\n" +
+            "The film itself may be one of the failed titles.\n\n" +
+            "Encode only what was saved? No = stop here (recommended): clean the disc and rip it again.",
+            false);
+        _logger.Log(carryOn ? "User chose to encode the titles that were saved" : "Stopped after an incomplete save");
+        if (!carryOn)
+            _ui.Write($"Stopped. The saved MKV(s) are kept in {_makemkvOutputDir}", MessageKind.Warning);
+        return carryOn;
+    }
+
+    /// <summary>
+    /// The MKVs are still here: offer Blu-ray handling when one is bigger than any DVD title
+    /// can be and Blu-ray was not ticked. In DVD mode its subtitles would be burned in.
+    /// </summary>
+    private void CheckForUnmarkedBluray()
+    {
+        if (_options.Bluray || !Directory.Exists(_makemkvOutputDir))
+            return;
+        var big = Directory.GetFiles(_makemkvOutputDir, "*.mkv").Select(f => new FileInfo(f))
+            .Where(f => f.Length > DvdTitleLimitBytes).OrderByDescending(f => f.Length).FirstOrDefault();
+        if (big == null)
+            return;
+
+        _logger.Log($"Blu-ray not ticked, but {big.Name} is {ToGB(big.Length)} GB (more than a DVD can hold)");
+        var useBluray = _ui.Confirm(
+            $"This looks like a Blu-ray: {big.Name} is {ToGB(big.Length)} GB, and a DVD title cannot be bigger than 8.5 GB.\n\n" +
+            "In DVD mode HandBrake burns a Blu-ray's subtitles into the picture, for good.\n\n" +
+            "Switch to Blu-ray handling? (recommended: only forced subtitles burned in, the rest saved as .sup files)",
+            true);
+        if (useBluray)
+        {
+            _options.Bluray = true;
+            _ui.Write("Blu-ray handling switched on for this rip.", MessageKind.Success);
+            _logger.Log("Switched to Blu-ray handling (size check)");
+            MoveTargetToBlurayLibrary();
+        }
+        else
+        {
+            _ui.Write("Carrying on in DVD mode - subtitles will be burned in.", MessageKind.Warning);
+            _logger.Log("Stayed in DVD mode at the user's choice despite the size check");
+        }
+    }
+
+    /// <summary>
+    /// The folder was worked out as a DVD's before the disc said otherwise: a film goes to
+    /// "Bluray" instead of "DVDs", under the same folder name. Nothing is encoded yet.
+    /// </summary>
+    private void MoveTargetToBlurayLibrary()
+    {
+        var library = Path.GetDirectoryName(_finalOutputDir);
+        if (_options.Series || library == null ||
+            !Path.GetFileName(library).Equals(MovieFolder.Library(bluray: false), StringComparison.OrdinalIgnoreCase))
+            return;
+        var extrasName = Path.GetFileName(_extrasDir);
+        _finalOutputDir = Path.Combine(Path.GetDirectoryName(library)!, MovieFolder.Library(bluray: true), Path.GetFileName(_finalOutputDir));
+        _extrasDir = Path.Combine(_finalOutputDir, extrasName);
+        _ui.Write($"The film goes to {_finalOutputDir}", MessageKind.Info);
+        _logger.Log($"Final Output changed to the Blu-ray folder: {_finalOutputDir}");
+    }
+
+    /// <summary>
+    /// Copies the feature's English and forced subtitle tracks out of its MKV into .sup files
+    /// beside the MP4, before the MKV is deleted. Never fails the rip: without ffmpeg/ffprobe,
+    /// or if they fail, nothing is saved and the rip carries on.
+    /// </summary>
+    private void SaveFeatureSubtitles(IReadOnlyDictionary<string, string> encodedTo)
+    {
+        var feature = encodedTo.Keys.Where(File.Exists).OrderByDescending(f => new FileInfo(f).Length).FirstOrDefault();
+        if (feature == null)
+            return;
+        var video = encodedTo[feature];
+        _featureEncodeIndex = _ownFiles.IndexOf(video);
+
+        if (string.IsNullOrEmpty(_config.FfmpegPath) || string.IsNullOrEmpty(_config.FfprobePath))
+        {
+            _ui.Write("Subtitle tracks not saved: ffmpeg is not installed (choco install ffmpeg)", MessageKind.Detail);
+            _logger.Log("Subtitle tracks not saved: ffmpeg/ffprobe not found");
+            return;
+        }
+
+        _ui.Write("\nSaving the film's subtitle tracks from the disc...", MessageKind.Warning);
+        var planned = new List<string>();
+        try
+        {
+            var (probeExit, probeOutput) = _runner.Run(_config.FfprobePath, BluraySubtitles.FfprobeArguments(feature), Step2Label,
+                null, TimeSpan.FromMinutes(5), _cancellationToken);
+            var keep = probeExit == 0 ? BluraySubtitles.SelectToKeep(BluraySubtitles.ParseFfprobeJson(probeOutput)) : Array.Empty<SubtitleStream>();
+            if (keep.Count == 0)
+            {
+                _ui.Write("No subtitle tracks to save", MessageKind.Detail);
+                _logger.Log("No subtitle tracks saved (none found, or ffprobe failed)");
+                return;
+            }
+
+            var dir = Path.GetDirectoryName(video)!;
+            var sidecars = BluraySubtitles.SidecarNames(Path.GetFileNameWithoutExtension(video), keep,
+                Directory.GetFiles(dir).Select(Path.GetFileName).OfType<string>());
+            planned.AddRange(sidecars.Select(s => Path.Combine(dir, s.FileName)));
+            // Reading a whole Blu-ray title can take a while when the disk is busy
+            var (exit, _) = _runner.Run(_config.FfmpegPath, BluraySubtitles.FfmpegArguments(feature, dir, sidecars), Step2Label,
+                null, TimeSpan.FromHours(2), _cancellationToken);
+            if (exit != 0)
+            {
+                // ffmpeg -n never wrote over a file, so these are this run's own partial files
+                planned.ForEach(FileHelper.TryDelete);
+                _ui.Write($"Subtitle tracks not saved: ffmpeg exited with code {exit}", MessageKind.Warning);
+                _logger.Log($"Subtitle tracks not saved: ffmpeg exited with code {exit}");
+                return;
+            }
+            _subtitleFiles.AddRange(planned.Where(p => File.Exists(p) && new FileInfo(p).Length > 0));
+            _ui.Write($"Saved {_subtitleFiles.Count} subtitle track(s): {string.Join(", ", _subtitleFiles.Select(Path.GetFileName))}", MessageKind.Success);
+            _logger.Log($"Saved subtitle tracks from {Path.GetFileName(feature)}: {string.Join(", ", _subtitleFiles.Select(Path.GetFileName))}");
+        }
+        catch (ProcessingException ex)
+        {
+            planned.ForEach(FileHelper.TryDelete);
+            _ui.Write($"Subtitle tracks not saved: {ex.Message}", MessageKind.Warning);
+            _logger.Log($"Subtitle tracks not saved: {ex.Message}");
+        }
+    }
+
+    /// <summary>The saved .sup files follow the feature's final name ("Film-Feature-BluRay.eng.sup").</summary>
+    private void RenameSubtitleFiles(string originalVideoPath)
+    {
+        if (_subtitleFiles.Count == 0 || _featureEncodeIndex < 0 || _featureEncodeIndex >= _ownFiles.Count)
+            return;
+        var oldBase = Path.GetFileNameWithoutExtension(originalVideoPath);
+        var newBase = Path.GetFileNameWithoutExtension(_ownFiles[_featureEncodeIndex]);
+        if (oldBase == newBase)
+            return;
+        for (var i = 0; i < _subtitleFiles.Count; i++)
+        {
+            var name = Path.GetFileName(_subtitleFiles[i]);
+            if (!name.StartsWith(oldBase + ".", StringComparison.OrdinalIgnoreCase))
+                continue;
+            _subtitleFiles[i] = FileHelper.MoveToUniquePath(_subtitleFiles[i], Path.GetDirectoryName(_ownFiles[_featureEncodeIndex])!, newBase + name[oldBase.Length..]);
+        }
+        _logger.Log($"Subtitle files renamed to follow the film: {string.Join(", ", _subtitleFiles.Select(Path.GetFileName))}");
     }
 
     private void EncodeFile(string mkvFile, string outputFile)
     {
         var mkvName = Path.GetFileName(mkvFile);
 
-        // Always try with subtitles first (not burned in)
         var baseArgs = $"-i \"{mkvFile}\" -o \"{outputFile}\" " +
-                      "--preset \"Fast 1080p30\" " +
+                      $"--preset \"{EncodeQuality.Of(_options.Quality).Preset}\" " +
                       "--all-audio ";
-        var argsWithSubs = baseArgs + "--all-subtitles --subtitle-burned=none --verbose=1";
+        // Blu-ray: only the forced subtitles (foreign-language lines) are burned in. Blu-ray
+        // subtitles are pictures, which MP4 cannot hold as tracks: with --all-subtitles HandBrake
+        // burns one into the picture despite --subtitle-burned=none (rip-disc.ps1, PR #67).
+        // The full tracks are saved as .sup files beside the film instead (SaveFeatureSubtitles).
+        // DVD: every subtitle track kept as a track, none burned in.
+        var argsWithSubs = baseArgs + (_options.Bluray
+            ? "--subtitle scan --subtitle-burned --verbose=1"
+            : "--all-subtitles --subtitle-burned=none --verbose=1");
 
         var (exitCode, _) = _runner.Run(_config.HandBrakePath, argsWithSubs, Step2Label,
             _ui.WriteProcessOutput, cancellationToken: _cancellationToken);
@@ -650,7 +931,7 @@ public class RipPipeline
             _ui.Write("\nBluray subtitle encoding failed - retrying without subtitles...", MessageKind.Warning);
             _logger.Log($"Bluray subtitle encoding failed for {mkvName} - retrying without subtitles");
 
-            var argsNoSubs = baseArgs + "--verbose=1";
+            var argsNoSubs = baseArgs + "--subtitle none --verbose=1";
             (exitCode, _) = _runner.Run(_config.HandBrakePath, argsNoSubs, Step2Label,
                 _ui.WriteProcessOutput, cancellationToken: _cancellationToken);
         }
@@ -711,8 +992,11 @@ public class RipPipeline
         }
         else
         {
+            var featureVideo = _featureEncodeIndex >= 0 && _featureEncodeIndex < _ownFiles.Count ? _ownFiles[_featureEncodeIndex] : null;
             PrefixMovieFiles();
             MoveOwnFilesToExtras(_isMainFeatureDisc ? RenameFeatureFile() : null);
+            if (featureVideo != null)
+                RenameSubtitleFiles(featureVideo);
         }
 
         _stepTracker.CompleteCurrentStep();
@@ -728,7 +1012,7 @@ public class RipPipeline
         return newPath;
     }
 
-    private void PrefixSeriesFiles() => PrefixOwnFiles(_options.Title, "");
+    private void PrefixSeriesFiles() => PrefixOwnFiles(_options.SeriesName, "");
 
     private void PrefixMovieFiles() =>
         PrefixOwnFiles(new DirectoryInfo(_finalOutputDir).Name, _isMainFeatureDisc ? "" : "Special Features-");
@@ -753,7 +1037,7 @@ public class RipPipeline
     }
 
     // -Bluray rips get "-Feature-BluRay" so Jellyfin can tell the Blu-ray version apart.
-    private string FeatureSuffix => _options.Bluray ? "-Feature-BluRay" : "-Feature";
+    private string FeatureSuffix => LibraryNaming.FeatureSuffix(LibraryNaming.IsPlex(_options, _config), _options.Bluray);
 
     private static readonly string[] VideoExtensions = { ".mp4", ".m4v", ".avi", ".mkv", ".mov", ".wmv" };
 
@@ -795,8 +1079,10 @@ public class RipPipeline
         }
 
         EnsureExtrasDirectory();
-        foreach (var file in files)
-            MoveOwnFile(file, _extrasDir, Path.GetFileName(file));
+        // Numbered names ("Film-Extra01.mp4") instead of MakeMKV's "title_t01", in disc order
+        var filmName = new DirectoryInfo(_extrasDir).Parent?.Name ?? _options.Title;
+        foreach (var file in files.OrderBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase))
+            MoveOwnFile(file, _extrasDir, ExtraNames.Next(_extrasDir, filmName, Path.GetExtension(file)));
         _ui.Write("Files moved to extras", MessageKind.Success);
         _logger.Log($"Moved {files.Length} file(s) to extras");
     }
@@ -818,10 +1104,19 @@ public class RipPipeline
     private void Step4_OpenDirectory()
     {
         _stepTracker.SetCurrentStep(4);
-        _logger.Log("STEP 4/4: Opening directory...");
-        _ui.Write("\n[STEP 4/4] Opening film directory...", MessageKind.Success);
-        _ui.Write($"Opening: {_finalOutputDir}", MessageKind.Warning);
-        _environment.OpenDirectory(_finalOutputDir);
+        FolderToOpen = _finalOutputDir;
+        if (_options.OpenFolderWhenDone)
+        {
+            _logger.Log("STEP 4/4: Opening directory...");
+            _ui.Write("\n[STEP 4/4] Opening film directory...", MessageKind.Success);
+            _ui.Write($"Opening: {_finalOutputDir}", MessageKind.Warning);
+            _environment.OpenDirectory(_finalOutputDir);
+        }
+        else
+        {
+            _logger.Log("STEP 4/4: Files ready (folder not opened by the pipeline)");
+            _ui.Write("\n[STEP 4/4] Files ready", MessageKind.Success);
+        }
         _stepTracker.CompleteCurrentStep();
     }
 
@@ -834,6 +1129,16 @@ public class RipPipeline
 
         _ui.Write($"\nProcessed: {GetTitleSummary()}");
         _ui.Write($"Final location: {_finalOutputDir}");
+
+        if (_options.Bluray && _isMainFeatureDisc && !_options.Series)
+        {
+            _ui.Write("");
+            _ui.Write("--- SUBTITLES ---", MessageKind.Header);
+            var saved = _subtitleFiles.Where(File.Exists).Select(Path.GetFileName).OfType<string>().ToList();
+            foreach (var line in BluraySubtitles.HelpLines(_options.Title, null, saved))
+                _ui.Write(line, line.StartsWith(' ') ? MessageKind.Info : MessageKind.Warning);
+            _logger.Log($"Subtitles saved: {(saved.Count > 0 ? string.Join(", ", saved) : "none")}");
+        }
 
         _stepTracker.WriteSummary(_ui);
 
@@ -868,7 +1173,7 @@ public class RipPipeline
 
         if (_options.Series)
         {
-            if (_options.Season > 0)
+            if (_options.HasSeasonFolder)
                 summary += $" - Season {_options.Season}, Disc {_options.Disc}";
             else
                 summary += $" - Disc {_options.Disc}";
@@ -940,10 +1245,12 @@ public class RipPipeline
         if (directoryToOpen != null)
         {
             _ui.Write("");
-            _ui.Write("--- OPENING DIRECTORY ---", MessageKind.Header);
-            _ui.Write($"Opening: {directoryToOpen}", MessageKind.Warning);
+            FolderToOpen = directoryToOpen;
+            _ui.Write(_options.OpenFolderWhenDone ? "--- OPENING DIRECTORY ---" : "--- LEFTOVER FILES ---", MessageKind.Header);
+            _ui.Write($"{(_options.OpenFolderWhenDone ? "Opening" : "Folder")}: {directoryToOpen}", MessageKind.Warning);
             _ui.Write("(This is where leftover/partial files may be located)", MessageKind.Detail);
-            _environment.OpenDirectory(directoryToOpen);
+            if (_options.OpenFolderWhenDone)
+                _environment.OpenDirectory(directoryToOpen);
         }
 
         _ui.Write($"\nLog file: {_logger.LogFilePath}", MessageKind.Warning);

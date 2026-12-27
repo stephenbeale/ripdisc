@@ -10,6 +10,7 @@ internal class FakeRipUI : IRipUI
     public List<string> Statuses { get; } = new();
     public List<string> ConfirmPrompts { get; } = new();
     public List<string> ChoosePrompts { get; } = new();
+    public List<IReadOnlyList<string>> ChooseOptions { get; } = new();
     public Queue<bool> ConfirmAnswers { get; } = new();
     public Queue<int> ChooseAnswers { get; } = new();
 
@@ -26,6 +27,7 @@ internal class FakeRipUI : IRipUI
     public int Choose(string prompt, IReadOnlyList<string> options)
     {
         ChoosePrompts.Add(prompt);
+        ChooseOptions.Add(options);
         return ChooseAnswers.Count > 0 ? ChooseAnswers.Dequeue() : -1;
     }
 
@@ -43,6 +45,9 @@ internal class FakeProcessRunner : IProcessRunner
     public int MakeMkvExitCode { get; set; }
     public string MakeMkvOutput { get; set; } = "Copy complete.";
     public Func<string, int>? HandBrakeExitCode { get; set; }
+    public string FfprobeJson { get; set; } = "{\"streams\":[]}";
+    public int FfprobeExitCode { get; set; }
+    public int FfmpegExitCode { get; set; }
 
     public (int ExitCode, string Output) Run(string fileName, string arguments, string stepLabel,
         Action<string>? onOutput = null, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
@@ -60,6 +65,19 @@ internal class FakeProcessRunner : IProcessRunner
             }
             onOutput?.Invoke(MakeMkvOutput);
             return (MakeMkvExitCode, MakeMkvOutput);
+        }
+
+        // ffprobe: answers with FfprobeJson; ffmpeg: writes every quoted .sup path it is given
+        var tool = Path.GetFileNameWithoutExtension(fileName);
+        if (tool.Equals("ffprobe", StringComparison.OrdinalIgnoreCase))
+            return (FfprobeExitCode, FfprobeJson);
+        if (tool.Equals("ffmpeg", StringComparison.OrdinalIgnoreCase))
+        {
+            if (FfmpegExitCode == 0)
+                foreach (var sup in arguments.Split('"').Where(p => p.EndsWith(".sup", StringComparison.OrdinalIgnoreCase)))
+                    if (!File.Exists(sup))
+                        WriteFile(sup, 3);
+            return (FfmpegExitCode, "");
         }
 
         // HandBrake: -i "<input>" -o "<output>" ...
