@@ -72,6 +72,7 @@ public class QueueProcessor
                 Disc = entry.Disc,
                 OutputDrive = entry.OutputDrive,
                 Bluray = entry.Bluray,
+                LibraryStyle = entry.LibraryStyle ?? string.Empty,
                 OpenFolderWhenDone = OpenFolderWhenDone
             };
 

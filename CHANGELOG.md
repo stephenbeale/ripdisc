@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Make Default for Jellyfin or Plex Names
+
+### Added
+- "Make default" beside "File names for", as the output drive has. "Save as defaults" includes the file naming too.
+
+### Changed
+- Picking Jellyfin or Plex now applies to that tab only. It used to change the default at once.
+- A queued rip keeps the naming picked for it, whichever tab processes the queue.
+
+### Fixed
+- The naming could be changed during a rip, which could mix the two styles in one folder. It is now locked while a rip runs.
+
 ## 2026-12-27 - Windows App: Tidier "Where the files go"
 
 ### Changed

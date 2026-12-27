@@ -31,7 +31,7 @@ public sealed record OutputPreview(string Message, string Folder, bool FolderExi
         if (options.Series)
             files.Add(("Episodes", $"{title}-title_t00.mp4, t01, t02... until you name them"));
         else if (options.Disc == 1)
-            files.AddRange(new[] { ("Film", $"{name}{LibraryNaming.FeatureSuffix(config.PlexStyle, options.Bluray)}.mp4"), extras });
+            files.AddRange(new[] { ("Film", $"{name}{LibraryNaming.FeatureSuffix(LibraryNaming.IsPlex(options, config), options.Bluray)}.mp4"), extras });
         else
             files.Add(extras);
 

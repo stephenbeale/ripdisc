@@ -31,6 +31,9 @@ public class RipOptions
     public bool Queue { get; set; }
     public bool Bluray { get; set; }
 
+    /// <summary>"jellyfin" or "plex" for this rip only. Empty means use the config's libraryStyle.</summary>
+    public string LibraryStyle { get; set; } = string.Empty;
+
     /// <summary>
     /// Open the folder in Explorer when the run ends. The Windows app turns this off and
     /// opens <see cref="RipPipeline.FolderToOpen"/> itself, so its tick box can be changed mid-rip.

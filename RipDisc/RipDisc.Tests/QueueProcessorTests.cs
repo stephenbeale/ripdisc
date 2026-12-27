@@ -68,6 +68,21 @@ public sealed class QueueProcessorTests : IDisposable
     }
 
     [Fact]
+    public void QueuedJob_KeepsTheStylePickedForIt()
+    {
+        var dir = _temp.Combine("Video", "Alpha");
+        var paths = new RipPaths { DriveLetter = "D:", OutputDriveLetter = "X:", MakeMkvOutputDir = dir, FinalOutputDir = _temp.Combine("Out", "Alpha") };
+        _runner.MkvFiles["title_t00.mkv"] = 1;
+        var options = new RipOptions { Title = "Alpha", Queue = true, LibraryStyle = "plex" };
+        Assert.Equal(RipResult.Success, new RipPipeline(options, _config, _ui, paths, _runner, _environment).Run());
+        Assert.Equal("plex", new RipQueue(_config.QueueFilePath).Read().Single().LibraryStyle);
+
+        Assert.Equal(RipResult.Success, CreateProcessor().ProcessAll());
+        Assert.True(File.Exists(_temp.Combine("Out", "Alpha", "Alpha.mp4")));
+        Assert.False(_config.PlexStyle);
+    }
+
+    [Fact]
     public void FailedJob_StopsAndKeepsRemainingJobs()
     {
         Enqueue("Alpha", 2);

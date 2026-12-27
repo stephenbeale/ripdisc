@@ -51,7 +51,7 @@ public class RipPaths
             OutputDriveLetter = output,
             MakeMkvOutputDir = makemkvOutputDir,
             FinalOutputDir = finalOutputDir,
-            ExtrasFolderName = LibraryNaming.ExtrasFolder(config.PlexStyle)
+            ExtrasFolderName = LibraryNaming.ExtrasFolder(LibraryNaming.IsPlex(options, config))
         };
     }
 }

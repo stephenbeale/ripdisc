@@ -46,13 +46,15 @@ public class RipConfig
     public string LibraryStyle { get; set; } = LibraryNaming.Jellyfin;
 
     [JsonIgnore]
-    public bool PlexStyle => string.Equals(LibraryStyle, LibraryNaming.Plex, StringComparison.OrdinalIgnoreCase);
+    public bool PlexStyle => LibraryNaming.IsPlex(LibraryStyle);
 
-    /// <summary>Saves libraryStyle (the PowerShell scripts read the same setting). False when it cannot be written.</summary>
+    /// <summary>Saves the default libraryStyle. False, with the default unchanged, when it cannot be written.</summary>
     public bool SaveLibraryStyle(string style)
     {
+        if (!SaveSettings(("libraryStyle", style)))
+            return false;
         LibraryStyle = style;
-        return SaveSettings(("libraryStyle", style));
+        return true;
     }
 
     /// <summary>False when the user chose never to be asked for a year.</summary>

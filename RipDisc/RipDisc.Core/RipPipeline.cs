@@ -225,6 +225,7 @@ public class RipPipeline
             OutputDrive = _outputDriveLetter,
             MakeMkvOutputDir = _makemkvOutputDir,
             Bluray = _options.Bluray,
+            LibraryStyle = LibraryNaming.IsPlex(_options, _config) ? LibraryNaming.Plex : LibraryNaming.Jellyfin,
             QueuedAt = DateTime.Now
         });
 
@@ -950,7 +951,7 @@ public class RipPipeline
     }
 
     // -Bluray rips get "-Feature-BluRay" so Jellyfin can tell the Blu-ray version apart.
-    private string FeatureSuffix => LibraryNaming.FeatureSuffix(_config.PlexStyle, _options.Bluray);
+    private string FeatureSuffix => LibraryNaming.FeatureSuffix(LibraryNaming.IsPlex(_options, _config), _options.Bluray);
 
     private static readonly string[] VideoExtensions = { ".mp4", ".m4v", ".avi", ".mkv", ".mov", ".wmv" };
 
