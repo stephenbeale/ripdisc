@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Clear Choices for Files Already There
+
+### Changed
+- When a film's folder already holds a video, the app and `RipDisc.exe` ask where the new rip goes: beside it (showing the exact name, such as `Film-Feature-2.mp4`), in a separate folder (`Film-2`), or cancel. It was a Yes / No question.
+- A series disc whose folder already holds episodes now asks too, before the rip: save it as the next free disc number, or keep both in the folder.
+- Files from an earlier rip in the temporary folder are kept unless you say otherwise: a new folder is the first choice, and deleting asks a second time. Delete used to be selected already.
+- A name that is taken gets `-2`, not `-1`. The scripts still use `-1`.
+- If a disc turns out to be a Blu-ray and its folder there already holds the film, the same question is asked before encoding.
+
 ## 2026-12-27 - Windows App: Drive No Longer Stuck on "Busy" After a Cancel
 
 ### Fixed

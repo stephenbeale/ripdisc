@@ -81,6 +81,8 @@ public class QueueProcessor
             // Override MakeMKV output dir with the actual path recorded at queue time
             if (!string.IsNullOrEmpty(entry.MakeMkvOutputDir))
                 pipeline.SetMakeMkvOutputDir(entry.MakeMkvOutputDir);
+            if (!string.IsNullOrEmpty(entry.FinalOutputDir))
+                pipeline.SetFinalOutputDir(entry.FinalOutputDir);
 
             var result = pipeline.RunFromQueue(cancellationToken);
             if (pipeline.FolderToOpen is { } folder && !_foldersToOpen.Contains(folder, StringComparer.OrdinalIgnoreCase))

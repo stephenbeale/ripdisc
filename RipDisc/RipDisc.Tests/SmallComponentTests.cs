@@ -187,9 +187,9 @@ public class FileHelperTests
     {
         using var temp = new TempDir();
         File.WriteAllText(temp.Combine("a.mp4"), "");
-        File.WriteAllText(temp.Combine("a-1.mp4"), "");
+        File.WriteAllText(temp.Combine("a-2.mp4"), "");
 
-        Assert.Equal(temp.Combine("a-2.mp4"), FileHelper.GetUniqueFilePath(temp.Path, "a.mp4"));
+        Assert.Equal(temp.Combine("a-3.mp4"), FileHelper.GetUniqueFilePath(temp.Path, "a.mp4"));
         Assert.Equal(temp.Combine("b.mp4"), FileHelper.GetUniqueFilePath(temp.Path, "b.mp4"));
     }
 }
