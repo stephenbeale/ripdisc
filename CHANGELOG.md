@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Scrolling and Extra Tabs
+
+### Fixed
+- The mouse wheel scrolls the form and no longer changes the drop-down or number box that happens to be under the mouse.
+- Clicking the shortcut several times while the app is still opening no longer opens a tab for every click.
+
 ## Unreleased - Windows App: Dark Mode
 
 ### Added

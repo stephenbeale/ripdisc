@@ -5,7 +5,8 @@ namespace RipDisc.WinForms;
 
 /// <summary>
 /// One RipDisc window: starting the app again (a second click on the shortcut) opens a new
-/// tab in the window that is already open instead of another window. Trigger: six clicks
+/// tab in the window that is already open instead of another window, unless that window was
+/// still appearing when it was clicked. Trigger: six clicks
 /// while the first window was still appearing opened six windows (2026-12-22).
 /// </summary>
 internal static class SingleWindow
@@ -33,7 +34,7 @@ internal static class SingleWindow
             if (handle != IntPtr.Zero)
             {
                 // To all windows, as the one found may be a "Name the episodes?" window; only the main one listens
-                PostMessage(Broadcast, NewTabMessage, IntPtr.Zero, IntPtr.Zero);
+                PostMessage(Broadcast, NewTabMessage, (IntPtr)StartedAt(), IntPtr.Zero);
                 AllowSetForegroundWindow(-1);
                 return false;
             }
@@ -41,6 +42,13 @@ internal static class SingleWindow
         }
         // No window found (it is closing, or hung): exit anyway rather than pile up windows
         return false;
+    }
+
+    // When this copy was started, on the clock both copies share
+    private static long StartedAt()
+    {
+        using var self = Process.GetCurrentProcess();
+        return Environment.TickCount64 - (long)(DateTime.Now - self.StartTime).TotalMilliseconds;
     }
 
     private static IntPtr FindOtherWindow()
