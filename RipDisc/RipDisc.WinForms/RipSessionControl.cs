@@ -224,7 +224,7 @@ public class RipSessionControl : UserControl, ITabSession
         _progressText.Font = Theme.Strong;
         _useSuggestion.Click += (_, _) => UseSuggestion();
         _suggested.SelectedIndexChanged += (_, _) => _useSuggestion.Enabled = _suggested.SelectedItem is TitleCandidate && _cancellation == null;
-        _tips.SetToolTip(_useSuggestion, "Put the suggested title and year in the boxes above");
+        _tips.SetToolTip(_useSuggestion, "Put the suggested title and year in the boxes below, where you can change them");
         ShowSuggestionText("(fills in when a disc is read)");
         _outputDrive.SelectedIndexChanged += (_, _) => UpdateMakeDefaultOutput();
         _makeDefaultOutput.LinkClicked += (_, _) => MakeOutputDriveDefault();
@@ -233,8 +233,8 @@ public class RipSessionControl : UserControl, ITabSession
         disc.AddField("Disc drive", new Row((_drive, true), (_fromDisc, false)));
 
         var title = new Card("Title");
-        title.AddField("Name and year", new Row((_title, true), (_year, false), (_lookUp, false)));
         title.AddField("Suggested", new Row((_suggested, true), (_useSuggestion, false)));
+        title.AddField("Name and year", new Row((_title, true), (_year, false), (_lookUp, false)));
         title.Add(new Row((_series, false), (Card.Caption("Season"), false), (_season, true), (Card.Caption("Disc"), false), (_disc, false))).Anchor = AnchorStyles.Left | AnchorStyles.Right;
         var naming = title.Add(new Row((_offerNames, true), (_renameNow, false)));
         naming.Anchor = AnchorStyles.Left | AnchorStyles.Right;
@@ -608,7 +608,7 @@ public class RipSessionControl : UserControl, ITabSession
         _ = SuggestTitlesAsync(info.Title);
     }
 
-    /// <summary>Fills the Suggested list from IMDb. A newer search replaces one still running.</summary>
+    /// <summary>Fills the Suggested list: the cleaned disc title, then IMDb's matches. A newer search replaces one still running.</summary>
     private async Task SuggestTitlesAsync(string query)
     {
         _searchCancellation?.Cancel();
@@ -633,8 +633,10 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         }
         _suggested.Items.Clear();
+        _suggested.Items.Add(TitleCandidate.Plain(query));
         _suggested.Items.AddRange(found.ToArray<object>());
-        _suggested.SelectedIndex = 0;
+        // Only a film of the same name is picked for the user; otherwise the title as it is
+        _suggested.SelectedIndex = TitleLookup.IsSameFilm(found[0], query) ? 1 : 0;
     }
 
     private void ShowSuggestionText(string text)

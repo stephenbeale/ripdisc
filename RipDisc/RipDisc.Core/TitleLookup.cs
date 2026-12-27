@@ -4,11 +4,13 @@ using System.Text.RegularExpressions;
 namespace RipDisc.Core;
 
 /// <summary>One suggested title. <see cref="Year"/> is empty when IMDb has none.</summary>
-public sealed record TitleCandidate(string Title, string Year, string Kind, bool IsSeries, bool IsFeatureFilm, string Cast, string ImdbId)
+public sealed record TitleCandidate(string Title, string Year, bool IsSeries, bool IsFeatureFilm, string ImdbId)
 {
+    /// <summary>The title on its own, with no year or IMDb id.</summary>
+    public static TitleCandidate Plain(string title) => new(title, "", false, false, "");
+
     public override string ToString() =>
-        Title + (Year.Length > 0 ? $" ({Year})" : "") + (IsFeatureFilm || Kind.Length == 0 ? "" : $" [{Kind}]")
-        + (Cast.Length > 0 ? $" - {Cast}" : "");
+        Title + (Year.Length > 0 ? $" ({Year})" : "") + (ImdbId.Length > 0 ? $" [{ImdbId}]" : "");
 }
 
 /// <summary>
@@ -107,13 +109,7 @@ public class TitleLookup
                     type is "musicVideo" or "videoGame" or "podcastSeries" or "podcastEpisode" or "tvEpisode")
                     continue;
                 var year = hit.TryGetProperty("y", out var y) && y.TryGetInt32Safe(out var number) ? number.ToString() : "";
-                var kind = type switch
-                {
-                    "movie" => "Movie", "short" => "Short", "tvSeries" => "TV series", "tvMiniSeries" => "TV mini-series",
-                    "tvMovie" => "TV movie", "tvSpecial" => "TV special", "tvShort" => "TV short", "video" => "Direct-to-video",
-                    _ => Text("q")
-                };
-                result.Add(new TitleCandidate(name, year, kind, type is "tvSeries" or "tvMiniSeries", type == "movie", Text("s"), id));
+                result.Add(new TitleCandidate(name, year, type is "tvSeries" or "tvMiniSeries", type == "movie", id));
             }
         }
         catch (JsonException) { }

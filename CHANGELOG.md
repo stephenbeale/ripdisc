@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App: Shorter Title Suggestions
+
+### Changed
+- "Suggested" lists the cleaned disc title first, then each IMDb match as `Title (Year) [tt0000000]`. Actors and type tags are gone, in the "Look up..." window too. A match is only selected for you when it is a film of the same name; otherwise the cleaned title is.
+- "Suggested" is above the name and year boxes. "Use" fills those boxes, and they can still be edited.
+
 ## 2026-12-26 - Windows App: Names the Episodes of a Series
 
 ### Added
