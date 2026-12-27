@@ -24,6 +24,12 @@ public class RipSessionControl : UserControl, ITabSession
     private readonly CheckBox _series = new() { Text = "TV series", AutoSize = true };
     // Season 1 by default; 0 is Jellyfin's extras/specials season; None is a series with no season folders
     private readonly ComboBox _season = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, Enabled = false };
+    // The next disc of a series, guessed from the ones already there
+    private readonly LinkLabel _guessNote = new() { AutoSize = true, Visible = false, UseMnemonic = false, ForeColor = Theme.Muted };
+    private DiscGuess? _guess;
+    private string? _guessedFor;
+    private bool _settingDisc, _discChosen; // set by the app; set by the user, which the app leaves alone
+    private int _labelSeason, _labelDisc;
     private readonly NumericUpDown _disc = new() { Minimum = 1, Maximum = 99, Value = 1, Width = 60 };
     private readonly ComboBox _drive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly ComboBox _outputDrive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
@@ -39,7 +45,7 @@ public class RipSessionControl : UserControl, ITabSession
 
     // Series only: name the episodes with rename-series.ps1, after a rip or for a folder ripped before
     private readonly CheckBox _offerNames = new() { Text = "Name the episodes when done", AutoSize = true };
-    private readonly FlatButton _renameNow = new() { Text = "Rename ripped episodes..." };
+    private readonly FlatButton _renameNow = new() { Text = "Rename episodes..." };
     private readonly FlatButton _start = new() { Text = "Start rip", Primary = true, Font = Theme.Heading, MinimumSize = new Size(0, 40) };
     private readonly FlatButton _cancel = new() { Text = "Cancel", MinimumSize = new Size(84, 40), Enabled = false };
     private readonly FlatButton _processQueue = new() { Text = "Process queue" };
@@ -57,8 +63,7 @@ public class RipSessionControl : UserControl, ITabSession
     private readonly Label _progressText = new() { AutoSize = true, Margin = Padding.Empty, UseMnemonic = false };
     private readonly Card _progressPanel = new() { Dock = DockStyle.Fill, Visible = false };
     // Shown while MakeMKV or HandBrakeCLI cannot be found
-    private readonly Card _setup = new("RipDisc needs two other programs") { Dock = DockStyle.Fill, Visible = false };
-    private readonly Label _setupText = new() { AutoSize = true, ForeColor = Theme.Muted };
+    private readonly SetupCard _setup = new() { Dock = DockStyle.Fill, Margin = Padding.Empty, Visible = false };
     // Not _progressPanel.Visible: that reads false while another tab is in front
     private bool _hasProgress;
 
@@ -165,12 +170,15 @@ public class RipSessionControl : UserControl, ITabSession
         _makeDefaultStyle.LinkClicked += (_, _) => MakeStyleDefault();
         UpdateMakeDefaultStyle();
         // Typing waits 0.3 s, so the output drive (maybe asleep) is not asked on every key
-        _previewTimer.Tick += async (_, _) => { _previewTimer.Stop(); await UpdatePreviewAsync(); };
+        _previewTimer.Tick += async (_, _) => { _previewTimer.Stop(); await GuessDiscAsync(); await UpdatePreviewAsync(); };
         foreach (var box in new Control[] { _title, _year })
             box.TextChanged += (_, _) => { _previewTimer.Stop(); _previewTimer.Start(); };
         _series.CheckedChanged += (_, _) => _previewTimer.Start();
         _season.SelectedIndexChanged += (_, _) => _previewTimer.Start();
         _disc.ValueChanged += (_, _) => _previewTimer.Start();
+        _season.SelectedIndexChanged += (_, _) => DiscChosen();
+        _disc.ValueChanged += (_, _) => DiscChosen();
+        _guessNote.LinkClicked += (_, _) => UseOtherGuess();
         _outputDrive.SelectedIndexChanged += (_, _) => _previewTimer.Start();
         _queue.CheckedChanged += (_, _) => _previewTimer.Start();
         _bluray.CheckedChanged += (_, _) => _previewTimer.Start();
@@ -198,18 +206,15 @@ public class RipSessionControl : UserControl, ITabSession
 
     private bool ToolsReady => File.Exists(_config.MakeMkvPath) && File.Exists(_config.HandBrakePath);
 
-    /// <summary>Shows or hides the box that says which tools are missing.</summary>
-    private void CheckTools()
+    /// <summary>Shows or hides the box that helps install the missing tools.</summary>
+    private void CheckTools() => _setup.Show(File.Exists(_config.MakeMkvPath), File.Exists(_config.HandBrakePath));
+
+    // Every few seconds while that box shows: only a program that has turned up changes anything
+    private void LookForTools()
     {
-        _setup.Visible = !ToolsReady;
-        if (ToolsReady)
-            return;
-        var missing = new List<string>();
-        if (!File.Exists(_config.MakeMkvPath))
-            missing.Add("MakeMKV, which reads the disc");
-        if (!File.Exists(_config.HandBrakePath))
-            missing.Add("HandBrakeCLI, which makes the MP4 (the command line version, not the HandBrake app)");
-        _setupText.Text = $"Not found on this PC: {string.Join("; and ", missing)}.\nInstall or unzip it, then use Settings if RipDisc does not find it by itself.";
+        var fresh = RipConfig.Load();
+        if (File.Exists(fresh.MakeMkvPath) != File.Exists(_config.MakeMkvPath) || File.Exists(fresh.HandBrakePath) != File.Exists(_config.HandBrakePath))
+            ReloadConfig();
     }
 
     public void ReloadConfig()
@@ -252,6 +257,10 @@ public class RipSessionControl : UserControl, ITabSession
         title.AddField("Suggested", new Row((_suggested, true), (_useSuggestion, false)));
         title.AddField("Name and year", new Row((_title, true), (_year, false), (_lookUp, false)));
         title.Add(new Row((_series, false), (Card.Caption("Season"), false), (_season, true), (Card.Caption("Disc"), false), (_disc, false))).Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _guessNote.Font = Theme.Small;
+        _guessNote.LinkColor = Theme.Link;
+        _guessNote.MaximumSize = new Size(390, 0);
+        title.Add(_guessNote);
         var naming = title.Add(new Row((_offerNames, true), (_renameNow, false)));
         naming.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         naming.Visible = _series.Checked;
@@ -301,16 +310,8 @@ public class RipSessionControl : UserControl, ITabSession
         left.Controls.Add(actions);
         left.Controls.Add(more);
 
-        var getMakeMkv = new FlatButton { Text = "Get MakeMKV" };
-        getMakeMkv.Click += (_, _) => SettingsDialog.OpenPage(this, SettingsDialog.MakeMkvPage);
-        var getHandBrake = new FlatButton { Text = "Get HandBrakeCLI" };
-        getHandBrake.Click += (_, _) => SettingsDialog.OpenPage(this, SettingsDialog.HandBrakePage);
-        var settings = new FlatButton { Text = "Settings..." };
-        settings.Click += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
-        var recheck = new FlatButton { Text = "Check again" };
-        recheck.Click += (_, _) => ReloadConfig();
-        _setup.Add(_setupText);
-        _setup.Add(new Row((getMakeMkv, false), (getHandBrake, false), (settings, false), (recheck, false)));
+        _setup.SettingsRequested += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
+        _setup.LookAgain += (_, _) => LookForTools();
 
         var preview = new Card("Where the files go") { Dock = DockStyle.Fill };
         preview.Add(_preview).Anchor = AnchorStyles.Left | AnchorStyles.Right;
@@ -330,7 +331,8 @@ public class RipSessionControl : UserControl, ITabSession
         right.SizeChanged += (_, _) =>
         {
             var width = Math.Max(100, right.ClientSize.Width - LogicalToDeviceUnits(32));
-            _progressText.MaximumSize = _setupText.MaximumSize = new Size(width, 0);
+            _progressText.MaximumSize = new Size(width, 0);
+            _setup.FitTo(width);
         };
 
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(12, 12, 12, 6), BackColor = Theme.Window };
@@ -622,6 +624,13 @@ public class RipSessionControl : UserControl, ITabSession
         var current = _title.Text.Trim();
         var sameDisc = disc == _filledDisc;
         _filledDisc = disc;
+        if (!sameDisc || userAsked)
+        {
+            _labelSeason = info.SeasonHint;
+            _labelDisc = info.DiscHint;
+            _guessedFor = null;
+            _discChosen = false;
+        }
         // The drives are read again now and then: the same disc must not undo a pick or an edit
         if (!userAsked && current.Length > 0 && (sameDisc || current != _autoTitle))
             return;
@@ -633,10 +642,9 @@ public class RipSessionControl : UserControl, ITabSession
         if (info.SeasonHint > 0)
         {
             _series.Checked = true;
-            SelectSeason(Math.Min(info.SeasonHint, 99));
         }
-        if (info.DiscHint > 0)
-            _disc.Value = Math.Min(info.DiscHint, (int)_disc.Maximum);
+        if (info.SeasonHint > 0 || info.DiscHint > 0)
+            SetDisc(info.SeasonHint > 0 ? Math.Min(info.SeasonHint, 99) : (_season.SelectedItem as SeasonChoice)?.Number, info.DiscHint > 0 ? info.DiscHint : (int)_disc.Value);
 
         var hints = (info.SeasonHint > 0 ? $", season {info.SeasonHint}" : "") + (info.DiscHint > 0 ? $", disc {info.DiscHint}" : "");
         _statusLabel.Text = $"Title from disc label \"{item!.Label}\"{hints} - edit it if it is wrong";
@@ -915,6 +923,7 @@ public class RipSessionControl : UserControl, ITabSession
         _ripIsBluray = options.Bluray;
         _encodeRatio = null;
         ReadEncodeRatio();
+        var rippedDisc = _filledDisc;
         await RunAsync($"Ripping {title}", (ui, token) =>
         {
             var pipeline = new RipPipeline(options, _config, ui)
@@ -927,6 +936,9 @@ public class RipSessionControl : UserControl, ITabSession
             var result = pipeline.Run(token);
             return (result, pipeline.FolderToOpen is { } folder ? new[] { folder } : Array.Empty<string>());
         });
+        // Unless another disc is in already: that one had its own guess
+        if (!IsDisposed && options.Series && _lastResult == RipResult.Success && _filledDisc == rippedDisc)
+            GuessNextDisc();
     }
 
     private static string DescribeRip(RipOptions options) =>
@@ -941,6 +953,87 @@ public class RipSessionControl : UserControl, ITabSession
     }
 
     // Off the UI thread: finding an existing folder reads the output drive. Only the newest answer is shown
+    /// <summary>
+    /// Sets the season and disc a series has reached, once per title and disc. Numbers the user
+    /// set, or that are on the disc's label, are kept.
+    /// </summary>
+    private async Task GuessDiscAsync()
+    {
+        var title = _title.Text.Trim();
+        var output = (_outputDrive.SelectedItem as DriveItem)?.Letter;
+        if (!_series.Checked || title.Length == 0 || output == null)
+        {
+            _guessNote.Visible = false;
+            _guessedFor = null;
+            return;
+        }
+        var bluray = _bluray.Checked;
+        var key = $"{title}|{output}|{bluray}|{_filledDisc}";
+        if (key == _guessedFor || _discChosen || _cancellation != null)
+            return;
+        _guessedFor = key;
+        var (season, disc, config) = (_labelSeason, _labelDisc, _config);
+        var guess = await Task.Run(() => SeriesProgress.Next(SeriesProgress.Find(title, output, bluray, config), season, disc));
+        if (IsDisposed || key != _guessedFor || _discChosen || _cancellation != null)
+            return;
+        // The numbers guessed for another series mean nothing for this one
+        if (guess != null)
+            SetDisc(guess.Season, guess.Disc);
+        else if (_guess != null && _labelSeason == 0 && _labelDisc == 0)
+            SetDisc(1, 1);
+        _guess = guess;
+        ShowGuess();
+    }
+
+    private void SetDisc(int? season, int disc)
+    {
+        _settingDisc = true;
+        try
+        {
+            _season.SelectedItem = _season.Items.Cast<SeasonChoice>().FirstOrDefault(c => c.Number == season) ?? _season.SelectedItem;
+            _disc.Value = Math.Clamp(disc, (int)_disc.Minimum, (int)_disc.Maximum);
+        }
+        finally { _settingDisc = false; }
+    }
+
+    private void DiscChosen()
+    {
+        if (_settingDisc)
+            return;
+        _discChosen = true;
+        _guessNote.Visible = false;
+    }
+
+    private void ShowGuess()
+    {
+        _guessNote.Visible = _guess != null;
+        if (_guess is not { } g)
+            return;
+        var text = $"Guessed: {g.Found}.";
+        var other = g.OtherDisc > 0 ? $"Season {g.OtherSeason}, disc {g.OtherDisc} instead" : "";
+        _guessNote.Text = $"{text} {other}".TrimEnd();
+        _guessNote.LinkArea = other.Length > 0 ? new LinkArea(text.Length + 1, other.Length) : new LinkArea(0, 0);
+    }
+
+    // The two likely answers swap places, so a second click goes back
+    private void UseOtherGuess()
+    {
+        if (_guess is not { OtherDisc: > 0 } g || _cancellation != null)
+            return;
+        SetDisc(g.OtherSeason, g.OtherDisc);
+        _guess = g with { Season = g.OtherSeason, Disc = g.OtherDisc, OtherSeason = g.Season, OtherDisc = g.Disc };
+        ShowGuess();
+    }
+
+    /// <summary>A disc of a series is done: the next disc in this tab is probably the one after it.</summary>
+    private void GuessNextDisc()
+    {
+        _guessedFor = null;
+        _discChosen = false;
+        _labelSeason = _labelDisc = 0;
+        _previewTimer.Start();
+    }
+
     private async Task UpdatePreviewAsync()
     {
         var request = ++_previewRequest;
@@ -1205,7 +1298,7 @@ public class RipSessionControl : UserControl, ITabSession
         _processQueue.Enabled = !running;
         _cancel.Enabled = running;
         _year.Enabled = !running && !_series.Checked;
-        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _libraryStyle, _queue, _bluray, _suggested, _renameNow })
+        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _libraryStyle, _queue, _bluray, _suggested, _renameNow, _guessNote })
             c.Enabled = !running;
         _useSuggestion.Enabled = !running && _suggested.SelectedItem is TitleCandidate;
         _season.Enabled = !running && _series.Checked;

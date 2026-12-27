@@ -203,6 +203,23 @@ public class FileHelperTests
 
 public class RipConfigTests
 {
+    [Theory]
+    [InlineData(@"app\HandBrakeCLI.exe")]
+    [InlineData(@"local\Microsoft\WinGet\Links\HandBrakeCLI.exe")]
+    [InlineData(@"local\Microsoft\WinGet\Packages\HandBrake.HandBrake.CLI_Microsoft.Winget.Source_8wekyb3d8bbwe\HandBrakeCLI.exe")]
+    [InlineData(null)]
+    public void FindHandBrake_BesideTheAppOrFromWinget(string? file)
+    {
+        using var temp = new TempDir();
+        var expected = file == null ? null : temp.Combine(file);
+        if (expected != null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(expected)!);
+            File.WriteAllText(expected, "");
+        }
+        Assert.Equal(expected, RipConfig.FindHandBrake(temp.Combine("app"), temp.Combine("local")));
+    }
+
     [Fact]
     public void Parse_ReadsSampleShape()
     {

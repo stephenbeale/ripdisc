@@ -6,6 +6,32 @@ PowerShell and C# tools for automated DVD and Blu-ray disc ripping using MakeMKV
 
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support%20RipDisc-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/stephenbeale)
 
+## Get started
+
+You need a Windows 10 or 11 PC with a DVD or Blu-ray drive, and about 10 GB free for a DVD (50 GB for a Blu-ray).
+
+1. **Download RipDisc.** Open the [releases page](https://github.com/stephenbeale/ripdisc/releases), get `RipDiscGui.exe` from the newest version at the top, and double-click it. There is nothing to install. If Windows says "Windows protected your PC", click **More info**, then **Run anyway** (the app is not code-signed yet).
+2. **Get the two free programs it uses.** RipDisc shows a box with a button for each, and ticks them off as they are found:
+   - **MakeMKV** reads the disc. Install it, then open it once.
+   - **HandBrakeCLI** makes the MP4. Press **Install**.
+3. **Put a disc in and press Start rip.** The title fills in from the disc. Check it, and pick the drive to save to.
+
+When it is done, the app offers to open the film. The folders and names suit Jellyfin or Plex, whichever you pick.
+
+![The RipDisc Windows app](assets/app.png)
+
+**Something not working?**
+
+| What you see | What to do |
+|---|---|
+| The box still asks for HandBrakeCLI | Press **Download page**, unzip the *command line* version, and put `HandBrakeCLI.exe` in the same folder as `RipDiscGui.exe` |
+| The box still asks for a program you have | Press **I have them already...** and choose where it is |
+| A Blu-ray will not rip | Open MakeMKV once by itself. It may ask to start its trial, or for a newer version or key |
+| "The drive disconnected" | The drive dropped off USB. Try another cable or port, plugged straight into the PC, then press **Start rip** again. The disc starts from the beginning |
+| The drive says "busy" | Another rip is using it. Wait for it, or pick another drive |
+
+Prefer to type commands, or want every feature? See [the PowerShell scripts](#powershell-scripts).
+
 ## Video walkthrough
 
 Watch how to use RipDisc:
@@ -20,20 +46,11 @@ This repository contains two implementations of the same disc ripping workflow:
 
 1. **PowerShell Script** (`rip-disc.ps1`) - Original implementation
 2. **C# Console Application** (`RipDisc/`) - Modern cross-language port
-3. **Windows app** (`RipDiscGui.exe`, in `RipDisc/`) - a window over the C# version: tabs, title lookup, a preview of the file names, progress. **Beta** (see below)
+3. **Windows app** (`RipDiscGui.exe`, in `RipDisc/`) - a window over the C# version: tabs, title lookup, a preview of the file names, progress. **Beta**, and the easiest to start with (see [Get started](#get-started))
 
 The PowerShell version is the primary implementation and has the most features. The C# version covers core ripping functionality but is behind on some newer features (see [Feature Parity](#feature-parity) below).
 
 > **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no genre folders or resume).
-
-### Download the Windows app
-
-Get `RipDiscGui.exe` from the [releases page](https://github.com/stephenbeale/ripdisc/releases) (the newest one marked *Pre-release*). It is one file, with nothing to install and no .NET needed.
-
-1. Install [MakeMKV](https://www.makemkv.com/download/) and unzip [HandBrakeCLI](https://handbrake.fr/downloads2.php) (the command line version). The app says so if it cannot find them.
-2. Run `RipDiscGui.exe`. It is not code-signed yet, so Windows may say "Windows protected your PC": **More info** > **Run anyway**.
-
-![The RipDisc Windows app](assets/app.png)
 
 ## Features
 
@@ -117,31 +134,23 @@ Get a free API key at [themoviedb.org/settings/api](https://www.themoviedb.org/s
 
 Without a TMDb key, the script still works: TheDiscDB, the disc label and IMDb still give suggestions, and you can always type a title.
 
-## Getting Started
-
-### New to this? Start here:
+## PowerShell scripts
 
 Prefer to watch? See the [video walkthrough](https://www.youtube.com/watch?v=n2yGnC5RDSg).
 
-1. **Download** — Click the green **Code** button above, then **Download ZIP**. Extract it somewhere (e.g. `C:\RipDisc\`).
-2. **Double-click `Start.bat`** — This launches the setup wizard, which will:
-   - Check for MakeMKV and HandBrakeCLI on your system
-   - Help you install anything that's missing
-   - Ask you to pick your disc drive and output drive
-   - Save your settings so you only do this once
-3. **Rip a disc** — Open PowerShell in the RipDisc folder and run:
-
-```powershell
-.\rip-disc.ps1 -title "The Matrix"
-```
-
-Or leave out `-title` and pick from suggested titles (works without any key; a free TMDb key adds more suggestions — setup will explain):
+1. **Download.** Click the green **Code** button at the top of this page, then **Download ZIP**. Right-click the ZIP, choose **Extract All**, and pick a folder such as `C:\RipDisc`.
+2. **Double-click `Start.bat`.** It finds or helps you install MakeMKV and HandBrakeCLI, and asks for your drives. You only do this once. Pressing Enter takes the suggested answer.
+3. **Rip a disc.** Open the folder, right-click an empty space, choose **Open in Terminal**, and type:
 
 ```powershell
 .\rip-disc.ps1
 ```
 
-That's it. Insert a disc, run the script, and it handles ripping, encoding, and organising the files.
+It suggests titles for the disc in the drive and asks before it starts. To give the title yourself:
+
+```powershell
+.\rip-disc.ps1 -title "The Matrix"
+```
 
 ### Already familiar with PowerShell?
 

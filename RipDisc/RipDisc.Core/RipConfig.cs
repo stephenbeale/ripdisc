@@ -193,7 +193,9 @@ public class RipConfig
             MakeMkvPath = FindTool(MakeMkvCandidates) ?? MakeMkvPath;
 
         if (string.IsNullOrWhiteSpace(HandBrakePath) || !File.Exists(HandBrakePath))
-            HandBrakePath = FindTool(HandBrakeCandidates) ?? HandBrakePath;
+            HandBrakePath = FindTool(HandBrakeCandidates)
+                ?? FindHandBrake(AppContext.BaseDirectory, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
+                ?? HandBrakePath;
 
         if (string.IsNullOrWhiteSpace(FfmpegPath) || !File.Exists(FfmpegPath))
             FfmpegPath = FindOnPath("ffmpeg.exe") ?? FindTool(new[] { @"C:\ProgramData\chocolatey\bin\ffmpeg.exe" }) ?? string.Empty;
@@ -208,6 +210,26 @@ public class RipConfig
 
         if (string.IsNullOrWhiteSpace(TmdbApiKey))
             TmdbApiKey = Environment.GetEnvironmentVariable("TMDB_API_KEY") ?? string.Empty;
+    }
+
+    /// <summary>
+    /// HandBrakeCLI.exe put beside this app, or installed by winget. winget changes PATH, but a
+    /// program that is already running does not see that, so its folders are looked in directly.
+    /// </summary>
+    internal static string? FindHandBrake(string appFolder, string localAppData)
+    {
+        const string exe = "HandBrakeCLI.exe";
+        var winget = Path.Combine(localAppData, "Microsoft", "WinGet");
+        foreach (var file in new[] { Path.Combine(appFolder, exe), Path.Combine(winget, "Links", exe) })
+            if (File.Exists(file))
+                return file;
+        try
+        {
+            var packages = Path.Combine(winget, "Packages");
+            return !Directory.Exists(packages) ? null : Directory.EnumerateDirectories(packages, "HandBrake.HandBrake.CLI_*")
+                .SelectMany(d => Directory.EnumerateFiles(d, exe, SearchOption.AllDirectories)).FirstOrDefault();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static string? FindOnPath(string exe)

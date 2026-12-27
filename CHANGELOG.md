@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-27 - Windows App 1.1.0-beta.2: Guesses the Next Disc of a Series
+
+### Added
+- For a TV series you already have some of, the app sets the season and disc that probably come next, says what it based that on, and offers the other likely answer as a link. It looks at finished discs, discs being ripped and the queue. Two discs of a first season, or as many as the season before, lead to disc 1 of the next season. Numbers on the disc's label, or set by you, are kept.
+
+## 2026-12-27 - Easier Set Up
+
+### Added
+- The Windows app's first-run box is two numbered steps. HandBrakeCLI has an Install button (Windows' own winget), and each program is ticked off by itself once it is found.
+- `HandBrakeCLI.exe` is also found when it is in the same folder as the app, or was installed with winget.
+
+### Changed
+- The README starts with a three-step guide for the Windows app and a short "Something not working?" table. The steps for the PowerShell scripts are shorter and have their own section.
+
 ## 2026-12-27 - Windows App: Log Keeps Up, Clearer Close Question
 
 ### Changed
