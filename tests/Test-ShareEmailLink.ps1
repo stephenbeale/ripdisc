@@ -80,7 +80,7 @@ foreach ($scriptName in @('rip-disc.ps1', 'continue-rip.ps1')) {
         $visible = $lines | ForEach-Object { $_ -replace "$esc\]8;;[^$esc]*$esc\\", '' } | Where-Object { $_ -ne '' }
         $bad = @($visible | Where-Object { $_.Length -ne 72 })
         Assert-True ($bad.Count -eq 0) "[$mode] every box line is 72 columns wide$(if ($bad) { ': ' + ($bad -join ' | ') })"
-        $shareIdx  = [array]::IndexOf(@($visible | ForEach-Object { $_ -like '*Share ripdisc with a friend*' }), $true)
+        $shareIdx  = [array]::IndexOf(@($visible | ForEach-Object { $_ -like '*Know someone with a shelf of DVDs*' }), $true)
         $coffeeIdx = [array]::IndexOf(@($visible | ForEach-Object { $_ -like '*A coffee keeps the tools coming*' }), $true)
         Assert-True ($shareIdx -gt 0 -and $shareIdx -lt $coffeeIdx) "[$mode] share section comes just before the last coffee"
         $joined = $lines -join "`n"
