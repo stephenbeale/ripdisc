@@ -23,7 +23,7 @@ public class TitleLookupTests
         var found = await lookup.SearchAsync("New Years Eve");
 
         Assert.Equal(2, urls.Count);
-        Assert.Equal("New Year's Eve (2011) - Someone", found[0].ToString());
+        Assert.Equal("New Year's Eve (2011) [tt2]", found[0].ToString());
         Assert.True(TitleLookup.IsSameFilm(found[0], "New Years Eve"));
         Assert.Equal(2, found.Count);
     }
@@ -51,6 +51,14 @@ public class TitleLookupTests
     [InlineData("[]")]
     [InlineData("{\"d\":[{\"id\":\"nm1\",\"l\":\"A Person\"},{\"id\":\"tt1\",\"l\":\"Game\",\"qid\":\"videoGame\"},7]}")]
     public void Parse_IgnoresWhatIsNotATitle(string json) => Assert.Empty(TitleLookup.Parse(json));
+
+    [Fact]
+    public void Shown_AsTitleYearAndIdOnly()
+    {
+        Assert.Equal("Slow Dance (2005) [tt1]", TitleLookup.Parse(Reply(Hit("tt1", "Slow Dance", "tvSeries", 2005)))[0].ToString());
+        Assert.Equal("Slow Dance [tt3]", TitleLookup.Parse("{\"d\":[{\"id\":\"tt3\",\"l\":\"Slow Dance\",\"qid\":\"movie\",\"s\":\"Someone\"}]}")[0].ToString());
+        Assert.Equal("Slow Dance", TitleCandidate.Plain("Slow Dance").ToString());
+    }
 
     [Fact]
     public void LeadingWords_StopsAtLabelCodes() =>
