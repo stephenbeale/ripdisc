@@ -84,6 +84,22 @@ internal sealed class FlatButton : Button
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Primary { get; init; }
 
+    private int? _progress;
+
+    /// <summary>Fills the button from the left, 0-1000, while its work runs; null for a plain button.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int? Progress
+    {
+        get => _progress;
+        set
+        {
+            if (_progress == value)
+                return;
+            _progress = value;
+            Invalidate();
+        }
+    }
+
     public FlatButton()
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -118,12 +134,21 @@ internal sealed class FlatButton : Button
         using var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), LogicalToDeviceUnits(5));
         using (var fill = new SolidBrush(back))
             g.FillPath(fill, path);
+        if (_progress is > 0 and var done)
+        {
+            // Clipped to a plain rectangle, so the button's own round corners stay
+            var state = g.Save();
+            g.SetClip(new RectangleF(0, 0, Width * Math.Min(done, 1000) / 1000f, Height));
+            using var bar = new SolidBrush(Theme.Accent);
+            g.FillPath(bar, path);
+            g.Restore(state);
+        }
         if (!Primary || !Enabled)
         {
             using var pen = new Pen(Enabled ? Color.FromArgb(196, 195, 188) : Theme.Border);
             g.DrawPath(pen, path);
         }
-        TextRenderer.DrawText(g, Text, Font, ClientRectangle, Enabled ? Theme.Ink : Color.FromArgb(150, 149, 144),
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle, Enabled || _progress != null ? Theme.Ink : Color.FromArgb(150, 149, 144),
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
         if (Focused && ShowFocusCues)
         {

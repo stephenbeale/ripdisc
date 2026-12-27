@@ -15,6 +15,17 @@ public static class RipTimeHistory
 
     private static readonly Regex Stamp = new(@"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]");
 
+    /// <summary>
+    /// How far the whole job is, 0-100: ripping gets the share of the time it usually takes
+    /// beside encoding, so the figure goes on rising when the encode starts.
+    /// </summary>
+    public static double OverallPercent(bool encoding, double stagePercent, double encodeToRipRatio)
+    {
+        var rip = 1 / (1 + Math.Max(0, encodeToRipRatio));
+        var stage = Math.Clamp(stagePercent, 0, 100);
+        return encoding ? rip * 100 + (1 - rip) * stage : rip * stage;
+    }
+
     /// <summary>Median encode/rip time ratio of the newest matching logs, or the default.</summary>
     public static double EncodeToRipRatio(string logDirectory, bool bluray, int newest = 40)
     {

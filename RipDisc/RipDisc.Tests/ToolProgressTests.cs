@@ -6,6 +6,16 @@ namespace RipDisc.Tests;
 public class ToolProgressTests
 {
     [Theory]
+    [InlineData(false, 50, 1, 25)]   // ripping and encoding take as long as each other
+    [InlineData(false, 100, 1, 50)]
+    [InlineData(true, 0, 1, 50)]     // the encode carries on where the rip stopped
+    [InlineData(true, 100, 1, 100)]
+    [InlineData(false, 100, 3, 25)]  // encoding takes three times as long
+    [InlineData(false, 40, 0, 40)]   // only ripping: the encode is queued
+    public void OverallPercent_JoinsRippingAndEncoding(bool encoding, double stage, double ratio, double expected) =>
+        Assert.Equal(expected, RipTimeHistory.OverallPercent(encoding, stage, ratio), 3);
+
+    [Theory]
     [InlineData("Current progress - 42%  , Total progress - 17% ", 17)]
     [InlineData("Current progress - 100%  , Total progress - 100% ", 100)]
     [InlineData("Current progress - 0%  , Total progress - 0%", 0)]

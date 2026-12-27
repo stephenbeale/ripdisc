@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Start Button Shows Overall Progress
+
+### Added
+- While a rip runs, the Start rip button fills up and says how far the whole job is, "Ripping - 22% overall". Ripping and encoding share it by how long each usually takes, from your past logs. The tab's percentage is the overall one too; the bar above the log is still for the current step.
+
+## Unreleased - Windows App: Offers to Look Up the Name
+
+### Added
+- Start rip offers to look up a name that has not been checked: "Look it up", "Use this name" or Cancel. It does not ask when the name was picked from a list or already used in the tab, when you typed a year, or when an earlier disc of it is there. A film without a year still goes straight to the lookup when the year question is on.
+
 ## Unreleased - Windows App: Season Is a Counter
 
 ### Changed
