@@ -126,7 +126,7 @@ Remove-Item Function:\Write-Progress
 # Every Write-Host inside the MakeMKV read loop must hide the bar first (the line before it,
 # or the line before a multi-line Write-Host's first line).
 $ripLines = Get-Content -LiteralPath $ripDiscPath
-$loopStart = [array]::FindIndex([string[]]$ripLines, [Predicate[string]]{ param($l) $l -match '^while \(\$null -ne \(\$line = \$proc\.StandardOutput\.ReadLine\(\)\)\)' })
+$loopStart = [array]::FindIndex([string[]]$ripLines, [Predicate[string]]{ param($l) $l -match '^\$readTask = \$proc\.StandardOutput\.ReadLineAsync\(\)' })
 $loopEnd = [array]::FindIndex([string[]]$ripLines, [Predicate[string]]{ param($l) $l -match '^try \{ \$proc\.WaitForExit\(\) \}' })
 Assert-True ($loopStart -gt 0 -and $loopEnd -gt $loopStart) 'found the MakeMKV read loop'
 $unguarded = @()
