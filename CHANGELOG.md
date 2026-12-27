@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Season and Disc on Each Tab
+
+### Changed
+- A tab shows the season and disc as well as the name, "The World at War S2 D1", like the window title. A long name is shortened before its season and disc. Tabs are a little wider.
+- When a rip is done, its tab keeps that disc's name until you change the form or start the next one.
+
 ## Unreleased - Windows App: Names for Drives
 
 ### Added
