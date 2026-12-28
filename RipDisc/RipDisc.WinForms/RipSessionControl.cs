@@ -1793,7 +1793,7 @@ public class RipSessionControl : UserControl, ITabSession
         if (box != null)
             box.Open = true;
         for (var parent = control.Parent; parent != null; parent = parent.Parent)
-            (parent as ScrollArea)?.ScrollControlIntoView(control);
+            (parent as ScrollArea)?.BringToMiddle(control);
         control.Focus();
         _pointer.Show(hint, control, control.Width / 2, control.Height / 2, 6000);
     }
