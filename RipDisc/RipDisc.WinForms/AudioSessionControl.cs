@@ -43,7 +43,6 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     private readonly CheckBox _queue = new() { Text = "Queue only (rip later)", AutoSize = true };
     private readonly FlatButton _start = new() { Text = "Rip CD", Primary = true, Font = Theme.Heading, MinimumSize = new Size(0, 40) };
     private readonly FlatButton _cancel = new() { Text = "Cancel", MinimumSize = new Size(84, 40), Enabled = false };
-    private readonly ToolTip _pointer = new() { IsBalloon = true, ShowAlways = true };
     private readonly FlatButton _processQueue = new() { Text = "Process queue", Font = Theme.Small };
     private readonly ToolTip _tips = new();
     private readonly LogView _log = new(toolOutputToggle: false) { Dock = DockStyle.Fill, Margin = Padding.Empty };
@@ -96,7 +95,6 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         _drive.Format += (_, e) => e.Value = NameDriveDialog.Names.Called((string)e.ListItem!);
         NameDriveDialog.Names.Changed += DriveNamesChanged;
         Disposed += (_, _) => NameDriveDialog.Names.Changed -= DriveNamesChanged;
-        Disposed += (_, _) => _pointer.Dispose();
         foreach (var d in musicDrives.Distinct(StringComparer.OrdinalIgnoreCase))
             _drive.Items.Add(d);
         if (drive != null && !_drive.Items.Contains(drive))
@@ -406,7 +404,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     {
         Control button = IsRunning ? _cancel : _start;
         button.Focus();
-        _pointer.Show(IsRunning ? "Click to stop this rip" : "No rip is running in this tab", button, button.Width / 2, button.Height / 2, 6000);
+        HintBubble.Show(button, IsRunning ? "Click to stop this rip" : "No rip is running in this tab", this);
     }
 
     private void SetRunning(bool running)
