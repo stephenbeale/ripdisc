@@ -25,6 +25,9 @@ public class ToolProgressReader
     private static readonly Regex SavingStarted = new(@"^\s*(Saving \d+ titles|Current operation: Saving)", RegexOptions.Compiled);
     private bool _saving;
 
+    /// <summary>MakeMKV has read the disc and starts to copy.</summary>
+    public static bool IsCopyingStart(string line) => SavingStarted.IsMatch(line);
+
     /// <summary>The progress in the line, or null for any other output.</summary>
     public ToolProgressUpdate? Read(string line)
     {

@@ -46,6 +46,8 @@ internal class FakeProcessRunner : IProcessRunner
     public Dictionary<string, long> MkvFiles { get; } = new();
     /// <summary>MKVs with real contents, for what looks inside them.</summary>
     public Dictionary<string, byte[]> MkvData { get; } = new();
+    /// <summary>Stands in for MakeMKV altogether: arguments, output handler, cancellation.</summary>
+    public Func<string, Action<string>, CancellationToken, (int, string)>? MakeMkv { get; set; }
     /// <summary>Runs before MakeMKV "finishes", with its output handler.</summary>
     public Action<Action<string>?>? WhileMakeMkvRuns { get; set; }
     public int MakeMkvExitCode { get; set; }
@@ -60,6 +62,9 @@ internal class FakeProcessRunner : IProcessRunner
     {
         Calls.Add((fileName, arguments));
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (MakeMkv != null && fileName.Contains("makemkvcon"))
+            return MakeMkv(arguments, onOutput ?? (_ => { }), cancellationToken);
 
         if (arguments.StartsWith("mkv "))
         {

@@ -9,7 +9,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Added
 - "Temporary files" under Save to: the folder the disc's large MKV files go in until they are encoded, per tab, with "Make default". Logs and the encode queue stay in the config's `tempRoot`. A folder shared with the finished files is refused.
 - The app warns when MakeMKV gets nowhere for 5 minutes (no bytes saved, no change in its percentages): a sound, STALLED on the tab and above the log, and what to try. It says when MakeMKV works again. It also warns once when nothing has been saved after 15 minutes though MakeMKV is still reading. A real rip sat silent for 94 minutes. The app does not stop the rip by itself.
-- Titles a disc lists twice are encoded once, and a series' "play all" title is not encoded when its episodes are there. The video data is compared, not only the sizes; the log names each title left out. The disc is still read in full, so ripping takes as long as before.
+- Titles a disc lists twice are encoded once, and a series' "play all" title is not encoded when its episodes are there. The video data is compared, not only the sizes; the log names each title left out.
+- Titles a disc lists twice, and a series' "play all" title, are not copied from the disc either, when that saves time and no other MakeMKV rip is running. MakeMKV can copy everything or one title per run, so the app goes by the lengths MakeMKV prints first; only when they show enough repeats does it get the full list (exact sizes, lengths, tracks) and copy the needed titles one by one. An ordinary disc is copied as before, with no extra scan. The log names each title not copied.
 
 ### Changed
 - "Show tool output" is now "Show all details".
