@@ -8,6 +8,8 @@ internal class FakeRipUI : IRipUI
     public List<(string Message, MessageKind Kind)> Messages { get; } = new();
     public List<string> ProcessOutput { get; } = new();
     public List<string> Statuses { get; } = new();
+    public System.Collections.Concurrent.ConcurrentQueue<TimeSpan?> Stalls { get; } = new();
+    public void SetStalled(TimeSpan? idle) => Stalls.Enqueue(idle);
     public List<string> ConfirmPrompts { get; } = new();
     public List<string> ChoosePrompts { get; } = new();
     public List<IReadOnlyList<string>> ChooseOptions { get; } = new();
@@ -42,6 +44,10 @@ internal class FakeProcessRunner : IProcessRunner
 {
     public List<(string FileName, string Arguments)> Calls { get; } = new();
     public Dictionary<string, long> MkvFiles { get; } = new();
+    /// <summary>MKVs with real contents, for what looks inside them.</summary>
+    public Dictionary<string, byte[]> MkvData { get; } = new();
+    /// <summary>Runs before MakeMKV "finishes", with its output handler.</summary>
+    public Action<Action<string>?>? WhileMakeMkvRuns { get; set; }
     public int MakeMkvExitCode { get; set; }
     public string MakeMkvOutput { get; set; } = "Copy complete.";
     public Func<string, int>? HandBrakeExitCode { get; set; }
@@ -58,10 +64,13 @@ internal class FakeProcessRunner : IProcessRunner
         if (arguments.StartsWith("mkv "))
         {
             var outputDir = arguments.Split('"')[1];
+            WhileMakeMkvRuns?.Invoke(onOutput);
             if (MakeMkvExitCode == 0)
             {
                 foreach (var (name, size) in MkvFiles)
                     WriteFile(Path.Combine(outputDir, name), size);
+                foreach (var (name, data) in MkvData)
+                    File.WriteAllBytes(Path.Combine(outputDir, name), data);
             }
             onOutput?.Invoke(MakeMkvOutput);
             return (MakeMkvExitCode, MakeMkvOutput);

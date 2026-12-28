@@ -34,6 +34,12 @@ public class RipOptions
     /// <summary>A drive ("F:") or a folder ("F:\Films"), see <see cref="OutputLocation"/>. Empty means use the config's defaultOutputDrive.</summary>
     public string OutputDrive { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The folder the disc's big MKV files go in until they are encoded; the title's own folder
+    /// is made inside it. Empty means use the config's tempRoot, where the logs and queue stay.
+    /// </summary>
+    public string WorkRoot { get; set; } = string.Empty;
+
     public bool Queue { get; set; }
     public bool Bluray { get; set; }
 

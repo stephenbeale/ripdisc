@@ -29,6 +29,9 @@ public class AppSettings
     /// <summary>"F:" or a folder like "F:\Films", or null to use ripdisc-config.json's defaultOutputDrive.</summary>
     public string? OutputDrive { get; set; }
 
+    /// <summary>Where the big MKV files go while a disc is ripped, or null to use ripdisc-config.json's tempRoot.</summary>
+    public string? WorkRoot { get; set; }
+
     public bool QueueEncode { get; set; }
 
     /// <summary>An <see cref="EncodeQuality"/> key, or null for Standard.</summary>

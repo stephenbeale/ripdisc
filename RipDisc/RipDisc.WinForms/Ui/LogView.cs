@@ -28,7 +28,7 @@ internal sealed class LogView : UserControl
     };
     private readonly CheckBox _details = new()
     {
-        Text = "Show tool output", AutoSize = true, ForeColor = Theme.LogDim, Font = Theme.Small,
+        Text = "Show all details", AutoSize = true, ForeColor = Theme.LogDim, Font = Theme.Small,
         BackColor = Theme.LogBack, Margin = new Padding(0, 5, 10, 0)
     };
     private bool _lastBlank = true;
