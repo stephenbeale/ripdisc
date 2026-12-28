@@ -23,4 +23,13 @@ public class FormSummaryTests
         Assert.Equal("Elements (F:), Standard, Jellyfin", FormSummary.SaveTo("Elements (F:)", false, EncodeQuality.Standard, false, false));
         Assert.Equal("No drive picked, High, Blu-ray, encode later, Plex", FormSummary.SaveTo("", true, EncodeQuality.High, true, true));
     }
+
+    [Fact]
+    public void OpenQuestion_SaysWhatWasDoneAndWhere()
+    {
+        var n = Environment.NewLine;
+        Assert.Equal($@"7 file(s) renamed.{n}{n}F:\Series\Show\Disc1{n}{n}Open the renamed files now?",
+            FormSummary.OpenQuestion("7 file(s) renamed.", new[] { @"F:\Series\Show\Disc1" }, "renamed"));
+        Assert.EndsWith("Open the 2 folders of finished files now?", FormSummary.OpenQuestion("Done.", new[] { "a", "b" }, "finished"));
+    }
 }

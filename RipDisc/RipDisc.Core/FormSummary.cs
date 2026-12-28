@@ -25,4 +25,13 @@ public static class FormSummary
         parts.Add(plex ? "Plex" : "Jellyfin");
         return string.Join(", ", parts);
     }
+
+    /// <summary>Asks whether to open the folders of files a rip finished or a rename named.</summary>
+    /// <param name="what">What was done, as the first line.</param>
+    /// <param name="files">"finished" or "renamed".</param>
+    public static string OpenQuestion(string what, IReadOnlyList<string> folders, string files)
+    {
+        var question = folders.Count == 1 ? $"Open the {files} files now?" : $"Open the {folders.Count} folders of {files} files now?";
+        return string.Join(Environment.NewLine, new[] { what, "" }.Concat(folders).Concat(new[] { "", question }));
+    }
 }
