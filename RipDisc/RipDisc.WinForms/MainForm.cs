@@ -42,7 +42,8 @@ public class MainForm : ThemedForm
         _tabs.SettingsRequested += OpenSettings;
         _tabs.LogsRequested += () => OpenLogs();
         _tabs.LookRequested += Looks.Toggle;
-        _tabs.AboutRequested += () => { using var about = new AboutDialog(); about.ShowDialog(this); };
+        _tabs.HelpWanted += OpenHelp;
+        _tabs.AboutRequested += OpenAbout;
         _tabs.MenuRequested += (tab, at) =>
         {
             _menuTab = tab;
@@ -115,6 +116,51 @@ public class MainForm : ThemedForm
         _logs = new LogsWindow(() => new[] { RipConfig.Load().LogDirectory, RipLogs.MusicFolder },
             () => Sessions.Where(s => s.IsRunning).Select(s => s.LogLocation).OfType<string>().ToList(), pick) { Icon = Icon, StartPosition = FormStartPosition.CenterScreen };
         _logs.Show();
+    }
+
+    private void OpenAbout()
+    {
+        using var about = new AboutDialog();
+        about.ShowDialog(this);
+    }
+
+    private void OpenHelp()
+    {
+        using var help = new HelpWindow { Icon = Icon };
+        if (help.ShowDialog(this) == DialogResult.OK && help.Picked is { } action)
+            GoTo(action);
+    }
+
+    /// <summary>Opens the function picked in Help, or shows where it is.</summary>
+    internal void GoTo(HelpAction action)
+    {
+        switch (action)
+        {
+            case HelpAction.NewTab: AddTab(); break;
+            case HelpAction.CloseTab when _tabs.CanClose: CloseTab(_tabs.Selected!); break;
+            case HelpAction.CloseTab:
+                MessageBox.Show(this, "This is the only tab. To leave, close the window.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                break;
+            case HelpAction.MusicCd: AddMusicTab(new MusicTabRequest("", Array.Empty<string>(), null, false), null); break;
+            case HelpAction.Logs: OpenLogs(); break;
+            case HelpAction.Settings: OpenSettings(); break;
+            case HelpAction.Look: Looks.Toggle(); break;
+            case HelpAction.About: OpenAbout(); break;
+            // A Music tab has its own Cancel
+            case HelpAction.CancelRip when Current is AudioSessionControl music: music.ShowCancel(); break;
+            default: RipTabFor(action).GoTo(action); break;
+        }
+    }
+
+    // This tab when it can do it now; otherwise another, or a new one: a running rip locks its form
+    private RipSessionControl RipTabFor(HelpAction action)
+    {
+        var tab = new[] { _tabs.Selected }.Concat(_tabs.Tabs).FirstOrDefault(t => t?.Session is RipSessionControl rip && rip.CanGoTo(action));
+        if (tab == null)
+            AddTab();
+        else
+            _tabs.Selected = tab;
+        return (RipSessionControl)Current!;
     }
 
     private void OpenSettings()
@@ -290,6 +336,9 @@ public class MainForm : ThemedForm
     {
         switch (keyData)
         {
+            case Keys.F1:
+                OpenHelp();
+                return true;
             case Keys.Control | Keys.T:
                 AddTab();
                 return true;

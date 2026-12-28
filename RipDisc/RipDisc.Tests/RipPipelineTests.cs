@@ -791,4 +791,79 @@ public sealed class RipPipelineTests : IDisposable
         var s = MakeMkvSaveSummary.Parse(output);
         Assert.Equal((saved, failed), (s.Saved, s.Failed));
     }
+
+    [Fact]
+    public void Series_TitlesOnTheDiscTwice_AreEncodedOnce_AndAllMkvsRemoved()
+    {
+        var one = new byte[2 * 1024 * 1024];
+        var two = new byte[2 * 1024 * 1024];
+        new Random(1).NextBytes(one);
+        new Random(2).NextBytes(two);
+        _runner.MkvData["B1_t00.mkv"] = one.Concat(two).ToArray();
+        _runner.MkvData["B2_t01.mkv"] = one;
+        _runner.MkvData["B4_t02.mkv"] = two;
+        _runner.MkvData["B3_t03.mkv"] = one;
+        var result = CreatePipeline(new RipOptions { Title = "Chappelle's Show", Series = true, Season = 1 }).Run();
+
+        Assert.Equal(RipResult.Success, result);
+        Assert.Equal(2, _runner.Calls.Count(c => c.FileName == "HandBrakeCLI.exe"));
+        Assert.Equal(2, Directory.GetFiles(_temp.Combine("Out", "Chappelle's Show"), "*.mp4").Length);
+        Assert.True(_ui.Wrote("Encoding file 2 of 2"));
+        Assert.True(_ui.Wrote("Not encoded: B3_t03.mkv is the same video as B2_t01.mkv"));
+        Assert.False(Directory.Exists(_temp.Combine("Video", "Chappelle's Show")));
+    }
+
+    [Fact]
+    public void MakeMkvStalls_SaysSo_ThenSaysItWorksAgain()
+    {
+        _runner.MkvFiles["title_t00.mkv"] = 5;
+        var pipeline = CreatePipeline(new RipOptions { Title = "Heat" });
+        pipeline.StallLimit = TimeSpan.FromMilliseconds(100);
+        pipeline.StallCheckEvery = TimeSpan.FromMilliseconds(20);
+        _runner.WhileMakeMkvRuns = output =>
+        {
+            Assert.True(SpinWait.SpinUntil(() => _ui.Stalls.Any(s => s != null), 10_000));
+            // Moves on until the watch has seen it
+            var percent = 0;
+            Assert.True(SpinWait.SpinUntil(() =>
+            {
+                output?.Invoke($"Current progress - {percent++ % 100}%  , Total progress - 1% ");
+                Thread.Sleep(5);
+                return _ui.Stalls.Contains(null);
+            }, 10_000));
+        };
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.True(_ui.Wrote("STALLED: MakeMKV has not saved anything"));
+        Assert.True(_ui.Wrote("MakeMKV is working again."));
+        Assert.Contains("STALLED", File.ReadAllText(pipeline.LogFilePath));
+    }
+
+    [Fact]
+    public void NothingSavedForALongTime_WhilePercentagesCreep_SaysItIsVerySlow_Once()
+    {
+        _runner.MkvFiles["title_t00.mkv"] = 5;
+        var pipeline = CreatePipeline(new RipOptions { Title = "Heat" });
+        pipeline.SlowStartLimit = TimeSpan.FromMilliseconds(100);
+        pipeline.StallCheckEvery = TimeSpan.FromMilliseconds(20);
+        _runner.WhileMakeMkvRuns = output =>
+        {
+            output?.Invoke("Current progress - 3%  , Total progress - 0% ");
+            Thread.Sleep(600);
+        };
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.Single(_ui.Messages, m => m.Message.Contains("VERY SLOW: nothing has been saved"));
+        Assert.Empty(_ui.Stalls);
+        Assert.Contains("VERY SLOW", File.ReadAllText(pipeline.LogFilePath));
+    }
+
+    [Fact]
+    public void QuickRip_NeverReportsAStall()
+    {
+        _runner.MkvFiles["title_t00.mkv"] = 5;
+        CreatePipeline(new RipOptions { Title = "Heat" }).Run();
+        Assert.Empty(_ui.Stalls);
+        Assert.False(_ui.Wrote("VERY SLOW"));
+    }
 }

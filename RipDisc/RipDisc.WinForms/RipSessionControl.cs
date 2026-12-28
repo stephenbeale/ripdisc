@@ -36,6 +36,12 @@ public class RipSessionControl : UserControl, ITabSession
     private readonly LinkLabel _nameDisc = new() { Text = "Name this drive", AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
     private readonly LinkLabel _nameOutput = new() { Text = "Name this drive", AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
     private readonly LinkLabel _makeDefaultOutput = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
+    // Where the big MKV files wait for the encode
+    private readonly ComboBox _workRoot = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320, AccessibleName = "Temporary files" };
+    private readonly FlatButton _pickWorkRoot = new() { Text = "Folder...", AutoSize = true };
+    private readonly LinkLabel _makeDefaultWorkRoot = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
+    private string _defaultWorkRoot = "";
+    private bool _stalled;
     private readonly CheckBox _queue = new() { Text = "Rip now, encode later (adds to the queue)", AutoSize = true };
     private readonly CheckBox _bluray = new() { Text = "This is a Blu-ray", AutoSize = true };
 
@@ -157,6 +163,8 @@ public class RipSessionControl : UserControl, ITabSession
             _config.DefaultInputDrive = discDrive;
         if (SafeOutput(saved.OutputDrive) is { } outputDrive)
             _config.DefaultOutputDrive = outputDrive;
+        _defaultWorkRoot = SafeWorkRoot(saved.WorkRoot) ?? _config.TempRoot;
+        SelectWorkRoot(_defaultWorkRoot);
         _queue.Checked = saved.QueueEncode;
         _quality.Items.AddRange(EncodeQuality.All.ToArray<object>());
         _quality.SelectedItem = EncodeQuality.Of(saved.Quality);
@@ -236,7 +244,7 @@ public class RipSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_renameNow, "Name the episodes of a series, season or disc folder that is already ripped");
         _saveDefaults.Click += (_, _) => SaveDefaults();
         _tips.SetToolTip(_saveDefaults, "Start new tabs with this disc drive, output drive, file naming and queue choice");
-        _tips.SetToolTip(_openWhenDone, "Off: asks Yes or No when the rip has finished");
+        _tips.SetToolTip(_openWhenDone, "Off: asks Yes or No when a rip or a rename has finished");
 
         AppendLog(_config.SourcePath != null
             ? $"Config: {_config.SourcePath}"
@@ -267,6 +275,15 @@ public class RipSessionControl : UserControl, ITabSession
         // The drives picked as defaults in this app win over the config file, as at the start
         fresh.DefaultInputDrive = _config.DefaultInputDrive;
         fresh.DefaultOutputDrive = _config.DefaultOutputDrive;
+        // Settings changed the temporary folder: tabs that were using it follow
+        if (fresh.TempRoot != _config.TempRoot && _defaultWorkRoot == _config.TempRoot)
+        {
+            var follows = PickedWorkRoot == _defaultWorkRoot;
+            _defaultWorkRoot = fresh.TempRoot;
+            if (follows)
+                SelectWorkRoot(_defaultWorkRoot);
+            UpdateMakeDefaultWorkRoot();
+        }
         _config = fresh;
         UpdateMakeDefaultStyle();
         CheckTools();
@@ -281,6 +298,15 @@ public class RipSessionControl : UserControl, ITabSession
         _makeDefaultQuality.LinkColor = Theme.Link;
         _makeDefaultStyle.Font = Theme.Small;
         _makeDefaultStyle.LinkColor = Theme.Link;
+        _makeDefaultWorkRoot.Font = Theme.Small;
+        _makeDefaultWorkRoot.LinkColor = Theme.Link;
+        _workRoot.SelectedIndexChanged += (_, _) => { UpdateMakeDefaultWorkRoot(); _previewTimer.Start(); };
+        _pickWorkRoot.Click += (_, _) => PickWorkRoot();
+        _makeDefaultWorkRoot.LinkClicked += (_, _) => MakeWorkRootDefault();
+        const string workTip = "The disc is copied here first, as large MKV files (about 5-25 GB for a DVD, up to 50 GB or more for a Blu-ray). They are deleted once the MP4 files are made. An internal disk is best.";
+        _tips.SetToolTip(_workRoot, workTip);
+        _tips.SetToolTip(_pickWorkRoot, workTip);
+        UpdateMakeDefaultWorkRoot();
         _suggested.DropDownWidth = 640;
         _progressText.Font = Theme.Strong;
         _useSuggestion.Click += (_, _) => UseSuggestion();
@@ -329,6 +355,10 @@ public class RipSessionControl : UserControl, ITabSession
         var place = output.Add(new Row((_outputDrive, true), (_pickFolder, false)));
         place.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         place.Margin = new Padding(0, 0, 0, 4);
+        output.Add(new Row((Card.Caption("Temporary files (large, deleted when done)"), false), (_makeDefaultWorkRoot, false)));
+        var work = output.Add(new Row((_workRoot, true), (_pickWorkRoot, false)));
+        work.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        work.Margin = new Padding(0, 0, 0, 4);
         output.Add(new Row((Card.Caption("File names for"), false), (_makeDefaultStyle, false)));
         var style = output.Add(_libraryStyle);
         style.Anchor = AnchorStyles.Left | AnchorStyles.Right;
@@ -931,6 +961,53 @@ public class RipSessionControl : UserControl, ITabSession
             SelectOrAdd(_outputDrive, location);
     }
 
+    private sealed record WorkRootItem(string Folder)
+    {
+        public override string ToString() => Folder + DescribeFolder(Folder);
+    }
+
+    private string PickedWorkRoot => (_workRoot.SelectedItem as WorkRootItem)?.Folder ?? _config.TempRoot;
+
+    private static string? SafeWorkRoot(string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathFullyQualified(folder))
+            return null;
+        try { return Path.GetFullPath(folder); }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { return null; }
+    }
+
+    private void SelectWorkRoot(string folder)
+    {
+        var item = _workRoot.Items.Cast<WorkRootItem>().FirstOrDefault(i => i.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase));
+        if (item == null)
+            _workRoot.Items.Add(item = new WorkRootItem(folder));
+        _workRoot.SelectedItem = item;
+    }
+
+    private void PickWorkRoot()
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = "Choose the folder for temporary files",
+            UseDescriptionForTitle = true,
+            InitialDirectory = PickedWorkRoot
+        };
+        if (dialog.ShowDialog(this) == DialogResult.OK && SafeWorkRoot(dialog.SelectedPath) is { } folder)
+            SelectWorkRoot(folder);
+    }
+
+    private void UpdateMakeDefaultWorkRoot() =>
+        ShowDefaultLink(_makeDefaultWorkRoot, PickedWorkRoot.Equals(_defaultWorkRoot, StringComparison.OrdinalIgnoreCase));
+
+    private void MakeWorkRootDefault()
+    {
+        var folder = PickedWorkRoot;
+        // Back to the config's own folder: follow it again if it changes
+        StoreDefaults(s => s.WorkRoot = folder == _config.TempRoot ? null : folder);
+        _defaultWorkRoot = folder;
+        UpdateMakeDefaultWorkRoot();
+    }
+
     private static string DescribeFolder(string folder)
     {
         try { return $" ({new DriveInfo(folder[..2]).AvailableFreeSpace / 1_000_000_000.0:0} GB free)"; }
@@ -1145,12 +1222,19 @@ public class RipSessionControl : UserControl, ITabSession
             Disc = (int)_disc.Value,
             Drive = (_drive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
             OutputDrive = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
+            WorkRoot = PickedWorkRoot,
             Queue = _queue.Checked,
             Bluray = _bluray.Checked,
             LibraryStyle = PickedStyle,
             Quality = PickedQuality.Key,
             OpenFolderWhenDone = false // done here instead, see ShowFinishedFolders
         };
+
+        if (RipPaths.WorkFolderProblem(RipPaths.WorkFolder(options, _config), RipPaths.Create(options, _config).FinalOutputDir) is { } problem)
+        {
+            MessageBox.Show(this, problem, "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
 
         OfferOutputDefault(options.OutputDrive);
 
@@ -1215,9 +1299,9 @@ public class RipSessionControl : UserControl, ITabSession
         if (key == _guessedFor || _discChosen || _resting || _cancellation != null)
             return;
         _guessedFor = key;
-        var (season, disc, config) = (_labelSeason, _labelDisc, _config);
+        var (season, disc, config, workRoot) = (_labelSeason, _labelDisc, _config, PickedWorkRoot);
         var (entered, other) = await FindFolderAsync(title, year);
-        var guess = await Task.Run(() => SeriesProgress.Next(SeriesProgress.Find(title, output, bluray, config, other ?? entered), season, disc));
+        var guess = await Task.Run(() => SeriesProgress.Next(SeriesProgress.Find(title, output, bluray, config, other ?? entered, workRoot), season, disc));
         if (IsDisposed || key != _guessedFor || _discChosen || _resting || _cancellation != null)
             return;
         // The numbers guessed for another series mean nothing for this one
@@ -1325,6 +1409,7 @@ public class RipSessionControl : UserControl, ITabSession
             SpecialsSeason = _series.Checked && _season.Season == 0,
             Disc = (int)_disc.Value,
             OutputDrive = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? string.Empty,
+            WorkRoot = PickedWorkRoot,
             Queue = _queue.Checked,
             Bluray = _bluray.Checked,
             LibraryStyle = PickedStyle
@@ -1416,7 +1501,7 @@ public class RipSessionControl : UserControl, ITabSession
     {
         var disc = (_drive.SelectedItem as DriveItem)?.Letter;
         var output = (_outputDrive.SelectedItem as DriveItem)?.Letter;
-        var text = $"New tabs will start with:{Environment.NewLine}{Environment.NewLine}Disc drive: {(_drive.SelectedItem as DriveItem)?.Called ?? "(none)"}{Environment.NewLine}Save to: {(_outputDrive.SelectedItem as DriveItem)?.Called ?? "(none)"}{Environment.NewLine}File names for: {_libraryStyle.SelectedItem}{Environment.NewLine}Quality: {PickedQuality}{Environment.NewLine}Queue the encode: {(_queue.Checked ? "on" : "off")}{Environment.NewLine}{Environment.NewLine}Save these? rip-disc.ps1 keeps its own defaults.";
+        var text = $"New tabs will start with:{Environment.NewLine}{Environment.NewLine}Disc drive: {(_drive.SelectedItem as DriveItem)?.Called ?? "(none)"}{Environment.NewLine}Save to: {(_outputDrive.SelectedItem as DriveItem)?.Called ?? "(none)"}{Environment.NewLine}File names for: {_libraryStyle.SelectedItem}{Environment.NewLine}Quality: {PickedQuality}{Environment.NewLine}Temporary files: {PickedWorkRoot}{Environment.NewLine}Queue the encode: {(_queue.Checked ? "on" : "off")}{Environment.NewLine}{Environment.NewLine}Save these? rip-disc.ps1 keeps its own defaults.";
         if (MessageBox.Show(this, text, "RipDisc - defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         StoreDefaults(s =>
@@ -1425,7 +1510,10 @@ public class RipSessionControl : UserControl, ITabSession
             s.OutputDrive = output ?? s.OutputDrive;
             s.QueueEncode = _queue.Checked;
             s.Quality = PickedQuality.Key;
+            s.WorkRoot = PickedWorkRoot == _config.TempRoot ? null : PickedWorkRoot;
         });
+        _defaultWorkRoot = PickedWorkRoot;
+        UpdateMakeDefaultWorkRoot();
         _defaultQuality = PickedQuality.Key;
         UpdateMakeDefaultQuality();
         _config.DefaultInputDrive = disc ?? _config.DefaultInputDrive;
@@ -1471,12 +1559,12 @@ public class RipSessionControl : UserControl, ITabSession
         if (!_series.Checked)
             return MovieFolder.YearInTitle(title).Length == 0 && !HasFolderFromEarlierDisc(title);
         var output = (_outputDrive.SelectedItem as DriveItem)?.Letter ?? _config.DefaultOutputDrive;
-        var (bluray, config) = (_bluray.Checked, _config);
+        var (bluray, config, workRoot) = (_bluray.Checked, _config, PickedWorkRoot);
         _start.Enabled = false;
         try
         {
             var (entered, other) = await FindFolderAsync(title, year);
-            return (await Task.Run(() => SeriesProgress.Find(title, output, bluray, config, other ?? entered))).Count == 0;
+            return (await Task.Run(() => SeriesProgress.Find(title, output, bluray, config, other ?? entered, workRoot))).Count == 0;
         }
         finally { _start.Enabled = !IsRunning; }
     }
@@ -1642,7 +1730,7 @@ public class RipSessionControl : UserControl, ITabSession
         using var dialog = new RenameEpisodesDialog(new SeriesRenamer(_config), folder, AppSettings.Load(AppSettings.DefaultPath).AddEpisodeNames)
         {
             NamesChosen = on => AppSettings.Update(AppSettings.DefaultPath, s => s.AddEpisodeNames = on),
-            WhyNot = () => _claims.IsSavingInto(folder) ? "A rip is still saving into this folder. Rename when it has finished." : null
+            Busy = () => _claims.SavingInto(folder)
         };
         void CloseWithTab(object? s, EventArgs e) => dialog.Close();
         Disposed += CloseWithTab;
@@ -1670,11 +1758,58 @@ public class RipSessionControl : UserControl, ITabSession
         {
             AppendLog($"Renamed {done.Renamed} file(s) in {folder}{(done.Skipped > 0 ? $", skipped {done.Skipped}" : "")}", MessageKind.Success);
             AppendLog("To undo: right-click undo-rename.ps1 in that folder and choose Run with PowerShell", MessageKind.Detail);
+            // After a rip its own question follows
+            if (asked && done.Renamed > 0)
+                ShowFinishedFolders(RipResult.Success, new[] { folder }, $"{done.Renamed} file(s) renamed.", "renamed");
         }
         else
         {
             AppendLog($"Episodes not renamed: {folder}", MessageKind.Detail);
         }
+    }
+
+    /// <summary>Whether Help can open this here now; most of the form is locked while a rip runs.</summary>
+    internal bool CanGoTo(HelpAction action) => !IsRunning || action is
+        HelpAction.RenameEpisodes or HelpAction.CancelRip or HelpAction.OpenWhenDone or HelpAction.DriveName or HelpAction.SaveDefaults;
+
+    /// <summary>Opens the function picked in Help, or points to its place in the form. It never starts or stops a rip itself.</summary>
+    internal void GoTo(HelpAction action)
+    {
+        switch (action)
+        {
+            case HelpAction.RenameEpisodes: PickFolderToRename(); break;
+            case HelpAction.OutputFolder: PickOutputFolder(); break;
+            case HelpAction.DiscDrive: PointTo(_drive, "Pick the drive with your disc", _discCard); break;
+            case HelpAction.FromDisc: PointTo(_fromDisc, "Fills in the title from the disc", _discCard); break;
+            case HelpAction.DriveName: PointTo(_nameDisc, "Click to name this drive", _discCard); break;
+            case HelpAction.Title: PointTo(_title, "Type the title, then Look up...", _titleCard); break;
+            case HelpAction.Series: PointTo(_series, "Tick for a series, then set Season and Disc", _titleCard); break;
+            case HelpAction.NameWhenDone when !_series.Checked: PointTo(_series, "Tick TV series first; the choice then appears below", _titleCard); break;
+            case HelpAction.NameWhenDone: PointTo(_offerNames, "Tick to be offered the names after each rip", _titleCard); break;
+            case HelpAction.OutputPlace: PointTo(_outputDrive, "Pick where the finished files go", _outputCard); break;
+            case HelpAction.TemporaryFiles: PointTo(_workRoot, "Pick where the large temporary files go", _outputCard); break;
+            case HelpAction.LibraryStyle: PointTo(_libraryStyle, "Pick Jellyfin or Plex", _outputCard); break;
+            case HelpAction.Quality: PointTo(_quality, "Pick the quality", _outputCard); break;
+            case HelpAction.Bluray: PointTo(_bluray, "Tick for a Blu-ray", _outputCard); break;
+            case HelpAction.EncodeLater: PointTo(_queue, "Tick to encode later", _outputCard); break;
+            case HelpAction.OpenWhenDone: PointTo(_openWhenDone, "Tick to open the folder without being asked", _outputCard); break;
+            case HelpAction.StartRip: PointTo(_start, "Check the title, then click to start"); break;
+            case HelpAction.CancelRip when !IsRunning: PointTo(_start, "No rip is running in this tab"); break;
+            case HelpAction.CancelRip: PointTo(_cancel, "Click to stop this rip"); break;
+            case HelpAction.ProcessQueue: PointTo(_processQueue, "Click to encode everything that is waiting"); break;
+            case HelpAction.SaveDefaults: PointTo(_saveDefaults, "Click to start new tabs like this one"); break;
+        }
+    }
+
+    // Opens the box it is in, brings it into view and says what to do there
+    private void PointTo(Control control, string hint, Card? box = null)
+    {
+        if (box != null)
+            box.Open = true;
+        for (var parent = control.Parent; parent != null; parent = parent.Parent)
+            (parent as ScrollArea)?.BringToMiddle(control);
+        control.Focus();
+        HintBubble.Show(control, hint, this);
     }
 
     private void PickFolderToRename()
@@ -1694,7 +1829,7 @@ public class RipSessionControl : UserControl, ITabSession
     /// Opens the finished files' folder, or asks when the tick box is off. A failed rip opens
     /// its leftovers only when the box is on; it never asks, as the log already says where they are.
     /// </summary>
-    private void ShowFinishedFolders(RipResult result, IReadOnlyList<string> folders, string what)
+    private void ShowFinishedFolders(RipResult result, IReadOnlyList<string> folders, string what, string files = "finished")
     {
         var existing = folders.Where(Directory.Exists).ToList();
         if (existing.Count == 0)
@@ -1705,10 +1840,7 @@ public class RipSessionControl : UserControl, ITabSession
             if (result != RipResult.Success)
                 return;
             RequestAttention();
-            var question = existing.Count == 1 ? "Open the finished files now?" : $"Open the {existing.Count} folders of finished files now?";
-            var answer = MessageBox.Show(this,
-                string.Join(Environment.NewLine, new[] { what, "" }.Concat(existing).Concat(new[] { "", question })),
-                "RipDisc - finished", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+            var answer = MessageBox.Show(this, FormSummary.OpenQuestion(what, existing, files), $"RipDisc - {files}", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (answer != DialogResult.Yes)
                 return;
         }
@@ -1738,7 +1870,7 @@ public class RipSessionControl : UserControl, ITabSession
         _processQueue.Enabled = !running;
         _cancel.Enabled = running;
         _year.Enabled = _addId.Enabled = !running;
-        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _libraryStyle, _quality, _queue, _bluray, _suggested, _renameNow, _guessNote })
+        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _workRoot, _pickWorkRoot, _libraryStyle, _quality, _queue, _bluray, _suggested, _guessNote })
             c.Enabled = !running;
         _useSuggestion.Enabled = !running && _suggested.SelectedItem is TitleCandidate;
         _season.Enabled = !running && _series.Checked;
@@ -1772,7 +1904,7 @@ public class RipSessionControl : UserControl, ITabSession
             var name = TabRip;
             var title = $"{(name.Title.Length > 0 ? name.Title : "New rip")} {name.Detail}".TrimEnd();
             if (IsRunning)
-                return (_hasProgress ? $"{(int)_overall}% " : "\u25B6 ") + title;
+                return (_stalled ? "STALLED " : _hasProgress ? $"{(int)_overall}% " : "\u25B6 ") + title;
             return _lastResult switch
             {
                 RipResult.Success => "\u2713 " + title,
@@ -1850,6 +1982,7 @@ public class RipSessionControl : UserControl, ITabSession
     private void ResetProgress()
     {
         _progressTool = null;
+        _stalled = false;
         _overall = 0;
         _encodeFile = 1;
         _encodeFiles = 1;
@@ -1865,6 +1998,7 @@ public class RipSessionControl : UserControl, ITabSession
     /// </summary>
     internal void ShowToolProgress(ToolProgressUpdate update)
     {
+        _stalled = false;
         if (update.Scanning)
         {
             _start.Text = "Reading the disc...";
@@ -1918,6 +2052,27 @@ public class RipSessionControl : UserControl, ITabSession
         _progressPanel.Visible = _hasProgress = true;
         if (captionChanges)
             CaptionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>MakeMKV has got nowhere for this long, or works again (null).</summary>
+    internal void ShowStalled(TimeSpan? idle)
+    {
+        if (!IsRunning)
+            return;
+        if (idle is not { } time)
+        {
+            _stalled = false;
+            _progressText.Text = "MakeMKV is working again";
+            CaptionChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+        _progressText.Text = $"STALLED - nothing from the disc for {ToolProgress.FormatDuration(time)}. The log below says what to try.";
+        _progressPanel.Visible = true;
+        if (_stalled)
+            return;
+        _stalled = true;
+        System.Media.SystemSounds.Exclamation.Play();
+        CaptionChanged?.Invoke(this, EventArgs.Empty);
     }
 
     // The Start button fills up as the whole job gets on: ripping and encoding together

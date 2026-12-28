@@ -162,6 +162,27 @@ function Get-SeriesFolderMaxEpisode {
     return $max
 }
 
+# Splits units into the ones to rename now and the ones to leave out because of a running rip.
+# -Busy: the folders rips are saving into (they may not exist yet). A later disc of the same
+# season is left out too: its episode numbers depend on the disc that is not finished.
+function Split-SeriesUnitsByBusy {
+    param([object[]]$Units = @(), [string[]]$Busy = @())
+    $keep = @(); $leftOut = @()
+    foreach ($u in $Units) {
+        $why = ""
+        $mine = $u.Directory.TrimEnd('\') + '\'
+        foreach ($b in $Busy) {
+            if (-not $b) { continue }
+            $its = $b.TrimEnd('\') + '\'
+            if ($its.StartsWith($mine, [StringComparison]::OrdinalIgnoreCase) -or $mine.StartsWith($its, [StringComparison]::OrdinalIgnoreCase)) { $why = 'Ripping'; break }
+            $disc = Get-DiscFolderNumber (Split-Path $b.TrimEnd('\') -Leaf)
+            if ($null -ne $disc -and $u.Disc -gt $disc -and "$($u.SeasonDir)".TrimEnd('\') -ieq (Split-Path $b.TrimEnd('\') -Parent)) { $why = 'After' }
+        }
+        if ($why) { $leftOut += [pscustomobject]@{ Folder = $u.Directory; Why = $why } } else { $keep += $u }
+    }
+    return [pscustomobject]@{ Units = $keep; LeftOut = $leftOut }
+}
+
 # Runs every unit under -Root through Invoke-SeriesEpisodeRename, in season then disc
 # order. Dry run (no -Apply): shows each folder's planned names and changes nothing.
 # Episode numbers continue across the discs of a season - from the earlier discs' renamed
@@ -194,7 +215,9 @@ function Invoke-SeriesRetroRename {
         # Put each episode's own name in its file name (looked up at TVmaze).
         [switch]$EpisodeNames,
         # The TVmaze series to use, when several share the title.
-        [int]$TvMazeId = 0
+        [int]$TvMazeId = 0,
+        # Folders running rips are saving into: left out, as are the later discs of that season.
+        [string[]]$Busy = @()
     )
 
     $units = @(Get-SeriesRenameUnits -Root $Root -Title $Title -Season $Season)
@@ -204,6 +227,13 @@ function Invoke-SeriesRetroRename {
         $loose = @(Get-SeriesLooseVideoFiles -Root $Root)
         if ($loose.Count -eq 0) {
             Write-Host "No Season / DiscN folders found under $Root" -ForegroundColor Yellow
+            return $empty
+        }
+        $inside = (Resolve-Path -LiteralPath $Root).ProviderPath.TrimEnd('\') + '\'
+        if (@($Busy | Where-Object { $_ -and ($_.TrimEnd('\') + '\').StartsWith($inside, [StringComparison]::OrdinalIgnoreCase) }).Count) {
+            # Moving them into a season folder a rip is about to fill would mix the two
+            Write-Host "A rip is still saving into $Root. Run this again when it has finished." -ForegroundColor Yellow
+            $empty | Add-Member LeftOut @([pscustomobject]@{ Folder = $inside.TrimEnd('\'); Why = 'Ripping' })
             return $empty
         }
         # A series folder holding the episodes itself: offer to treat it as one season,
@@ -247,6 +277,13 @@ function Invoke-SeriesRetroRename {
             Write-Host "Dry run: files are NOT moved; with -Apply you will be asked to confirm the move first." -ForegroundColor Cyan
             $units = @([pscustomobject]@{ Directory = (Resolve-Path -LiteralPath $Root).ProviderPath; Title = $t; Season = $seasonNo; Disc = 0; SeasonDir = $Root })
         }
+    }
+
+    $split = Split-SeriesUnitsByBusy -Units $units -Busy $Busy
+    $units = @($split.Units)
+    foreach ($x in $split.LeftOut) {
+        $because = if ($x.Why -eq 'Ripping') { "a rip is still saving into it" } else { "its episode numbers depend on an earlier disc that is still being ripped" }
+        Write-Host "Left out: $($x.Folder) - $because." -ForegroundColor Yellow
     }
 
     $mode = if ($Apply) { "APPLY" } else { "DRY RUN - nothing will be renamed (add -Apply to rename)" }
@@ -379,5 +416,5 @@ function Invoke-SeriesRetroRename {
         Write-Host "Dry run complete: $planned file(s) would be renamed in $($units.Count) folder(s)$tail. Nothing was changed." -ForegroundColor Cyan
         Write-Host "Re-run with -Apply to rename; each folder gets rename-manifest.csv + undo-rename.ps1 first." -ForegroundColor Gray
     }
-    return [pscustomobject]@{ Units = $units.Count; Planned = $planned; Renamed = $renamed; Skipped = $skipped; Declined = $declined; Results = $results; Names = $lookup }
+    return [pscustomobject]@{ Units = $units.Count; Planned = $planned; Renamed = $renamed; Skipped = $skipped; Declined = $declined; Results = $results; Names = $lookup; LeftOut = @($split.LeftOut) }
 }

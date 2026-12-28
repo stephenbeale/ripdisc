@@ -443,6 +443,14 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     public string? LogLocation { get; private set; }
     public void ReloadConfig() { }
 
+    /// <summary>Help shows where Cancel is; it never stops a rip itself.</summary>
+    internal void ShowCancel()
+    {
+        Control button = IsRunning ? _cancel : _start;
+        button.Focus();
+        HintBubble.Show(button, IsRunning ? "Click to stop this rip" : "No rip is running in this tab", this);
+    }
+
     private void SetRunning(bool running)
     {
         _start.Enabled = !running;

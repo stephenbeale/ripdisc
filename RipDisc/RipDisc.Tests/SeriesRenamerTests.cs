@@ -79,6 +79,36 @@ public sealed class SeriesRenamerTests : IDisposable
     }
 
     [Fact]
+    public async Task ARunningRip_LeavesOutItsDisc_AndTheLaterOnes()
+    {
+        var one = Disc(1, "t00.mp4", "t01.mp4");
+        var two = Disc(2, "half.mp4");
+        var three = Disc(3, "t00.mp4");
+        var season = Path.GetDirectoryName(one)!;
+
+        var preview = await _renamer.RunAsync(season, apply: false, busy: new[] { two });
+        Assert.All(preview.Items, i => Assert.Equal(one, i.Folder));
+        Assert.Equal(new[] { new LeftOutFolder(two, "Ripping"), new LeftOutFolder(three, "After") }, preview.LeftOut);
+        Assert.Contains("still saving there: Disc2.", preview.LeftOutText);
+        Assert.Contains("still being ripped: Disc3.", preview.LeftOutText);
+
+        Assert.Equal(2, (await _renamer.RunAsync(season, apply: true, busy: new[] { two })).Renamed);
+        Assert.Equal("half.mp4", Path.GetFileName(Assert.Single(Directory.GetFiles(two))));
+        Assert.Equal("t00.mp4", Path.GetFileName(Assert.Single(Directory.GetFiles(three))));
+
+        // Its own folder: nothing at all
+        var own = await _renamer.RunAsync(two, apply: true, busy: new[] { two });
+        Assert.Equal(0, own.Renamed);
+        Assert.Empty(own.Items);
+
+        // The rip has finished: the rest follows on
+        var rest = await _renamer.RunAsync(season, apply: true);
+        Assert.Equal(2, rest.Renamed);
+        Assert.Equal("", rest.LeftOutText);
+        Assert.True(File.Exists(Path.Combine(three, "It's a [Test] & Co-S02-E04.mp4")));
+    }
+
+    [Fact]
     public async Task MissingFolder_SaysSo()
     {
         var problem = await Assert.ThrowsAsync<InvalidOperationException>(() => _renamer.RunAsync(_temp.Combine("nowhere"), apply: false));

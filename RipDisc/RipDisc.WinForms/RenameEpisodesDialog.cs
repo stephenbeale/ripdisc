@@ -49,9 +49,10 @@ internal sealed class RenameEpisodesDialog : ThemedForm
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public RenameReport? Done { get; private set; }
 
-    /// <summary>Says why the folder cannot be renamed just now, or null.</summary>
+    /// <summary>The folders running rips are saving into, here or below; those discs are left out.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public Func<string?>? WhyNot { get; init; }
+    public Func<IReadOnlyList<string>> Busy { get; init; } = Array.Empty<string>;
+    private IReadOnlyList<string> _busy = Array.Empty<string>(); // as in the list on screen
 
     public static bool AnyRenaming => Open.Any(d => d._renaming);
 
@@ -218,12 +219,14 @@ internal sealed class RenameEpisodesDialog : ThemedForm
         var mine = _preview = new CancellationTokenSource();
         _rename.Enabled = false;
         Say("Reading the files' lengths...", Theme.Muted);
+        var busy = Busy();
         try
         {
-            var report = await _renamer.RunAsync(_folder, apply: false, _start, _kinds, mine.Token, _names.Checked, _showId);
+            var report = await _renamer.RunAsync(_folder, apply: false, _start, _kinds, mine.Token, _names.Checked, _showId, busy);
             if (IsDisposed || mine.IsCancellationRequested)
                 return;
             _loaded = report;
+            _busy = busy;
             Show(report);
         }
         catch (OperationCanceledException) { }
@@ -263,7 +266,9 @@ internal sealed class RenameEpisodesDialog : ThemedForm
         var names = _names.Checked && report.Names?.Message is { Length: > 0 } said ? " " + said : "";
         var count = report.Items.Count(i => !i.Skip);
         _rename.Enabled = count > 0;
-        if (count == 0)
+        if (report.LeftOutText is { Length: > 0 } left)
+            Say((count > 0 ? $"{count} file(s) will be renamed. An undo script is put beside the files. " : "There is nothing to rename yet. ") + left + names, Theme.Ink);
+        else if (count == 0)
             Say("There is nothing to rename here: the files already have their names." + names, Theme.Muted);
         else
             Say($"{count} file(s) will be renamed. Extras and specials go to the series' Season 0 folder. An undo script is put beside the files.{names}", Theme.Muted);
@@ -283,9 +288,12 @@ internal sealed class RenameEpisodesDialog : ThemedForm
 
     private async Task RenameAsync()
     {
-        if (WhyNot?.Invoke() is { } busy)
+        // Never rename anything but what the list shows
+        if (!Busy().SequenceEqual(_busy, StringComparer.OrdinalIgnoreCase))
         {
-            Say(busy, Theme.Bad);
+            await PreviewAsync();
+            if (!IsDisposed && _rename.Enabled)
+                Say("A rip has started or finished, so the list was updated. Check it, then press Rename again. " + _loaded?.LeftOutText, Theme.Ink);
             return;
         }
         _renaming = true;
@@ -296,7 +304,7 @@ internal sealed class RenameEpisodesDialog : ThemedForm
         string? problem = null;
         try
         {
-            Done = await _renamer.RunAsync(_folder, apply: true, _start, _kinds, default, _names.Checked, _showId);
+            Done = await _renamer.RunAsync(_folder, apply: true, _start, _kinds, default, _names.Checked, _showId, _busy);
             if (Done.Failed > 0)
                 problem = "The files could not be renamed: the undo list could not be written there. They keep their names.";
         }

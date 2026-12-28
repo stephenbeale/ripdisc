@@ -30,6 +30,15 @@ public interface IRipUI
     void SetStatus(string status);
 
     /// <summary>
+    /// MakeMKV has got nowhere for this long; called again as the time grows, and with null once
+    /// it works again. The pipeline also writes a message when it stalls and when it recovers.
+    /// </summary>
+    void SetStalled(TimeSpan? idle) { }
+
+    /// <summary>MakeMKV is reading but has saved nothing for a long time. The pipeline writes a message too.</summary>
+    void SetSlow() { }
+
+    /// <summary>
     /// Yes/no question. Must return false when no answer can be read (closed stdin, dialog
     /// dismissed) - an unanswered prompt must never be taken as consent.
     /// </summary>
