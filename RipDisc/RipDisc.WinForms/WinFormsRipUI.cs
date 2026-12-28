@@ -39,6 +39,11 @@ public class WinFormsRipUI : IRipUI
     public void SetStatus(string status) =>
         Post(() => _form.SetRipStatus(status));
 
+    public void SetStalled(TimeSpan? idle) =>
+        Post(() => _form.ShowStalled(idle));
+
+    public void SetSlow() => Post(System.Media.SystemSounds.Exclamation.Play);
+
     public bool Confirm(string prompt, bool defaultAnswer)
     {
         // A closed window or a dismissed dialog is never consent

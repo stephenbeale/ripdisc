@@ -24,7 +24,7 @@ This is a C# port of the PowerShell `rip-disc.ps1` script. It covers the core ri
 `ripdisc-config.json` (see `ripdisc-config.sample.json` in the repo root) sets:
 
 - `makemkvPath`, `handbrakePath` - tool locations (auto-detected when blank)
-- `tempRoot` - where MakeMKV writes, logs go (`<tempRoot>\logs`) and the encode queue lives (`<tempRoot>\handbrake-queue.json`); default `C:\Video`
+- `tempRoot` - where MakeMKV writes, logs go (`<tempRoot>\logs`) and the encode queue lives (`<tempRoot>\handbrake-queue.json`); default `C:\Video`. In the Windows app, "Temporary files" puts the MKV files somewhere else; logs and the queue stay here
 - `defaultInputDrive`, `defaultOutputDrive` - used when `-drive` / `-outputDrive` are not given; default `D:` / `E:`
 - `driveLabels` - names shown for `-driveIndex` drives
 

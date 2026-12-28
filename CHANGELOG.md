@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Temporary Folder, Stall Warning, Repeated Titles
+
+### Added
+- "Temporary files" under Save to: the folder the disc's large MKV files go in until they are encoded, per tab, with "Make default". Logs and the encode queue stay in the config's `tempRoot`. A folder shared with the finished files is refused.
+- The app warns when MakeMKV gets nowhere for 5 minutes (no bytes saved, no change in its percentages): a sound, STALLED on the tab and above the log, and what to try. It says when MakeMKV works again. It also warns once when nothing has been saved after 15 minutes though MakeMKV is still reading. A real rip sat silent for 94 minutes. The app does not stop the rip by itself.
+- Titles a disc lists twice are encoded once, and a series' "play all" title is not encoded when its episodes are there. The video data is compared, not only the sizes; the log names each title left out. The disc is still read in full, so ripping takes as long as before.
+
+### Changed
+- "Show tool output" is now "Show all details".
+
 ## Unreleased - Episodes' Own Names
 
 ### Added

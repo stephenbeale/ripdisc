@@ -45,6 +45,12 @@ public class RipPipeline
     // Settable so tests need not write 9 GB files.
     internal long DvdTitleLimitBytes { get; set; } = 9_126_805_504;
 
+    // As in rip-disc.ps1. Settable so tests need not wait.
+    internal TimeSpan StallLimit { get; set; } = TimeSpan.FromMinutes(5);
+    // Reading a disc's contents can take 8 minutes on a good drive before the first file appears
+    internal TimeSpan SlowStartLimit { get; set; } = TimeSpan.FromMinutes(15);
+    internal TimeSpan StallCheckEvery { get; set; } = TimeSpan.FromSeconds(5);
+
     private string _makemkvOutputDir;
     private string _finalOutputDir;
     private string _extrasDir;
@@ -556,8 +562,7 @@ public class RipPipeline
         _ui.Write($"Command: makemkvcon {arguments}", MessageKind.Detail);
         _logger.Log($"MakeMKV command: makemkvcon {arguments}");
 
-        var (exitCode, output) = _runner.Run(_config.MakeMkvPath, arguments, Step1Label,
-            _ui.WriteProcessOutput, MakeMkvTimeout, _cancellationToken);
+        var (exitCode, output) = RunMakeMkvWatched(arguments);
 
         // Check for errors
         if (exitCode != 0)
@@ -600,6 +605,76 @@ public class RipPipeline
         _logger.Log($"Disc ejected from drive {_driveLetter}");
         DiscFinished?.Invoke();
         return true;
+    }
+
+    /// <summary>Runs MakeMKV, and says so when it gets nowhere: it can hang on a drive for hours without a word.</summary>
+    private (int ExitCode, string Output) RunMakeMkvWatched(string arguments)
+    {
+        var watch = new StallWatch(StallLimit, DateTime.UtcNow);
+        using var stop = new ManualResetEventSlim();
+        var started = DateTime.UtcNow;
+        var slowStart = false;
+        var checking = Task.Factory.StartNew(() =>
+        {
+            while (!stop.Wait(StallCheckEvery))
+            {
+                var bytes = StallWatch.SavedBytes(_makemkvOutputDir);
+                var (idle, changed) = watch.Check(bytes, DateTime.UtcNow);
+                // Creeping along: its percentages move, so it is not stalled, but nothing gets saved
+                if (!slowStart && bytes == 0 && idle == null && DateTime.UtcNow - started >= SlowStartLimit)
+                {
+                    slowStart = true;
+                    ReportSlowStart(DateTime.UtcNow - started);
+                }
+                if (idle is { } time)
+                {
+                    if (changed)
+                        ReportStall(time, bytes > 0);
+                    _ui.SetStalled(time);
+                }
+                else if (changed)
+                {
+                    _ui.Write("MakeMKV is working again.", MessageKind.Success);
+                    _logger.Log("MakeMKV is working again");
+                    _ui.SetStalled(null);
+                }
+            }
+        }, TaskCreationOptions.LongRunning);
+        try
+        {
+            return _runner.Run(_config.MakeMkvPath, arguments, Step1Label, line =>
+            {
+                watch.Line(line, DateTime.UtcNow);
+                _ui.WriteProcessOutput(line);
+            }, MakeMkvTimeout, _cancellationToken);
+        }
+        finally
+        {
+            stop.Set();
+            checking.Wait();
+        }
+    }
+
+    private const string TryAgainAdvice = "To try again: press Cancel, take the disc out and clean it, unplug the drive's USB lead and plug it back in, then start the rip again. Another drive may read the disc better.";
+
+    private void ReportSlowStart(TimeSpan taken)
+    {
+        var minutes = Math.Max(1, (int)taken.TotalMinutes);
+        _logger.Log($"VERY SLOW: nothing saved after {minutes} minute(s)");
+        _ui.Write($"\nVERY SLOW: nothing has been saved after {minutes} minute(s). MakeMKV is still reading, but drive {_driveLetter} is having trouble with this disc.", MessageKind.Error);
+        _ui.Write(TryAgainAdvice, MessageKind.Info);
+        _ui.SetSlow();
+    }
+
+    private void ReportStall(TimeSpan idle, bool saving)
+    {
+        var minutes = Math.Max(1, (int)idle.TotalMinutes);
+        _logger.Log($"STALLED: nothing from MakeMKV for {minutes} minute(s), {(saving ? "while saving" : "before anything was saved")}");
+        _ui.Write($"\nSTALLED: MakeMKV has {(saving ? "saved nothing more" : "not saved anything, and its progress has not moved,")} for {minutes} minute(s).", MessageKind.Error);
+        _ui.Write($"Drive {_driveLetter} may have stopped answering, or the disc is dirty or scratched.", MessageKind.Info);
+        _ui.Write(TryAgainAdvice, MessageKind.Info);
+        if (!saving)
+            _ui.Write("MakeMKV looks at every drive before it starts, so trouble in another drive can hold this one up too.", MessageKind.Detail);
     }
 
     /// <summary>Returns false if the user cancelled the choice.</summary>
@@ -689,10 +764,11 @@ public class RipPipeline
 
         // Encode each MKV file
         var mkvFiles = Directory.GetFiles(_makemkvOutputDir, "*.mkv");
+        var toEncode = LeaveOutRepeats(mkvFiles);
         var encodedTo = new Dictionary<string, string>();
         int fileCount = 0;
 
-        foreach (var mkvFile in mkvFiles)
+        foreach (var mkvFile in toEncode)
         {
             fileCount++;
             var mkvInfo = new FileInfo(mkvFile);
@@ -707,11 +783,11 @@ public class RipPipeline
             }
 
             _ui.Write("");
-            _ui.Write($"--- Encoding file {fileCount} of {mkvFiles.Length} ---", MessageKind.Header);
+            _ui.Write($"--- Encoding file {fileCount} of {toEncode.Count} ---", MessageKind.Header);
             _ui.Write($"Input:  {mkvInfo.Name}");
             _ui.Write($"Output: {outputName}");
             _ui.Write($"Size:   {ToGB(mkvInfo.Length)} GB");
-            _logger.Log($"Encoding file {fileCount} of {mkvFiles.Length}: {mkvInfo.Name} ({ToGB(mkvInfo.Length)} GB)");
+            _logger.Log($"Encoding file {fileCount} of {toEncode.Count}: {mkvInfo.Name} ({ToGB(mkvInfo.Length)} GB)");
 
             _ui.Write("\nExecuting HandBrake...", MessageKind.Warning);
 
@@ -747,6 +823,22 @@ public class RipPipeline
             SaveFeatureSubtitles(encodedTo);
 
         RemoveEncodedMkvs(mkvFiles);
+    }
+
+    /// <summary>Discs often list an episode twice, and all of them joined as one: each is encoded once.</summary>
+    private IReadOnlyList<string> LeaveOutRepeats(string[] mkvFiles)
+    {
+        if (mkvFiles.Length < 2)
+            return mkvFiles;
+        _ui.Write("Checking for titles that are on the disc twice...", MessageKind.Detail);
+        var repeats = RepeatedTitles.Find(mkvFiles, _options.Series);
+        foreach (var repeat in repeats)
+        {
+            var line = $"Not encoded: {Path.GetFileName(repeat.File)} is {repeat.Reason}";
+            _ui.Write(line, MessageKind.Info);
+            _logger.Log(line);
+        }
+        return mkvFiles.Except(repeats.Select(r => r.File)).ToList();
     }
 
     /// <summary>
@@ -958,7 +1050,7 @@ public class RipPipeline
             return;
         }
 
-        _ui.Write($"\nRemoving {mkvFiles.Length} encoded MKV file(s) from {_makemkvOutputDir}", MessageKind.Warning);
+        _ui.Write($"\nRemoving {mkvFiles.Length} MKV file(s) from {_makemkvOutputDir}", MessageKind.Warning);
         foreach (var mkvFile in mkvFiles)
             File.Delete(mkvFile);
 

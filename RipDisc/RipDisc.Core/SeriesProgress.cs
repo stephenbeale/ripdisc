@@ -23,7 +23,8 @@ public static class SeriesProgress
     /// waiting in the queue. A season with files but no disc folders has none.
     /// </summary>
     /// <param name="seriesFolder">The series' folder in the library, when it is not just the title.</param>
-    public static IReadOnlyDictionary<int, SortedSet<int>> Find(string title, string output, bool bluray, RipConfig config, string? seriesFolder = null)
+    /// <param name="workRoot">The folder for temporary files, when it is not the config's.</param>
+    public static IReadOnlyDictionary<int, SortedSet<int>> Find(string title, string output, bool bluray, RipConfig config, string? seriesFolder = null, string? workRoot = null)
     {
         var seasons = new Dictionary<int, SortedSet<int>>();
         if (string.IsNullOrWhiteSpace(title) || title.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
@@ -31,7 +32,7 @@ public static class SeriesProgress
         SortedSet<int> Season(int number) => seasons.TryGetValue(number, out var discs) ? discs : seasons[number] = new SortedSet<int>();
 
         var library = Path.Combine(OutputLocation.LibraryFolder(OutputLocation.Normalize(output), series: true, bluray), string.IsNullOrEmpty(seriesFolder) ? title : seriesFolder);
-        var work = Path.Combine(config.TempRoot, title);
+        var work = Path.Combine(string.IsNullOrWhiteSpace(workRoot) ? config.TempRoot : workRoot, title);
         foreach (var root in new[] { library, work })
             foreach (var folder in Folders(root))
                 if (SeasonName.Match(Path.GetFileName(folder)) is { Success: true } m && Number(m) is > 0 and var number)
