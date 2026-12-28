@@ -229,7 +229,7 @@ public class RipSessionControl : UserControl, ITabSession
         _outputDrive.SelectedIndexChanged += (_, _) => _previewTimer.Start();
         _queue.CheckedChanged += (_, _) => _previewTimer.Start();
         _bluray.CheckedChanged += (_, _) => _previewTimer.Start();
-        Disposed += (_, _) => { _previewTimer.Dispose(); _pointer.Dispose(); };
+        Disposed += (_, _) => _previewTimer.Dispose();
         _previewTimer.Start();
         _openWhenDone.CheckedChanged += (_, _) =>
             AppSettings.Update(AppSettings.DefaultPath, s => s.OpenWithoutAsking = _openWhenDone.Checked);
@@ -1785,8 +1785,6 @@ public class RipSessionControl : UserControl, ITabSession
         }
     }
 
-    private readonly ToolTip _pointer = new() { IsBalloon = true, ShowAlways = true };
-
     // Opens the box it is in, brings it into view and says what to do there
     private void PointTo(Control control, string hint, Card? box = null)
     {
@@ -1795,7 +1793,7 @@ public class RipSessionControl : UserControl, ITabSession
         for (var parent = control.Parent; parent != null; parent = parent.Parent)
             (parent as ScrollArea)?.BringToMiddle(control);
         control.Focus();
-        _pointer.Show(hint, control, control.Width / 2, control.Height / 2, 6000);
+        HintBubble.Show(control, hint, this);
     }
 
     private void PickFolderToRename()
