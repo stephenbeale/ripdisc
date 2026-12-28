@@ -229,7 +229,7 @@ public class RipSessionControl : UserControl, ITabSession
         _outputDrive.SelectedIndexChanged += (_, _) => _previewTimer.Start();
         _queue.CheckedChanged += (_, _) => _previewTimer.Start();
         _bluray.CheckedChanged += (_, _) => _previewTimer.Start();
-        Disposed += (_, _) => _previewTimer.Dispose();
+        Disposed += (_, _) => { _previewTimer.Dispose(); _pointer.Dispose(); };
         _previewTimer.Start();
         _openWhenDone.CheckedChanged += (_, _) =>
             AppSettings.Update(AppSettings.DefaultPath, s => s.OpenWithoutAsking = _openWhenDone.Checked);
@@ -240,7 +240,7 @@ public class RipSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_renameNow, "Name the episodes of a series, season or disc folder that is already ripped");
         _saveDefaults.Click += (_, _) => SaveDefaults();
         _tips.SetToolTip(_saveDefaults, "Start new tabs with this disc drive, output drive, file naming and queue choice");
-        _tips.SetToolTip(_openWhenDone, "Off: asks Yes or No when the rip has finished");
+        _tips.SetToolTip(_openWhenDone, "Off: asks Yes or No when a rip or a rename has finished");
         _openLogs.Click += (_, _) => OpenFolder(_config.LogDirectory);
 
         AppendLog(_config.SourcePath != null
@@ -1742,11 +1742,60 @@ public class RipSessionControl : UserControl, ITabSession
         {
             AppendLog($"Renamed {done.Renamed} file(s) in {folder}{(done.Skipped > 0 ? $", skipped {done.Skipped}" : "")}", MessageKind.Success);
             AppendLog("To undo: right-click undo-rename.ps1 in that folder and choose Run with PowerShell", MessageKind.Detail);
+            // After a rip its own question follows
+            if (asked && done.Renamed > 0)
+                ShowFinishedFolders(RipResult.Success, new[] { folder }, $"{done.Renamed} file(s) renamed.", "renamed");
         }
         else
         {
             AppendLog($"Episodes not renamed: {folder}", MessageKind.Detail);
         }
+    }
+
+    /// <summary>Whether Help can open this here now; most of the form is locked while a rip runs.</summary>
+    internal bool CanGoTo(HelpAction action) => !IsRunning || action is
+        HelpAction.RenameEpisodes or HelpAction.CancelRip or HelpAction.OpenWhenDone or HelpAction.DriveName or HelpAction.SaveDefaults;
+
+    /// <summary>Opens the function picked in Help, or points to its place in the form. It never starts or stops a rip itself.</summary>
+    internal void GoTo(HelpAction action)
+    {
+        switch (action)
+        {
+            case HelpAction.RenameEpisodes: PickFolderToRename(); break;
+            case HelpAction.OutputFolder: PickOutputFolder(); break;
+            case HelpAction.DiscDrive: PointTo(_drive, "Pick the drive with your disc", _discCard); break;
+            case HelpAction.FromDisc: PointTo(_fromDisc, "Fills in the title from the disc", _discCard); break;
+            case HelpAction.DriveName: PointTo(_nameDisc, "Click to name this drive", _discCard); break;
+            case HelpAction.Title: PointTo(_title, "Type the title, then Look up...", _titleCard); break;
+            case HelpAction.Series: PointTo(_series, "Tick for a series, then set Season and Disc", _titleCard); break;
+            case HelpAction.NameWhenDone when !_series.Checked: PointTo(_series, "Tick TV series first; the choice then appears below", _titleCard); break;
+            case HelpAction.NameWhenDone: PointTo(_offerNames, "Tick to be offered the names after each rip", _titleCard); break;
+            case HelpAction.OutputPlace: PointTo(_outputDrive, "Pick where the finished files go", _outputCard); break;
+            case HelpAction.TemporaryFiles: PointTo(_workRoot, "Pick where the large temporary files go", _outputCard); break;
+            case HelpAction.LibraryStyle: PointTo(_libraryStyle, "Pick Jellyfin or Plex", _outputCard); break;
+            case HelpAction.Quality: PointTo(_quality, "Pick the quality", _outputCard); break;
+            case HelpAction.Bluray: PointTo(_bluray, "Tick for a Blu-ray", _outputCard); break;
+            case HelpAction.EncodeLater: PointTo(_queue, "Tick to encode later", _outputCard); break;
+            case HelpAction.OpenWhenDone: PointTo(_openWhenDone, "Tick to open the folder without being asked", _outputCard); break;
+            case HelpAction.StartRip: PointTo(_start, "Check the title, then click to start"); break;
+            case HelpAction.CancelRip when !IsRunning: PointTo(_start, "No rip is running in this tab"); break;
+            case HelpAction.CancelRip: PointTo(_cancel, "Click to stop this rip"); break;
+            case HelpAction.ProcessQueue: PointTo(_processQueue, "Click to encode everything that is waiting"); break;
+            case HelpAction.SaveDefaults: PointTo(_saveDefaults, "Click to start new tabs like this one"); break;
+        }
+    }
+
+    private readonly ToolTip _pointer = new() { IsBalloon = true, ShowAlways = true };
+
+    // Opens the box it is in, brings it into view and says what to do there
+    private void PointTo(Control control, string hint, Card? box = null)
+    {
+        if (box != null)
+            box.Open = true;
+        for (var parent = control.Parent; parent != null; parent = parent.Parent)
+            (parent as ScrollArea)?.ScrollControlIntoView(control);
+        control.Focus();
+        _pointer.Show(hint, control, control.Width / 2, control.Height / 2, 6000);
     }
 
     private void PickFolderToRename()
@@ -1766,7 +1815,7 @@ public class RipSessionControl : UserControl, ITabSession
     /// Opens the finished files' folder, or asks when the tick box is off. A failed rip opens
     /// its leftovers only when the box is on; it never asks, as the log already says where they are.
     /// </summary>
-    private void ShowFinishedFolders(RipResult result, IReadOnlyList<string> folders, string what)
+    private void ShowFinishedFolders(RipResult result, IReadOnlyList<string> folders, string what, string files = "finished")
     {
         var existing = folders.Where(Directory.Exists).ToList();
         if (existing.Count == 0)
@@ -1777,10 +1826,7 @@ public class RipSessionControl : UserControl, ITabSession
             if (result != RipResult.Success)
                 return;
             RequestAttention();
-            var question = existing.Count == 1 ? "Open the finished files now?" : $"Open the {existing.Count} folders of finished files now?";
-            var answer = MessageBox.Show(this,
-                string.Join(Environment.NewLine, new[] { what, "" }.Concat(existing).Concat(new[] { "", question })),
-                "RipDisc - finished", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+            var answer = MessageBox.Show(this, FormSummary.OpenQuestion(what, existing, files), $"RipDisc - {files}", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (answer != DialogResult.Yes)
                 return;
         }
@@ -1810,7 +1856,7 @@ public class RipSessionControl : UserControl, ITabSession
         _processQueue.Enabled = !running;
         _cancel.Enabled = running;
         _year.Enabled = _addId.Enabled = !running;
-        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _workRoot, _pickWorkRoot, _libraryStyle, _quality, _queue, _bluray, _suggested, _renameNow, _guessNote })
+        foreach (Control c in new Control[] { _title, _lookUp, _fromDisc, _series, _disc, _drive, _outputDrive, _pickFolder, _workRoot, _pickWorkRoot, _libraryStyle, _quality, _queue, _bluray, _suggested, _guessNote })
             c.Enabled = !running;
         _useSuggestion.Enabled = !running && _suggested.SelectedItem is TitleCandidate;
         _season.Enabled = !running && _series.Checked;
