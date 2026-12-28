@@ -55,6 +55,23 @@ public sealed class RipPipelineTests : IDisposable
         Assert.Equal(5, new FileInfo(Path.Combine(final, "The Matrix-Feature-BluRay.mp4")).Length);
         Assert.False(File.Exists(Path.Combine(final, "The Matrix-Feature.mp4")));
         Assert.True(File.Exists(Path.Combine(final, "extras", "The Matrix-Extra01.mp4")));
+        Assert.Equal(new RipSummary { Rips = 1, Files = 2, Bytes = 6 }, pipeline.Summary);
+    }
+
+    [Fact]
+    public void Summary_CountsOnlyWhatThisRipMade()
+    {
+        var final = _temp.Combine("Out", "Show", "Season 1", "Disc1");
+        Directory.CreateDirectory(final);
+        File.WriteAllBytes(Path.Combine(final, "Home video.mp4"), new byte[100]);
+        _runner.MkvFiles["title_t00.mkv"] = 3;
+        _ui.ChooseAnswers.Enqueue(0); // keep both
+        _ui.ConfirmAnswers.Enqueue(true);
+        _ui.ConfirmAnswers.Enqueue(true);
+        var pipeline = CreatePipeline(new RipOptions { Title = "Show", Series = true, Season = 1 }, final);
+
+        Assert.Equal(RipResult.Success, pipeline.Run());
+        Assert.Equal((1, 3L), (pipeline.Summary.Files, pipeline.Summary.Bytes));
     }
 
     [Fact]
@@ -592,9 +609,12 @@ public sealed class RipPipelineTests : IDisposable
     {
         _runner.MkvFiles["title_t00.mkv"] = 0; // the fake encode copies the size
 
-        Assert.Equal(RipResult.Failed, CreatePipeline(new RipOptions { Title = "Scarface" }).Run());
+        var pipeline = CreatePipeline(new RipOptions { Title = "Scarface" });
+        Assert.Equal(RipResult.Failed, pipeline.Run());
 
         Assert.True(File.Exists(_temp.Combine("Video", "Scarface", "title_t00.mkv")));
+        Assert.Equal(0, pipeline.Summary.Rips);
+        Assert.False(string.IsNullOrWhiteSpace(pipeline.Summary.Problem));
     }
 
     [Fact]
@@ -758,6 +778,7 @@ public sealed class RipPipelineTests : IDisposable
 
         Assert.Equal(RipResult.Success, pipeline.Run());
         Assert.Single(_runner.Calls, c => c.FileName == "HandBrakeCLI.exe");
+        Assert.Equal("1 of 2 titles on the disc could not be saved.", pipeline.Summary.Warning);
     }
 
     [Theory]

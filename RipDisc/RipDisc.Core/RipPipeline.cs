@@ -121,6 +121,10 @@ public class RipPipeline
     public string? FolderToOpen { get; private set; }
     public string LogFilePath => _logger.LogFilePath;
 
+    /// <summary>What this run made or why it failed, once it has ended.</summary>
+    public RipSummary Summary { get; private set; } = new();
+    private string? _warning;
+
     public RipResult Run(CancellationToken cancellationToken = default)
     {
         _cancellationToken = cancellationToken;
@@ -153,6 +157,7 @@ public class RipPipeline
             {
                 // Queue mode: write job to queue file instead of encoding inline
                 WriteToQueue();
+                Summary = new RipSummary { Rips = 1, Queued = true, Warning = _warning };
                 _ui.SetStatus($"{_windowTitle} - QUEUED");
             }
             else
@@ -200,6 +205,7 @@ public class RipPipeline
             {
                 _ui.Write($"No MKV files found in {_makemkvOutputDir}", MessageKind.Error);
                 _logger.Log($"ERROR: No MKV files found in {_makemkvOutputDir}");
+                Summary = new RipSummary { Problem = $"No ripped files found in {_makemkvOutputDir}" };
                 return RipResult.Failed;
             }
 
@@ -991,6 +997,8 @@ public class RipPipeline
             "Encode only what was saved? No = stop here (recommended): clean the disc and rip it again.",
             false);
         _logger.Log(carryOn ? "User chose to encode the titles that were saved" : "Stopped after an incomplete save");
+        if (carryOn)
+            _warning = $"{summary.Failed} of {total} titles on the disc could not be saved.";
         if (!carryOn)
             _ui.Write($"Stopped. The saved MKV(s) are kept in {_makemkvOutputDir}", MessageKind.Warning);
         return carryOn;
@@ -1363,6 +1371,9 @@ public class RipPipeline
 
         _stepTracker.WriteSummary(_ui);
 
+        var made = _ownFiles.Concat(_subtitleFiles).Where(File.Exists).ToList();
+        Summary = new RipSummary { Rips = 1, Files = made.Count, Bytes = made.Sum(f => new FileInfo(f).Length), Warning = _warning };
+
         // File summary
         _ui.Write("");
         _ui.Write("--- FILE SUMMARY ---", MessageKind.Header);
@@ -1410,6 +1421,7 @@ public class RipPipeline
     private void StopWithError(string step, string message)
     {
         _ui.SetStatus($"{_windowTitle} - ERROR");
+        Summary = new RipSummary { Problem = message };
 
         // Log the error
         _logger.Log("========== ERROR ==========");

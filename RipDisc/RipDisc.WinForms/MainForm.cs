@@ -40,7 +40,7 @@ public class MainForm : ThemedForm
         _tabs.CloseRequested += CloseTab;
         _tabs.NewTabRequested += AddTab;
         _tabs.SettingsRequested += OpenSettings;
-        _tabs.LogsRequested += OpenLogs;
+        _tabs.LogsRequested += () => OpenLogs();
         _tabs.LookRequested += Looks.Toggle;
         _tabs.HelpWanted += OpenHelp;
         _tabs.AboutRequested += OpenAbout;
@@ -103,18 +103,18 @@ public class MainForm : ThemedForm
     private LogsWindow? _logs;
 
     /// <summary>One window for the logs; asked for again, it comes to the front with the newest.</summary>
-    private void OpenLogs()
+    private void OpenLogs(string? pick = null)
     {
         if (_logs is { IsDisposed: false })
         {
             if (_logs.WindowState == FormWindowState.Minimized)
                 _logs.WindowState = FormWindowState.Normal;
             _logs.Activate();
-            _ = _logs.LoadAsync();
+            _ = _logs.LoadAsync(pick);
             return;
         }
         _logs = new LogsWindow(() => new[] { RipConfig.Load().LogDirectory, RipLogs.MusicFolder },
-            () => Sessions.Where(s => s.IsRunning).Select(s => s.LogLocation).OfType<string>().ToList()) { Icon = Icon, StartPosition = FormStartPosition.CenterScreen };
+            () => Sessions.Where(s => s.IsRunning).Select(s => s.LogLocation).OfType<string>().ToList(), pick) { Icon = Icon, StartPosition = FormStartPosition.CenterScreen };
         _logs.Show();
     }
 
@@ -203,7 +203,8 @@ public class MainForm : ThemedForm
         _content.Controls.Add(control);
 
         session.CaptionChanged += (_, _) => UpdateWindow();
-        session.RunningChanged += (_, _) => { OtherTabsRefreshDrives(session); UpdateWindow(); CloseIfFinished(); };
+        session.LogRequested += (_, log) => OpenLogs(log);
+        session.RunningChanged += (_, _) => { NoteFailure(session); OtherTabsRefreshDrives(session); UpdateWindow(); CloseIfFinished(); };
         session.DriveFreed += (_, _) => OtherTabsRefreshDrives(session);
         session.AttentionNeeded += (_, _) => { _tabs.Selected = page; Activate(); };
 
@@ -304,7 +305,31 @@ public class MainForm : ThemedForm
         if (current?.IsRunning == true)
             Text += $" - {current.Status}";
         AcceptButton = current?.StartButton;
+        ShowTaskbar();
         _tabs.Invalidate();
+    }
+
+    private readonly TaskbarProgress _taskbar = new();
+    private bool _unseenFailure;
+
+    // Red until somebody comes to look; not at all when they are looking already
+    private void NoteFailure(ITabSession session)
+    {
+        if (!session.IsRunning && session.Failed && ActiveForm == null)
+            _unseenFailure = true;
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        _unseenFailure = false;
+        ShowTaskbar();
+    }
+
+    private void ShowTaskbar()
+    {
+        if (IsHandleCreated)
+            _taskbar.Show(Handle, TaskbarState.Of(Sessions.Where(s => s.IsRunning).Select(s => s.Progress).ToList(), _unseenFailure));
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -332,6 +357,13 @@ public class MainForm : ThemedForm
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);
+        // Windows has made (or remade) the taskbar button: what it showed is gone
+        if (m.Msg == TaskbarProgress.ButtonCreated)
+        {
+            _taskbar.Forget();
+            ShowTaskbar();
+            return;
+        }
         // The app was started again: open a new tab here and come to the front
         if (m.Msg == SingleWindow.NewTabMessage)
         {

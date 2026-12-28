@@ -32,7 +32,7 @@ internal sealed class LogsWindow : ThemedForm
     private readonly FlatButton _refresh = new() { Text = "Refresh" };
 
     /// <param name="running">Logs that rips in this window are writing now.</param>
-    public LogsWindow(Func<IReadOnlyList<string>> folders, Func<IReadOnlyCollection<string>> running)
+    public LogsWindow(Func<IReadOnlyList<string>> folders, Func<IReadOnlyCollection<string>> running, string? first = null)
     {
         (_folders, _running) = (folders, running);
         SuspendLayout();
@@ -77,7 +77,7 @@ internal sealed class LogsWindow : ThemedForm
         _notepad.Click += (_, _) => Start("notepad.exe", Picked?.Path);
         _show.Click += (_, _) => { if (Picked is { } log) Start("explorer.exe", "/select,", log.Path); };
         _refresh.Click += async (_, _) => await LoadAsync();
-        Shown += async (_, _) => await LoadAsync();
+        Shown += async (_, _) => await LoadAsync(first);
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
         ResumeLayout(false);
@@ -93,8 +93,11 @@ internal sealed class LogsWindow : ThemedForm
             _list.Columns[i].Width = (int)(_list.ClientSize.Width * shares[i]);
     }
 
-    public async Task LoadAsync()
+    /// <param name="pick">The log to show; null keeps the one shown.</param>
+    public async Task LoadAsync(string? pick = null)
     {
+        if (pick != null)
+            _find.Text = ""; // it may not match what was looked for
         _refresh.Enabled = false;
         _state.Text = "Reading the logs...";
         var folders = _folders();
@@ -102,7 +105,7 @@ internal sealed class LogsWindow : ThemedForm
         if (IsDisposed)
             return;
         _refresh.Enabled = true;
-        Fill();
+        Fill(pick);
     }
 
     // Rips of one title, or with one result, stay newest first
@@ -120,9 +123,9 @@ internal sealed class LogsWindow : ThemedForm
         };
     }
 
-    private void Fill()
+    private void Fill(string? pick = null)
     {
-        var picked = Picked?.Path;
+        var picked = pick ?? Picked?.Path;
         var running = _running();
         _list.BeginUpdate();
         for (var i = 0; i < Headings.Length; i++)
@@ -141,7 +144,7 @@ internal sealed class LogsWindow : ThemedForm
             row.SubItems[2].ForeColor = colour;
             _list.Items.Add(row);
         }
-        var select = _list.Items.Cast<ListViewItem>().FirstOrDefault(r => ((RipLog)r.Tag!).Path == picked) ?? _list.Items.Cast<ListViewItem>().FirstOrDefault();
+        var select = _list.Items.Cast<ListViewItem>().FirstOrDefault(r => string.Equals(((RipLog)r.Tag!).Path, picked, StringComparison.OrdinalIgnoreCase)) ?? _list.Items.Cast<ListViewItem>().FirstOrDefault();
         if (select != null)
         {
             select.Selected = true;

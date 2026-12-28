@@ -74,7 +74,9 @@ public sealed class QueueProcessorTests : IDisposable
         var paths = new RipPaths { DriveLetter = "D:", OutputDriveLetter = "X:", MakeMkvOutputDir = dir, FinalOutputDir = _temp.Combine("Out", "Alpha") };
         _runner.MkvFiles["title_t00.mkv"] = 1;
         var options = new RipOptions { Title = "Alpha", Queue = true, LibraryStyle = "plex", Quality = "high" };
-        Assert.Equal(RipResult.Success, new RipPipeline(options, _config, _ui, paths, _runner, _environment).Run());
+        var ripped = new RipPipeline(options, _config, _ui, paths, _runner, _environment);
+        Assert.Equal(RipResult.Success, ripped.Run());
+        Assert.True(ripped.Summary.Queued);
         Assert.Equal("plex", new RipQueue(_config.QueueFilePath).Read().Single().LibraryStyle);
 
         Assert.Equal(RipResult.Success, CreateProcessor().ProcessAll());
@@ -90,9 +92,11 @@ public sealed class QueueProcessorTests : IDisposable
         Enqueue("Beta", 1);
         _runner.HandBrakeExitCode = _ => 1;
 
-        var result = CreateProcessor().ProcessAll();
+        var processor = CreateProcessor();
+        var result = processor.ProcessAll();
 
         Assert.Equal(RipResult.Failed, result);
+        Assert.StartsWith("Alpha: ", processor.Summary.Problem);
         Assert.Equal(new[] { "Alpha" }, _encodedTitles);
         Assert.Equal(new[] { "Alpha", "Beta" }, new RipQueue(_config.QueueFilePath).Read().Select(e => e.Title));
     }
@@ -108,6 +112,7 @@ public sealed class QueueProcessorTests : IDisposable
 
         Assert.Empty(_environment.Opened);
         Assert.Equal(new[] { _temp.Combine("Out", "Alpha"), _temp.Combine("Out", "Beta") }, processor.FoldersToOpen);
+        Assert.Equal(new RipSummary { Rips = 2, Files = 2, Bytes = 20 }, processor.Summary);
     }
 
     [Fact]

@@ -10,6 +10,10 @@ internal interface ITabSession
     /// <summary>The end of the caption that is never cut off in a narrow tab ("S2 D1"); may be empty.</summary>
     string CaptionDetail { get; }
     string Status { get; }
+    /// <summary>0-100 of the running rip, or null when it is not known.</summary>
+    double? Progress { get; }
+    /// <summary>The last run failed.</summary>
+    bool Failed { get; }
     /// <summary>The last run's log file, or the folder of logs after a queue run. Null before any run.</summary>
     string? LogLocation { get; }
     void StopRun();
@@ -20,6 +24,8 @@ internal interface ITabSession
     void ReloadConfig();
     event EventHandler? CaptionChanged;
     event EventHandler? RunningChanged;
+    /// <summary>The user wants to read this log file.</summary>
+    event EventHandler<string>? LogRequested;
     event EventHandler? AttentionNeeded;
     /// <summary>The disc is done with, though the tab still works on its files.</summary>
     event EventHandler? DriveFreed;
