@@ -35,7 +35,7 @@ Seen off-screen on the merged tree: the box for a finished and a failed rip, Hid
 **Merged late on 2026-12-27, missed by the last notes:** #279 (the mouse wheel no longer changes a choice; no extra tabs from repeated clicks), #280 (music CDs work without downloading ripaudio; buttons install cyanrip and FLAC), #281 (episode names from TVmaze).
 
 **Tests:** C# 469/469 on the tree with #282 (462/462 at #288), Test-SeriesRetroRename 186/186, Test-SeriesEpisodeRename 188/188. The other PowerShell test files were not run for #288.
-**User's copy:** the #288 build, opened 22:38, **without #282**. A build with #282 was made and offered; not installed at the time of writing. Earlier builds are in `%LOCALAPPDATA%\RipTools\app-previous` (`RipDiscGui-pr281.exe`, `-pr284` to `-pr287`).
+**User's copy:** the #282 build (main 5ce8a9e), opened 22:45 and responding. Earlier builds are in `%LOCALAPPDATA%\RipTools\app-previous` (`RipDiscGui-pr281.exe`, `-pr284` to `-pr288`; `-pr288` is the one before this).
 **Real rips:** Chappelle's Show (2003) Season 2, both discs, S02-E01 to E13 in `F:\Series\Chappelle's Show (2003)\Season 2\Disc1` and `Disc2`, names checked against pictures from the videos. One 5:18 clip is in `Season 0` as `-S02-D1-Extra01.mp4`, contents not checked. Empty leftover folders `C:\Video\Chappelle's Show\Season1\Disc2` and `Season2` are harmless.
 **Testing method that worked:** C# tests from copies of the test output in three parallel parts (SeriesRenamerTests, RipPipelineTests, the rest); window checks with a small program that opens the real forms at x=-6000 and measures the controls, so nothing shows on the desktop.
 
@@ -43,7 +43,7 @@ Seen off-screen on the merged tree: the box for a finished and a failed rip, Hid
 
 1. In the real window: Help, search "plex": the hint sits at the setting and scrolls with it. Also the Music tab's Cancel hint. Tick the open boxes on #285-#287.
 2. Rename a season while one of its discs is ripping (#288).
-3. Install a build with #282 (if the user has not already), then check: the taskbar button on the real taskbar, the box after a real DVD/Blu-ray rip and a real music CD, the Show log button.
+3. Check #282 in the installed build: the taskbar button on the real taskbar, the box after a real DVD/Blu-ray rip and a real music CD, the Show log button.
 4. Make a new beta release when the user wants one (it would carry #276-#288).
 5. Tidy, ask first: worktrees `ripdisc-temp-stall` and `ripdisc-cards` (`feature/app-tidy`, merged, remote gone) and the merged local branches; the empty Chappelle's Show folders in `C:\Video`.
 6. Carry forward the older NEXT SESSION lists; untracked `ripdisc-config.json.bak-20261029` is still undecided (do not commit, delete or move).
