@@ -299,6 +299,16 @@ internal sealed class ScrollArea : Panel
         Controls.Add(inside);
     }
 
+    /// <summary>
+    /// Scrolls to a control and shows what is around it. ScrollControlIntoView stops as soon as the
+    /// control touches the bottom edge, where it is easily missed.
+    /// </summary>
+    public void BringToMiddle(Control control)
+    {
+        var top = RectangleToClient(control.RectangleToScreen(control.ClientRectangle)).Top - AutoScrollPosition.Y;
+        AutoScrollPosition = new Point(0, Math.Max(0, top - (ClientSize.Height - control.Height) / 2));
+    }
+
     protected override void OnLayout(LayoutEventArgs e)
     {
         var width = Math.Max(1, Width - SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi));
