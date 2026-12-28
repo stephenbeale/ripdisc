@@ -609,6 +609,23 @@ try {
     $script:Asked = @()
     $x = Find-TvMazeShow -Title 'Whatever' -ImdbId 'tt0071075'
     Assert-Equal '/lookup/shows?imdb=tt0071075 7' "$($script:Asked -join ',') $($x.Show.Id)" "an IMDb id in the folder name finds the series"
+
+    Write-Host "`nA rip is still running:" -ForegroundColor Cyan
+    $busyShow = Join-Path $tempRoot 'Busy Show'
+    New-DiscFolder (Join-Path $busyShow 'Season 1\Disc1') @{ 'a_t00.mp4' = 50 }
+    New-DiscFolder (Join-Path $busyShow 'Season 1\Disc3') @{ 'c_t00.mp4' = 50 }
+    New-DiscFolder (Join-Path $busyShow 'Season 2\Disc1') @{ 'd_t00.mp4' = 50 }
+    $r = Invoke-SeriesRetroRename -Root $busyShow -NoTmdb -Apply -Yes -GetDuration $getDuration -UndoScriptSource $undoPath -Busy (Join-Path $busyShow 'season 1\disc2\')
+    Assert-Equal 'Season 1\Disc1\Busy Show-S01-E01.mp4,Season 1\Disc3\c_t00.mp4,Season 2\Disc1\Busy Show-S02-E01.mp4' (Get-RelNames $busyShow) "a disc whose folder is not there yet still holds back the later discs of its season only"
+    Assert-Equal 'After' (@($r.LeftOut).Why -join ',') "says why the later disc is left out"
+    $r = Invoke-SeriesRetroRename -Root (Join-Path $busyShow 'Season 1') -NoTmdb -GetDuration $getDuration -Busy (Join-Path $busyShow 'Season 2\Disc1')
+    Assert-Equal 0 @($r.LeftOut).Count "a rip in another season holds nothing back"
+
+    $flat = Join-Path $tempRoot 'Flat Show'
+    New-DiscFolder $flat @{ 'a.mp4' = 50 }
+    $r = Invoke-SeriesRetroRename -Root $flat -NoTmdb -Apply -Yes -GetDuration $getDuration -Busy (Join-Path $flat 'Season 1\Disc2')
+    Assert-Equal 'a.mp4' (Get-RelNames $flat) "loose files are not moved into a season a rip is filling"
+    Assert-Equal 'Ripping' (@($r.LeftOut).Why -join ',') "and it says so"
 }
 finally {
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

@@ -1714,7 +1714,7 @@ public class RipSessionControl : UserControl, ITabSession
         using var dialog = new RenameEpisodesDialog(new SeriesRenamer(_config), folder, AppSettings.Load(AppSettings.DefaultPath).AddEpisodeNames)
         {
             NamesChosen = on => AppSettings.Update(AppSettings.DefaultPath, s => s.AddEpisodeNames = on),
-            WhyNot = () => _claims.IsSavingInto(folder) ? "A rip is still saving into this folder. Rename when it has finished." : null
+            Busy = () => _claims.SavingInto(folder)
         };
         void CloseWithTab(object? s, EventArgs e) => dialog.Close();
         Disposed += CloseWithTab;
