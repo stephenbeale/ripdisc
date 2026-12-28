@@ -29,6 +29,7 @@ public class ToolProgressTests
         var tab = new object();
         claims.TryClaimRip(tab, "D:", "X", "tab 1", finalFolder: @"F:\Series\X\Season 3\Disc2");
         Assert.Equal(saving, claims.IsSavingInto(folder));
+        Assert.Equal(saving ? new[] { @"F:\Series\X\Season 3\Disc2" } : Array.Empty<string>(), claims.SavingInto(folder));
         claims.Release(tab);
         Assert.False(claims.IsSavingInto(folder));
     }

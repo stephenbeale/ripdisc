@@ -83,6 +83,10 @@
     JSON file of exact original file names and what each one is: {"title_t03.mp4": "Extra"}
     (Episode, Extra or Special). Same as the -Mark parameters without wildcards. Used by RipDiscGui.exe.
 
+.PARAMETER BusyJson
+    JSON file with a list of folders that running rips are saving into. They are left out, and so are
+    the later discs of the same season, whose numbers depend on them. Used by RipDiscGui.exe.
+
 .PARAMETER Yes
     With -Apply: accept each folder's table without asking.
 
@@ -123,7 +127,8 @@ param(
     [switch]$EpisodeNames,
     [int]$TvMazeId = 0,
     [string]$PlanJson = "",
-    [string]$MarksJson = ""
+    [string]$MarksJson = "",
+    [string]$BusyJson = ""
 )
 
 if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
@@ -162,9 +167,12 @@ if ($MarksJson) {
     }
 }
 
+$busy = @()
+if ($BusyJson) { $busy = @(Get-Content -LiteralPath $BusyJson -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ }) }
+
 $summary = Invoke-SeriesRetroRename -Root $Path -Title $Title -Season $Season -StartEpisode $StartEpisode `
     -Apply:$Apply -Yes:$Yes -NoTmdb:$NoTmdb -MarkKinds $markKinds -Renumber:$Renumber `
-    -EpisodeNames:$EpisodeNames -TvMazeId $TvMazeId `
+    -EpisodeNames:$EpisodeNames -TvMazeId $TvMazeId -Busy $busy `
     -HandBrakePath $script:Config_HandBrakePath `
     -UndoScriptSource (Join-Path $PSScriptRoot "undo-rename.ps1")
 if ($PlanJson) {
@@ -175,7 +183,8 @@ if ($PlanJson) {
         }
     })
     $report = [pscustomobject]@{ Folders = $summary.Units; Renamed = $summary.Renamed; Skipped = $summary.Skipped
-        Failed = @($summary.Results | Where-Object { $_.Result.Failed }).Count; Items = $items; Names = $summary.Names }
+        Failed = @($summary.Results | Where-Object { $_.Result.Failed }).Count; Items = $items; Names = $summary.Names
+        LeftOut = @($summary.LeftOut | Where-Object { $_ }) }
     [System.IO.File]::WriteAllText($PlanJson, (ConvertTo-Json -InputObject $report -Depth 6))
 }
 if ($Apply -and $summary.Units -gt 0) { Write-Host "Log: $script:LogFile" -ForegroundColor Gray }

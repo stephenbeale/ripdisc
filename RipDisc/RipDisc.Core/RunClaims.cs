@@ -81,11 +81,15 @@ public class RunClaims
     }
 
     /// <summary>Whether any job will save its finished files in this folder or below it.</summary>
-    public bool IsSavingInto(string folder)
+    public bool IsSavingInto(string folder) => SavingInto(folder).Count > 0;
+
+    /// <summary>The folders jobs will save their finished files in: this one or any below it.</summary>
+    public IReadOnlyList<string> SavingInto(string folder)
     {
         var below = folder.TrimEnd('\\') + "\\";
         lock (_lock)
-            return _claims.Values.Any(c => c.FinalFolder != null && (c.FinalFolder.TrimEnd('\\') + "\\").StartsWith(below, StringComparison.OrdinalIgnoreCase));
+            return _claims.Values.Where(c => c.FinalFolder != null && (c.FinalFolder.TrimEnd('\\') + "\\").StartsWith(below, StringComparison.OrdinalIgnoreCase))
+                .Select(c => c.FinalFolder!.TrimEnd('\\')).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     /// <summary>The user chose another folder for the finished files.</summary>

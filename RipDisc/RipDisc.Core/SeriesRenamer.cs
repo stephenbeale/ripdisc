@@ -13,7 +13,26 @@ public sealed record NamedShow(int Id, string Text);
 public sealed record EpisodeNameSource(NamedShow? Show, IReadOnlyList<NamedShow>? Choices, string? Message);
 
 /// <summary>What rename-series.ps1 would do, or did.</summary>
-public sealed record RenameReport(int Folders, int Renamed, int Skipped, int Failed, IReadOnlyList<RenameItem> Items, EpisodeNameSource? Names = null);
+public sealed record RenameReport(int Folders, int Renamed, int Skipped, int Failed, IReadOnlyList<RenameItem> Items, EpisodeNameSource? Names = null,
+    IReadOnlyList<LeftOutFolder>? LeftOut = null)
+{
+    /// <summary>Says which discs are left out because of a running rip, and what to do; empty when none are.</summary>
+    public string LeftOutText
+    {
+        get
+        {
+            string Discs(string why) => string.Join(", ", (LeftOut ?? Array.Empty<LeftOutFolder>()).Where(f => f.Why == why).Select(f => Path.GetFileName(f.Folder)));
+            var (ripping, after) = (Discs("Ripping"), Discs("After"));
+            var said = ripping.Length > 0 ? $"Left out while a rip is still saving there: {ripping}." : "";
+            if (after.Length > 0)
+                said += $" Left out because the episode numbers depend on a disc still being ripped: {after}. To name one now, pick its own folder and set the first episode number.";
+            return said.Trim();
+        }
+    }
+}
+
+/// <summary>A folder not renamed because of a running rip. Why: Ripping (it is saved there) or After (a later disc of that season).</summary>
+public sealed record LeftOutFolder(string Folder, string Why);
 
 /// <summary>
 /// Names a series' episodes with the real rename-series.ps1 (carried inside this assembly), so
@@ -45,10 +64,11 @@ public sealed class SeriesRenamer
     /// <param name="kinds">Files the user marked: original name to Episode, Extra or Special.</param>
     /// <param name="episodeNames">Put the episodes' own names, looked up at TVmaze, in the file names.</param>
     /// <param name="showId">The TVmaze series to take them from, or 0 to find it by title.</param>
+    /// <param name="busy">Folders running rips are saving into: left out, with the later discs of that season.</param>
     /// <exception cref="InvalidOperationException">The script failed; the message says why.</exception>
     public async Task<RenameReport> RunAsync(string folder, bool apply, int startEpisode = 0,
         IReadOnlyDictionary<string, string>? kinds = null, CancellationToken token = default,
-        bool episodeNames = false, int showId = 0)
+        bool episodeNames = false, int showId = 0, IReadOnlyCollection<string>? busy = null)
     {
         if (!Directory.Exists(folder))
             throw new InvalidOperationException($"Folder not found: {folder}");
@@ -88,6 +108,13 @@ public sealed class SeriesRenamer
                 await File.WriteAllTextAsync(marks, JsonSerializer.Serialize(kinds), token);
                 start.ArgumentList.Add("-MarksJson");
                 start.ArgumentList.Add(marks);
+            }
+            if (busy is { Count: > 0 })
+            {
+                var list = Path.Combine(exchange, "busy.json");
+                await File.WriteAllTextAsync(list, JsonSerializer.Serialize(busy), token);
+                start.ArgumentList.Add("-BusyJson");
+                start.ArgumentList.Add(list);
             }
             if (apply)
             {

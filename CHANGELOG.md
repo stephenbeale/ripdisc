@@ -17,6 +17,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Changed
 - "Show tool output" is now "Show all details".
 - "Rename episodes..." also works in a tab that is ripping.
+- A season can be renamed while one of its discs is ripping. That disc is left out, and so are the later discs of the season, whose episode numbers depend on it; the window says which. Before, the whole season was refused.
 - Help brings the setting it points to into the middle of the panel; it used to stop at the bottom edge, half hidden above Start rip. Its hint now sits at the setting and moves with it when you scroll.
 
 ## Unreleased - Episodes' Own Names
