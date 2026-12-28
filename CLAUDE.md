@@ -19,9 +19,9 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
-### 2026-12-28 - Temporary folder, repeated titles, Help, rename beside a rip (#283-#288 MERGED, main = 13c899f)
+### 2026-12-28 - Temporary folder, repeated titles, Help, rename beside a rip (#282-#288 MERGED, main = 5ce8a9e)
 
-**Not in any release** (latest is pre-release `v1.1.0-beta.3`); the same is true of #276-#281.
+**Not in any release** (latest is pre-release `v1.1.0-beta.3`); the same is true of #276-#282.
 **#283 (e01cf69):** choice of folder for the temporary MKV files; warning when MakeMKV stalls (5 minutes) or has saved nothing after 15; titles a disc lists twice and a series' "play all" are encoded once; "Show tool output" is now "Show all details".
 **#284 (c994f21):** those titles are not copied from the disc either (`DiscTitles.cs`), only when it saves time and no other MakeMKV rip runs. **Confirmed on a real disc** (Chappelle's Show S2 Disc 2, D:): a duplicate (1.06 GB) and the all-in-one (6.21 GB) left out, six titles copied one by one, 19:28-20:42, no errors.
 **#285 (7c91d8d):** Help with search (top right or F1; `HelpTopics.cs`, `HelpWindow.cs`); after "Rename episodes..." it offers to open the files; Rename also works in a ripping tab.
@@ -29,21 +29,23 @@ behind a feature or fix; only the current notes are kept here.
 **#287 (35fd256):** the hint is part of the panel (`Ui/HintBubble.cs`), not a tooltip balloon: shown after the scroll and moving with it. 60 cases measured off-screen. Not yet confirmed by the user; the Music tab's hint not seen.
 **#288 (13c899f):** renaming a season leaves out only the disc being ripped and the later discs of that season, whose numbers depend on it (`RunClaims.SavingInto`, `rename-series.ps1 -BusyJson`, `Split-SeriesUnitsByBusy`). Not tried beside a real rip.
 
+**#282 (5ce8a9e)**, merged last, after bringing main into it (conflicts only in CHANGELOG.md and neighbouring lines of `RipSessionControl.cs`): a box when a rip ends (files, size, time, or why it failed; Open folder / Show log / Hide), also for music CDs and queue runs (`FinishedCard.cs`, `RipSummary.cs`); progress of all running rips on the taskbar button, red after a failure (`Ui/TaskbarProgress.cs`, `TaskbarState.cs`); "Open logs" under Start rip removed ("Logs" at the top is the one place).
+Seen off-screen on the merged tree: the box for a finished and a failed rip, Hide, a small window; Help's hints still in place (60 cases). **Not seen:** the taskbar button on a real taskbar, the box after a real DVD/Blu-ray rip or a real music CD, the Show log button.
+
 **Merged late on 2026-12-27, missed by the last notes:** #279 (the mouse wheel no longer changes a choice; no extra tabs from repeated clicks), #280 (music CDs work without downloading ripaudio; buttons install cyanrip and FLAC), #281 (episode names from TVmaze).
 
-**Tests:** C# 462/462, Test-SeriesRetroRename 186/186, Test-SeriesEpisodeRename 188/188. The other PowerShell test files were not run for #288.
-**User's copy:** the #288 build, opened 22:38. Earlier builds are in `%LOCALAPPDATA%\RipTools\app-previous` (`RipDiscGui-pr281.exe`, `-pr284` to `-pr287`).
+**Tests:** C# 469/469 on the tree with #282 (462/462 at #288), Test-SeriesRetroRename 186/186, Test-SeriesEpisodeRename 188/188. The other PowerShell test files were not run for #288.
+**User's copy:** the #288 build, opened 22:38, **without #282**. A build with #282 was made and offered; not installed at the time of writing. Earlier builds are in `%LOCALAPPDATA%\RipTools\app-previous` (`RipDiscGui-pr281.exe`, `-pr284` to `-pr287`).
 **Real rips:** Chappelle's Show (2003) Season 2, both discs, S02-E01 to E13 in `F:\Series\Chappelle's Show (2003)\Season 2\Disc1` and `Disc2`, names checked against pictures from the videos. One 5:18 clip is in `Season 0` as `-S02-D1-Extra01.mp4`, contents not checked. Empty leftover folders `C:\Video\Chappelle's Show\Season1\Disc2` and `Season2` are harmless.
 **Testing method that worked:** C# tests from copies of the test output in three parallel parts (SeriesRenamerTests, RipPipelineTests, the rest); window checks with a small program that opens the real forms at x=-6000 and measures the controls, so nothing shows on the desktop.
-**Open:** PR #282 (`feature/app-tidy`, another session, worktree `ripdisc-cards`).
 
 ### 2026-12-28 - NEXT SESSION items
 
 1. In the real window: Help, search "plex": the hint sits at the setting and scrolls with it. Also the Music tab's Cancel hint. Tick the open boxes on #285-#287.
 2. Rename a season while one of its discs is ripping (#288).
-3. PR #282: check it against the new main, then merge or close.
-4. Make a new beta release when the user wants one (it would carry #276-#281 and #283-#288).
-5. Tidy, ask first: worktree `ripdisc-temp-stall` and its merged local branches; the empty Chappelle's Show folders in `C:\Video`.
+3. Install a build with #282 (if the user has not already), then check: the taskbar button on the real taskbar, the box after a real DVD/Blu-ray rip and a real music CD, the Show log button.
+4. Make a new beta release when the user wants one (it would carry #276-#288).
+5. Tidy, ask first: worktrees `ripdisc-temp-stall` and `ripdisc-cards` (`feature/app-tidy`, merged, remote gone) and the merged local branches; the empty Chappelle's Show folders in `C:\Video`.
 6. Carry forward the older NEXT SESSION lists; untracked `ripdisc-config.json.bak-20261029` is still undecided (do not commit, delete or move).
 
 ### 2026-12-27 (late evening) - Boxes that close, dark mode, sizes per quality (#276, #277, #278)
