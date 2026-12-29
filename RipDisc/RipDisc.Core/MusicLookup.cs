@@ -13,6 +13,9 @@ public sealed record MusicMatch(string Title, string Artist, string Year, int Di
     public string LastTrack { get; init; } = "";
     /// <summary>The CD's own ID is listed for this album. False: only its track lengths look alike.</summary>
     public bool Exact { get; init; }
+    /// <summary>MusicBrainz's ID of the album, and the names of all tracks of the CD in the drive.</summary>
+    public string ReleaseId { get; init; } = "";
+    public IReadOnlyList<string> TrackNames { get; init; } = Array.Empty<string>();
 
     /// <summary>What a CD holds, for the Music tab: "47 tracks, 1:02:10. Complete French, disc 2 of 2", then its first and last track.</summary>
     /// <param name="match">Null: not known by name.</param>
@@ -125,7 +128,7 @@ public class MusicLookup
         try
         {
             using var doc = JsonDocument.Parse(json);
-            return read(doc.RootElement).Where(m => m.Title.Length > 0).DistinctBy(m => m with { Year = "" }).ToList();
+            return read(doc.RootElement).Where(m => m.Title.Length > 0).DistinctBy(m => m with { Year = "", ReleaseId = "", TrackNames = Array.Empty<string>() }).ToList();
         }
         catch (JsonException) { return Array.Empty<MusicMatch>(); }
     }
@@ -152,7 +155,7 @@ public class MusicLookup
                 }
             }
             yield return new MusicMatch(Text(release, "title"), artist, Year(Text(release, "date")), disc, media.Count, media.Sum(m => Number(m, "track-count")), "MusicBrainz")
-                { FirstTrack = names.FirstOrDefault() ?? "", LastTrack = names.LastOrDefault() ?? "", Exact = exact };
+                { FirstTrack = names.FirstOrDefault() ?? "", LastTrack = names.LastOrDefault() ?? "", Exact = exact, ReleaseId = Text(release, "id"), TrackNames = names };
         }
     }
 

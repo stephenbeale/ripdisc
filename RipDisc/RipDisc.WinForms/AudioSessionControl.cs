@@ -36,6 +36,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     // What is on the CD, from its list of tracks and MusicBrainz
     private readonly Label _contents = new() { AutoSize = true, UseMnemonic = false, Font = Theme.Small, ForeColor = Theme.Muted, Margin = new Padding(0, 2, 0, 4), AccessibleName = "On the CD" };
     private int _contentsAsked;
+    private (string Drive, string DiscId)? _cd; // the CD last looked at
     // What the app filled in from the CD; anything else in the boxes was typed and stays
     private MusicGuess? _guess;
     private string? _guessedDisc;
@@ -562,6 +563,8 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             }
         }
 
+        if (!options.Queue)
+            options = options with { DiscInfo = DiscInfoFor(options.Drive) };
         var args = RipAudioLauncher.BuildUnattendedArguments(_script, options);
         var oem = Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
         var psi = new ProcessStartInfo("powershell.exe", args)
@@ -746,9 +749,12 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             return; // a running rip keeps what it said
         var asked = ++_contentsAsked;
         bool Stale() => IsDisposed || IsRunning || asked != _contentsAsked;
+        _cd = null;
+        var from = _drive.SelectedItem as string ?? "";
         var (toc, problem) = await ReadDiscAsync();
         if (Stale())
             return;
+        _cd = toc == null ? null : (from, toc.DiscId);
         if (toc == null)
         {
             _contents.Text = problem; // the names stay: the CD may just have been ripped and ejected
@@ -773,7 +779,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
                 return;
             }
         }
-        var match = found.FirstOrDefault(m => m.Title.Equals(_album.Text.Trim(), StringComparison.OrdinalIgnoreCase)) ?? found.FirstOrDefault();
+        var match = BestMatch(found);
         _contents.Text = MusicMatch.Contents(toc.Tracks, length, match) + (match == null ? ". Its names are not known at MusicBrainz." : "");
         // Once for each CD: a box the user empties stays empty
         if (toc.DiscId != _guessedDisc && !_queue.Checked)
@@ -782,6 +788,12 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             FillGuess(MusicGuess.From(found));
         }
     }
+    private MusicMatch? BestMatch(IReadOnlyList<MusicMatch> found) =>
+        found.FirstOrDefault(m => m.Title.Equals(_album.Text.Trim(), StringComparison.OrdinalIgnoreCase)) ?? found.FirstOrDefault();
+
+    private string DiscInfoFor(string drive) => _cd is { } cd && cd.Drive == drive
+        ? DiscInfoFile.Write(DiscInfoFile.DefaultFolder, drive, cd.DiscId, KnownDiscs.TryGetValue(cd.DiscId, out var found) ? BestMatch(found) : null) ?? "" : "";
+
     private bool IsGuess => _album.Text == (_guess?.Title ?? "") && _artist.Text == (_guess?.Artist ?? "");
 
     // Null empties what the last CD filled in
