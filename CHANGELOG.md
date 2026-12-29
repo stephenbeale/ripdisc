@@ -17,6 +17,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - A disc that was only partly ripped is carried on with, instead of refused.
 
 ### Changed
+- The Music tab's boxes (Music CD, Save to, Reading) close to one line that says what is in them, like the other tabs' boxes, and stay that way.
 - "Safe to close": the buttons are in the order Yes, No, Show log.
 
 ## Unreleased - Windows App: When a Rip Ends

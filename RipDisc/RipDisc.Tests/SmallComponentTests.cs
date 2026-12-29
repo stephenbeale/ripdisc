@@ -457,7 +457,7 @@ public class RipAudioArgumentsTests
             Quality = 320, DiscNum = 2, ParanoiaLevel = 1, Retries = 20, RequireMusicBrainz = true, CheckEbayPrice = true, CoverArt = false
         });
         foreach (var part in new[] { "-Drive G", "-OutputDrive F", "-album \"Brothers in Arms\"", "-artist \"Dire 'Straits'\"", "-format \"flac,mp3\"",
-                     "-Quality 320", "-DiscNum 2", "-ParanoiaLevel 1", "-Retries 20", "-RequireMusicBrainz", "-CheckEbayPrice", "-NoCoverArt", "-Unattended" })
+                     "-Quality 320", "-Disc 2", "-ParanoiaLevel 1", "-Retries 20", "-RequireMusicBrainz", "-CheckEbayPrice", "-NoCoverArt", "-Unattended" })
             Assert.Contains(part, args);
     }
 
