@@ -23,6 +23,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - Music tab: "Default" beside the format makes it, with its bitrate, the one new tabs start with. Music and audiobooks each have their own.
 - "DVD / Blu-ray | Music CD" at the top of every tab's options switches the tab between the two; what was typed is kept for switching back. While the tab rips, it opens a new tab. Until now a Music tab needed a right-click on a tab.
 - Music CDs: a drive that is stuck no longer holds the rip up. It says so every 2 minutes, gives up after 8 (was 40) or when two tracks in a row hang or the disc is taken out, says what to try, and leaves no empty files that block the next try. Damaged tracks get `_DATA_ERROR` in their name on short CDs and audiobooks too (ripaudio #201).
+- Switching between DVD and Music CD, and between tabs, no longer freezes the window for up to a second.
 - Eject button beside the disc drive, for DVDs and music CDs. A drive that is ripping, in any tab or window, stays shut.
 - Music tab: before ripping, it says what is on the CD: how many tracks, how long, which album and disc it is, and the names of its first and last track.
 - "Safe to close": the buttons are in the order Yes, No, Show log.

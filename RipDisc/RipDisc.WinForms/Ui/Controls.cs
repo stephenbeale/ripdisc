@@ -22,6 +22,7 @@ internal sealed class Card : TableLayoutPanel
             ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Theme.Card,
             Margin = Padding.Empty, Anchor = AnchorStyles.Left | AnchorStyles.Right
         };
+        LayoutOnce.HoldBack(body);
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         Add(body);
         _body = body;
@@ -50,6 +51,7 @@ internal sealed class Card : TableLayoutPanel
 
     public Card(string? heading = null)
     {
+        LayoutOnce.HoldBack(this);
         SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
         ColumnCount = 1;
         ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -190,6 +192,7 @@ internal sealed class Row : TableLayoutPanel
 {
     public Row(params (Control Control, bool Stretch)[] cells)
     {
+        LayoutOnce.HoldBack(this);
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         BackColor = Color.Transparent;

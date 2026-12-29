@@ -106,7 +106,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         Font = Theme.Body;
         BackColor = Theme.Window;
         Dock = DockStyle.Fill;
-        BuildLayout();
+        var held = LayoutOnce.Build(this, BuildLayout);
 
         foreach (var (label, _) in Formats)
             _format.Items.Add(label);
@@ -180,6 +180,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             AppendLog($"ripaudio: {_script}", MessageKind.Detail);
         _setup.Look();
         AppendLog("Rips with no questions: best MusicBrainz match; stops (never overwrites) if the album folder already exists; skips unreadable parts. Fill in the title, or press Look up..., to name it yourself.", MessageKind.Detail);
+        LayoutOnce.Release(held);
         ResumeLayout(false);
         PerformLayout();
     }
@@ -279,6 +280,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         }
 
         var form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Window };
+        LayoutOnce.HoldBack(form);
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         foreach (var card in new[] { disc, output, reading })
         {
@@ -310,6 +312,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             tick.CheckedChanged += Refresh;
 
         var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0, 0, 12, 0), BackColor = Theme.Window };
+        LayoutOnce.HoldBack(left);
         left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -324,11 +327,13 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         left.Controls.Add(_processQueue);
 
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(12, 12, 12, 6), BackColor = Theme.Window };
+        LayoutOnce.HoldBack(body);
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 440));
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         body.Controls.Add(left, 0, 0);
         var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty, BackColor = Theme.Window };
+        LayoutOnce.HoldBack(right);
         right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         right.RowStyles.Add(new RowStyle(SizeType.AutoSize));

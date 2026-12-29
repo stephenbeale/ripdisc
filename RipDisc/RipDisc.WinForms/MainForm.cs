@@ -92,7 +92,7 @@ public class MainForm : ThemedForm
     {
         if (tab != null)
         {
-            tab.Content.Visible = true;
+            LayoutOnce.Show(tab.Content);
             tab.Content.BringToFront();
         }
         foreach (var other in _tabs.Tabs.Where(t => t != tab))

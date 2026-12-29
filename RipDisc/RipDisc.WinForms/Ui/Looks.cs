@@ -289,6 +289,7 @@ internal sealed class ScrollArea : Panel
 
     public ScrollArea(Control inside)
     {
+        LayoutOnce.HoldBack(this);
         _inside = inside;
         inside.Dock = DockStyle.None;
         inside.Location = Point.Empty;
