@@ -107,6 +107,7 @@ public class RipSessionControl : UserControl, ITabSession
     private bool _queueRun;
 
     /// <summary>Raised when the tab's caption should change (title typed, progress, rip started or finished).</summary>
+    public event EventHandler? OtherKindWanted;
     public event EventHandler? CaptionChanged;
     /// <summary>Raised when a rip or queue run starts or ends.</summary>
     public event EventHandler? RunningChanged;
@@ -411,11 +412,15 @@ public class RipSessionControl : UserControl, ITabSession
             more.Controls.Add(button);
         }
 
-        var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, 12, 0), BackColor = Theme.Window };
+        var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0, 0, 12, 0), BackColor = Theme.Window };
         left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var kinds = new KindSwitch(music: false);
+        kinds.OtherWanted += (_, _) => OtherKindWanted?.Invoke(this, EventArgs.Empty);
+        left.Controls.Add(kinds);
         left.Controls.Add(scroll);
         left.Controls.Add(actions);
         left.Controls.Add(more);
@@ -2130,9 +2135,19 @@ public class RipSessionControl : UserControl, ITabSession
     /// <summary>Raised when the user wants a Music tab for a music CD this tab found.</summary>
     internal event EventHandler<MusicTabRequest>? MusicTabRequested;
 
+    private List<string> MusicDrives() => _drive.Items.Cast<DriveItem>().Where(d => d.Kind == DiscKind.AudioCd && !d.Busy).Select(d => d.Letter).ToList();
+
+    /// <summary>What a Music tab in this one's place starts with: a drive with a music CD, if there is one.</summary>
+    internal MusicTabRequest MusicRequest()
+    {
+        var drives = MusicDrives();
+        var picked = (_drive.SelectedItem as DriveItem)?.Letter;
+        return new MusicTabRequest(picked != null && drives.Contains(picked) ? picked : drives.FirstOrDefault() ?? "", drives, null, false);
+    }
+
     private void OfferRipAudio(DriveItem item)
     {
-        var musicDrives = _drive.Items.Cast<DriveItem>().Where(d => d.Kind == DiscKind.AudioCd && !d.Busy).Select(d => d.Letter).ToList();
+        var musicDrives = MusicDrives();
         var output = (_outputDrive.SelectedItem as DriveItem)?.Letter;
         var others = musicDrives.Where(d => d != item.Letter).ToList();
         var also = others.Count > 0 ? $" There is also a music CD in {string.Join(", ", others)}." : "";

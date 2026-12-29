@@ -22,6 +22,8 @@ internal interface ITabSession
     void DiscInserted(IReadOnlyCollection<string> drives, bool inFront);
     /// <summary>The settings were changed; a running rip keeps the ones it started with.</summary>
     void ReloadConfig();
+    /// <summary>The switch at the top: the user wants this tab to rip the other kind of disc.</summary>
+    event EventHandler? OtherKindWanted;
     event EventHandler? CaptionChanged;
     event EventHandler? RunningChanged;
     /// <summary>The user wants to read this log file.</summary>

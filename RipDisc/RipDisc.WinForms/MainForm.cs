@@ -173,14 +173,7 @@ public class MainForm : ThemedForm
     }
 
     /// <summary>Adds a tab with a fresh rip form and shows it. There is no limit on the number of tabs.</summary>
-    private void AddTab()
-    {
-        var number = _nextTabNumber++;
-        var session = new RipSessionControl(_claims) { TabName = $"tab {number}" };
-        var page = AddPage(session, session);
-        session.SettingsRequested += (_, _) => BeginInvoke(OpenSettings);
-        session.MusicTabRequested += (_, request) => BeginInvoke(() => AddMusicTab(request, page));
-    }
+    private void AddTab() => AddPage(number => NewRipForm(number));
 
     /// <summary>
     /// A Music tab for a music CD, next to the tab that found it. When asked, the tab that found
@@ -188,29 +181,78 @@ public class MainForm : ThemedForm
     /// </summary>
     private void AddMusicTab(MusicTabRequest request, SessionTab? from)
     {
-        var number = _nextTabNumber++;
-        var drive = request.Drive.Length > 0 ? request.Drive : null;
-        var session = new AudioSessionControl(_claims, request.MusicDrives, drive, request.OutputDrive) { TabName = $"Music tab {number}" };
-        AddPage(session, session);
+        AddPage(number => NewMusicForm(number, request));
         if (request.CloseRequestingTab && from is { Session.IsRunning: false })
             RemoveTab(from);
     }
 
-    private SessionTab AddPage(ITabSession session, Control control)
+    private RipSessionControl NewRipForm(int number) => new(_claims) { TabName = $"tab {number}" };
+
+    private AudioSessionControl NewMusicForm(int number, MusicTabRequest request) =>
+        new(_claims, request.MusicDrives, request.Drive.Length > 0 ? request.Drive : null, request.OutputDrive) { TabName = $"Music tab {number}" };
+
+    private void AddPage(Func<int, ITabSession> make)
     {
-        var page = new SessionTab { Session = session, Content = control };
-        control.Visible = false;
-        _content.Controls.Add(control);
+        var number = _nextTabNumber++;
+        var page = new SessionTab { Number = number, Session = make(number) };
+        Connect(page);
+        _tabs.Add(page);
+        UpdateWindow();
+    }
+
+    // A form just made for a tab
+    private void Connect(SessionTab page)
+    {
+        var session = page.Session;
+        page.Content.Visible = false;
+        _content.Controls.Add(page.Content);
 
         session.CaptionChanged += (_, _) => UpdateWindow();
         session.LogRequested += (_, log) => OpenLogs(log);
         session.RunningChanged += (_, _) => { NoteFailure(session); OtherTabsRefreshDrives(session); UpdateWindow(); CloseIfFinished(); };
         session.DriveFreed += (_, _) => OtherTabsRefreshDrives(session);
         session.AttentionNeeded += (_, _) => { _tabs.Selected = page; Activate(); };
+        session.OtherKindWanted += (_, _) => BeginInvoke(() => SwitchKind(page));
+        if (session is RipSessionControl rip)
+        {
+            rip.SettingsRequested += (_, _) => BeginInvoke(OpenSettings);
+            rip.MusicTabRequested += (_, request) => BeginInvoke(() => AddMusicTab(request, page));
+        }
+    }
 
-        _tabs.Add(page);
-        UpdateWindow();
-        return page;
+    /// <summary>
+    /// DVD / Blu-ray or Music CD, in the same tab. What was typed is kept for switching back.
+    /// A tab with a rip running stays as it is: the other kind gets a new tab.
+    /// </summary>
+    private void SwitchKind(SessionTab page)
+    {
+        if (!_tabs.Tabs.Contains(page))
+            return;
+        var old = page.Session;
+        if (old.IsRunning)
+        {
+            if (old is RipSessionControl busy)
+                AddMusicTab(busy.MusicRequest(), null);
+            else
+                AddTab();
+            return;
+        }
+        if (page.Spare is { } spare)
+        {
+            page.Session = spare;
+            // It heard nothing while it was away
+            spare.ReloadConfig();
+            _ = spare.RefreshOpticalDrivesAsync();
+        }
+        else
+        {
+            page.Session = old is RipSessionControl rip ? NewMusicForm(page.Number, rip.MusicRequest()) : NewRipForm(page.Number);
+            Connect(page);
+        }
+        page.Spare = old;
+        ShowTab(_tabs.Selected);
+        ((Control)old).Visible = false;
+        page.Session.StartButton.Focus();
     }
 
     /// <summary>Closes a tab; a tab with a rip running asks first, then stops the rip and closes when it has.</summary>
@@ -277,8 +319,11 @@ public class MainForm : ThemedForm
         if (!_tabs.Tabs.Contains(page))
             return;
         _tabs.Remove(page);
-        _content.Controls.Remove(page.Content);
-        page.Content.Dispose();
+        foreach (var form in new[] { page.Content, page.Spare as Control }.OfType<Control>())
+        {
+            _content.Controls.Remove(form);
+            form.Dispose();
+        }
         if (!Sessions.Any())
             AddTab();
         UpdateWindow();

@@ -36,6 +36,11 @@ public class AppSettings
     public string? MusicOutput { get; set; }
     public string? AudiobookOutput { get; set; }
 
+    /// <summary>The format new Music tabs start with, and audiobooks: "mp3" or "mp3@192" (see
+    /// <see cref="RipAudioOptions.FormatKey"/>). Null: the app's own choice.</summary>
+    public string? MusicFormat { get; set; }
+    public string? AudiobookFormat { get; set; }
+
     public bool QueueEncode { get; set; }
 
     /// <summary>An <see cref="EncodeQuality"/> key, or null for Standard.</summary>
