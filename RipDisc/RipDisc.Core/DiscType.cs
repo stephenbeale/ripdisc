@@ -128,7 +128,7 @@ public static class RipAudioLauncher
         try
         {
             var script = File.ReadAllText(scriptPath);
-            return new[] { "[switch]$Unattended", "[switch]$Audiobook", "[string]$OutputFolder", "$script:SetDisc" }.All(p => script.Contains(p, StringComparison.OrdinalIgnoreCase));
+            return new[] { "[switch]$Unattended", "[switch]$Audiobook", "[string]$OutputFolder", "$script:SetDisc", "[string]$DiscInfo" }.All(p => script.Contains(p, StringComparison.OrdinalIgnoreCase));
         }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
@@ -173,6 +173,8 @@ public static class RipAudioLauncher
             args.Add("-NoCoverArt");
         if (o.Queue)
             args.Add("-Queue");
+        else if (!string.IsNullOrWhiteSpace(o.DiscInfo))
+            args.Add($"-DiscInfo \"{o.DiscInfo}\"");
         args.Add("-Unattended");
         return string.Join(" ", args);
     }

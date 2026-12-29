@@ -6,6 +6,8 @@ public sealed record RipAudioOptions
     public string Drive { get; init; } = "";
     public string? OutputDrive { get; init; }
     public string Album { get; init; } = "";
+    /// <summary>What is known of the CD in the drive (see DiscInfoFile).</summary>
+    public string DiscInfo { get; init; } = "";
     public string Artist { get; init; } = "";
     /// <summary>flac, mp3, opus, aac, alac, wav, or a comma list such as "flac,mp3".</summary>
     public string Format { get; init; } = "flac";

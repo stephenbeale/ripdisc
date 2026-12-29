@@ -53,7 +53,7 @@ public sealed class MusicToolsTests : IDisposable
     {
         var own = Put("ripaudio", "rip-audio.ps1");
         Assert.NotEqual(own, RipAudioLauncher.ScriptToRun(own, _root, null, Path.Combine(_root, "packed")));
-        File.WriteAllText(own, "param([switch]$Unattended, [switch]$Audiobook, [string]$OutputFolder) $script:SetDisc = 0");
+        File.WriteAllText(own, "param([switch]$Unattended, [switch]$Audiobook, [string]$OutputFolder, [string]$DiscInfo) $script:SetDisc = 0");
         Assert.Equal(own, RipAudioLauncher.ScriptToRun(own, _root, null, Path.Combine(_root, "packed")));
     }
 }

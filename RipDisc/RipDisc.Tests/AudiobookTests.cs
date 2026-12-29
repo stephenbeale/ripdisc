@@ -97,6 +97,37 @@ public sealed class AudiobookTests : IDisposable
     }
 }
 
+public class DiscInfoFileTests : IDisposable
+{
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "discinfo-" + Guid.NewGuid().ToString("N"));
+    public void Dispose() { if (Directory.Exists(_folder)) Directory.Delete(_folder, true); }
+
+    [Fact]
+    public void Write_NamesOnlyWhenTheCdItselfIsKnown()
+    {
+        var match = new MusicMatch("Best", "The \"Doors\"", "", 1, 1, 2, "MusicBrainz") { Exact = true, ReleaseId = "r1", TrackNames = new[] { "Caf\u00e9", "Two" } };
+        var path = DiscInfoFile.Write(_folder, "d:", "ID1-", match)!;
+        Assert.Equal("D.json", Path.GetFileName(path));
+        using (var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path)))
+        {
+            string? Get(string name) => doc.RootElement.GetProperty(name).GetString();
+            Assert.Equal(("ID1-", "r1", "The \"Doors\"", "Best"), (Get("discId"), Get("releaseId"), Get("artist"), Get("album")));
+            Assert.Equal(new[] { "Caf\u00e9", "Two" }, doc.RootElement.GetProperty("tracks").EnumerateArray().Select(t => t.GetString()));
+        }
+        using var alike = System.Text.Json.JsonDocument.Parse(File.ReadAllText(DiscInfoFile.Write(_folder, "D:", "ID2-", match with { Exact = false })!));
+        Assert.Equal("ID2-", alike.RootElement.GetProperty("discId").GetString());
+        Assert.Equal(0, alike.RootElement.GetProperty("tracks").GetArrayLength());
+    }
+
+    [Fact]
+    public void Arguments_PassTheFileOnButNotForTheQueue()
+    {
+        var o = new RipAudioOptions { Drive = "D:", Album = "A", DiscInfo = @"C:\a b\D.json" };
+        Assert.Contains(@"-DiscInfo ""C:\a b\D.json"" -Unattended", RipAudioLauncher.BuildUnattendedArguments("x.ps1", o));
+        Assert.DoesNotContain("-DiscInfo", RipAudioLauncher.BuildUnattendedArguments("x.ps1", new RipAudioOptions { Album = "A", Queue = true, DiscInfo = "x" }));
+    }
+}
+
 public class MusicGuessTests
 {
     private static MusicMatch M(string title, int disc = 1, int discs = 1, bool exact = true, string artist = "The Doors") => new(title, artist, "2000", disc, discs, 17, "MusicBrainz") { Exact = exact };
@@ -159,7 +190,7 @@ public class MusicLookupTests
         string? asked = null;
         var search = await new MusicLookup((url, _) => { asked = url; return Task.FromResult<string?>(Set.Replace("@ID", Disc.DiscId)); }, TimeSpan.Zero).ByDiscAsync(Disc);
         Assert.Contains($"/discid/{Disc.DiscId}?toc=1+3+45150+150+15150+30150", asked);
-        Assert.Equal(new MusicMatch("Complete French", "Teach & Yourself", "2010", 2, 2, 43, "MusicBrainz") { Exact = true }, search.Found[0]);
+        Assert.Equal(new MusicMatch("Complete French", "Teach & Yourself", "2010", 2, 2, 43, "MusicBrainz") { Exact = true }, search.Found[0] with { TrackNames = Array.Empty<string>() });
         Assert.Equal(("By length", 2), (search.Found[1].Title, search.Found[1].Disc));
         Assert.Equal(2, search.Found.Count);
         Assert.Equal("Complete French - Teach & Yourself (2010), disc 2 of 2, 43 tracks  [MusicBrainz]", search.Found[0].ToString());
