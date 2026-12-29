@@ -97,6 +97,44 @@ public sealed class AudiobookTests : IDisposable
     }
 }
 
+public class MusicGuessTests
+{
+    private static MusicMatch M(string title, int disc = 1, int discs = 1, bool exact = true, string artist = "The Doors") => new(title, artist, "2000", disc, discs, 17, "MusicBrainz") { Exact = exact };
+
+    [Theory]
+    [InlineData("The Best of The Doors", "The Best of The Doors")]
+    [InlineData("Mellon Collie (disc 2: Twilight to Starlight)", "Mellon Collie")]
+    [InlineData("The Wall [Disc 1] (2011 Remaster)", "The Wall")]
+    [InlineData("Rumours (Deluxe Edition)", "Rumours")]
+    [InlineData("Pure Guitar Moods, CD 3", "Pure Guitar Moods")]
+    [InlineData("J to tha L\u2010O!: The Remixes", "J to tha L-O!: The Remixes")]
+    [InlineData("God\u2019s Great Banana Skin", "God's Great Banana Skin")]
+    [InlineData("1 (Remastered)", "1")]
+    [InlineData("(What's the Story) Morning Glory?", "(What's the Story) Morning Glory?")]
+    [InlineData("(Special Edition)", "(Special Edition)")]
+    [InlineData("Compact Disc 2", "Compact Disc 2")]
+    public void CleanTitle_DropsDiscAndEdition(string title, string expected) => Assert.Equal(expected, MusicGuess.CleanTitle(title));
+
+    [Fact]
+    public void From_ABonusDiscEditionDoesNotMakeItASet() =>
+        Assert.Equal(new MusicGuess("The Best of The Doors", "The Doors", 0, 0), MusicGuess.From(new[] { M("The Best of The Doors"), M("The Best of The Doors", 1, 2) }));
+
+    [Fact]
+    public void From_ASetGivesItsDiscNumber()
+    {
+        Assert.Equal(new MusicGuess("Complete French", "", 2, 8), MusicGuess.From(new[] { M("Complete French (disc 2)", 2, 8, artist: "[unknown]") }));
+        Assert.Equal(new MusicGuess("Set", "The Doors", 2, 0), MusicGuess.From(new[] { M("Set", 2, 2), M("Set", 2, 3) }));
+    }
+
+    [Fact]
+    public void From_TrackLengthsAlone_AreNoGuess()
+    {
+        Assert.Null(MusicGuess.From(new[] { M("One", exact: false) }));
+        Assert.Equal("Two", MusicGuess.From(new[] { M("One", exact: false), M("Two") })!.Title);
+        Assert.Null(MusicGuess.From(Array.Empty<MusicMatch>()));
+    }
+}
+
 public class MusicLookupTests
 {
     private const string Set = """
@@ -121,7 +159,7 @@ public class MusicLookupTests
         string? asked = null;
         var search = await new MusicLookup((url, _) => { asked = url; return Task.FromResult<string?>(Set.Replace("@ID", Disc.DiscId)); }, TimeSpan.Zero).ByDiscAsync(Disc);
         Assert.Contains($"/discid/{Disc.DiscId}?toc=1+3+45150+150+15150+30150", asked);
-        Assert.Equal(new MusicMatch("Complete French", "Teach & Yourself", "2010", 2, 2, 43, "MusicBrainz"), search.Found[0]);
+        Assert.Equal(new MusicMatch("Complete French", "Teach & Yourself", "2010", 2, 2, 43, "MusicBrainz") { Exact = true }, search.Found[0]);
         Assert.Equal(("By length", 2), (search.Found[1].Title, search.Found[1].Disc));
         Assert.Equal(2, search.Found.Count);
         Assert.Equal("Complete French - Teach & Yourself (2010), disc 2 of 2, 43 tracks  [MusicBrainz]", search.Found[0].ToString());

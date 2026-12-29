@@ -11,12 +11,14 @@ public sealed record MusicMatch(string Title, string Artist, string Year, int Di
     /// <summary>The names of the first and last track of the CD in the drive; empty when not known.</summary>
     public string FirstTrack { get; init; } = "";
     public string LastTrack { get; init; } = "";
+    /// <summary>The CD's own ID is listed for this album. False: only its track lengths look alike.</summary>
+    public bool Exact { get; init; }
 
     /// <summary>What a CD holds, for the Music tab: "47 tracks, 1:02:10. Complete French, disc 2 of 2", then its first and last track.</summary>
     /// <param name="match">Null: not known by name.</param>
     public static string Contents(int tracks, string length, MusicMatch? match)
     {
-        var lines = new List<string> { $"{tracks} {(tracks == 1 ? "track" : "tracks")}, {length}" + (match == null ? "" : $". {match.Title}{(match.Disc > 0 && match.Discs > 1 ? $", disc {match.Disc} of {match.Discs}" : "")}") };
+        var lines = new List<string> { $"{tracks} {(tracks == 1 ? "track" : "tracks")}, {length}" + (match == null ? "" : $". {(match.Exact ? "" : "Perhaps ")}{match.Title}{(match.Disc > 0 && match.Discs > 1 ? $", disc {match.Disc} of {match.Discs}" : "")}") };
         if (match is { FirstTrack.Length: > 0 })
             lines.Add($"First: {match.FirstTrack}");
         if (match is { LastTrack.Length: > 0 } && tracks > 1)
@@ -70,7 +72,7 @@ public class MusicLookup
     {
         var id = toc.DiscId;
         var (json, reached) = await MusicBrainzAsync($"https://musicbrainz.org/ws/2/discid/{id}?toc={toc.Query}&inc=artist-credits+recordings&cdstubs=no&fmt=json", token);
-        return new(Parsed(json, d => FromMusicBrainz(d, id, toc.Tracks)), reached ? Array.Empty<string>() : new[] { "MusicBrainz" });
+        return new(Parsed(json, d => FromMusicBrainz(d, id, toc.Tracks)).OrderByDescending(m => m.Exact).ToList(), reached ? Array.Empty<string>() : new[] { "MusicBrainz" });
     }
 
     public async Task<MusicSearch> SearchAsync(string title, string artist, bool audiobook, CancellationToken token = default)
@@ -136,9 +138,11 @@ public class MusicLookup
             var media = Items(release, "media").ToList();
             var disc = 0;
             var names = new List<string>();
+            var exact = false;
             if (discId != null)
             {
                 var mine = media.FindIndex(m => Items(m, "discs").Any(d => Text(d, "id") == discId));
+                exact = mine >= 0;
                 if (mine < 0 && media.Count(m => Number(m, "track-count") == tracks) == 1)
                     mine = media.FindIndex(m => Number(m, "track-count") == tracks);
                 if (mine >= 0)
@@ -148,7 +152,7 @@ public class MusicLookup
                 }
             }
             yield return new MusicMatch(Text(release, "title"), artist, Year(Text(release, "date")), disc, media.Count, media.Sum(m => Number(m, "track-count")), "MusicBrainz")
-                { FirstTrack = names.FirstOrDefault() ?? "", LastTrack = names.LastOrDefault() ?? "" };
+                { FirstTrack = names.FirstOrDefault() ?? "", LastTrack = names.LastOrDefault() ?? "", Exact = exact };
         }
     }
 

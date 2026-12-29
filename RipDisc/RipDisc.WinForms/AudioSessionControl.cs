@@ -36,6 +36,9 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     // What is on the CD, from its list of tracks and MusicBrainz
     private readonly Label _contents = new() { AutoSize = true, UseMnemonic = false, Font = Theme.Small, ForeColor = Theme.Muted, Margin = new Padding(0, 2, 0, 4), AccessibleName = "On the CD" };
     private int _contentsAsked;
+    // What the app filled in from the CD; anything else in the boxes was typed and stays
+    private MusicGuess? _guess;
+    private string? _guessedDisc;
     private static readonly Dictionary<string, IReadOnlyList<MusicMatch>> KnownDiscs = new();
     internal Func<string, CdToc?> ReadToc { get; set; } = CdToc.Read;
     private readonly Label _place = new() { AutoSize = true, UseMnemonic = false, Font = Theme.Small, ForeColor = Theme.Muted, Margin = new Padding(0, 2, 0, 4) };
@@ -409,6 +412,8 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         _filling = true;
         _discNum.Value = IsBook ? 1 : 0;
         _filling = _discChosen = false;
+        if (_guess != null && IsGuess)
+            FillDiscNumber(_guess);
 
         var saved = AppSettings.Load(AppSettings.DefaultPath);
         if (!SelectOutput(IsBook ? saved.AudiobookOutput : saved.MusicOutput) && !SelectOutput(_givenOutput) && !SelectOutput(_config.DefaultOutputDrive) && _outputDrive.SelectedIndex < 0 && _outputDrive.Items.Count > 0)
@@ -677,6 +682,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         // The CD gave the names itself: the next disc has to go beside it
         if (_album.Text.Trim().Length == 0 && _outcome.Folder is { } made && AudiobookSet.FromFolder(made, AudiobookSet.Library(OutputPlace, audiobook: true)) is { } found)
             (_album.Text, _artist.Text) = found;
+        _guess = null; // the rest of the set has this title too, known or not
         if (_ripping.DiscNum == 0)
             return null;
         var total = (int)_total.Value;
@@ -745,9 +751,12 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             return;
         if (toc == null)
         {
-            _contents.Text = problem;
+            _contents.Text = problem; // the names stay: the CD may just have been ripped and ejected
             return;
         }
+        // Another CD: the last one's names do not fit it
+        if (toc.DiscId != _guessedDisc)
+            FillGuess(null);
         var length = VideoLengths.Text(toc.Length);
         if (!KnownDiscs.TryGetValue(toc.DiscId, out var found))
         {
@@ -766,7 +775,54 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         }
         var match = found.FirstOrDefault(m => m.Title.Equals(_album.Text.Trim(), StringComparison.OrdinalIgnoreCase)) ?? found.FirstOrDefault();
         _contents.Text = MusicMatch.Contents(toc.Tracks, length, match) + (match == null ? ". Its names are not known at MusicBrainz." : "");
+        // Once for each CD: a box the user empties stays empty
+        if (toc.DiscId != _guessedDisc && !_queue.Checked)
+        {
+            _guessedDisc = toc.DiscId;
+            FillGuess(MusicGuess.From(found));
+        }
     }
+    private bool IsGuess => _album.Text == (_guess?.Title ?? "") && _artist.Text == (_guess?.Artist ?? "");
+
+    // Null empties what the last CD filled in
+    private void FillGuess(MusicGuess? guess)
+    {
+        if (!IsGuess)
+        {
+            // The user typed this album: only its disc number is news
+            if (guess != null && _album.Text.Trim().Equals(guess.Title, StringComparison.OrdinalIgnoreCase))
+                FillDiscNumber(guess);
+            return;
+        }
+        var had = _guess;
+        _guess = guess;
+        _filling = true;
+        (_album.Text, _artist.Text) = (guess?.Title ?? "", guess?.Artist ?? "");
+        _filling = false;
+        if (guess != null)
+            FillDiscNumber(guess);
+        else if (had is { Disc: > 0 })
+        {
+            _filling = true;
+            _discNum.Value = IsBook ? 1 : 0;
+            if (_total.Value == had.Discs)
+                _total.Value = 0;
+            _filling = _discChosen = false;
+        }
+    }
+
+    private void FillDiscNumber(MusicGuess guess)
+    {
+        if (guess.Disc is 0 or > 99 || _discChosen)
+            return;
+        _filling = true;
+        _discNum.Value = guess.Disc;
+        if (IsBook && _total.Value == 0)
+            _total.Value = Math.Min(guess.Discs, 99);
+        _filling = false;
+        _discChosen = true; // the CD said so: not the next one in the folder
+    }
+
     public void DiscInserted(IReadOnlyCollection<string> drives, bool inFront) { }
     // The tool paths in Settings are not used here
     public string? LogLocation { get; private set; }
