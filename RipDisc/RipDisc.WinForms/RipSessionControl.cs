@@ -184,7 +184,7 @@ public class RipSessionControl : UserControl, ITabSession
         UpdateMakeDefaultQuality();
         Dock = DockStyle.Fill;
 
-        BuildLayout();
+        var held = LayoutOnce.Build(this, BuildLayout);
         FillDrives();
 
         _tips.SetToolTip(_season, "0 = extras and specials (Season 0 folder). None, below 0 = no season folder");
@@ -255,6 +255,7 @@ public class RipSessionControl : UserControl, ITabSession
             ? $"Config: {_config.SourcePath}"
             : $"No {RipConfig.FileName} found - using defaults (temp folder {_config.TempRoot}).", MessageKind.Detail);
         CheckTools();
+        LayoutOnce.Release(held);
         ResumeLayout(false);
         PerformLayout();
     }
@@ -378,6 +379,7 @@ public class RipSessionControl : UserControl, ITabSession
         }
 
         var form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Window };
+        LayoutOnce.HoldBack(form);
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var cards = new Dictionary<string, Card> { ["Disc"] = disc, ["Title"] = title, ["Save to"] = output };
         var closed = AppSettings.Load(AppSettings.DefaultPath).ClosedCards ?? new();
@@ -417,6 +419,7 @@ public class RipSessionControl : UserControl, ITabSession
         }
 
         var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0, 0, 12, 0), BackColor = Theme.Window };
+        LayoutOnce.HoldBack(left);
         left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -444,6 +447,7 @@ public class RipSessionControl : UserControl, ITabSession
         _progressPanel.Add(_progressBar);
 
         var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty, BackColor = Theme.Window };
+        LayoutOnce.HoldBack(right);
         right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (var i = 0; i < 4; i++)
             right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -465,6 +469,7 @@ public class RipSessionControl : UserControl, ITabSession
         };
 
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(12, 12, 12, 6), BackColor = Theme.Window };
+        LayoutOnce.HoldBack(body);
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 440));
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
