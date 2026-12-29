@@ -111,7 +111,7 @@ public static class RipAudioLauncher
     /// </summary>
     public static string? ScriptToRun(string? configuredPath, string appDir, string? configPath, string? packedRoot = null)
     {
-        if (FindScript(configuredPath, appDir, configPath) is { } own && SupportsUnattended(own))
+        if (FindScript(configuredPath, appDir, configPath) is { } own && SupportsMusicTab(own))
             return own;
         try
         {
@@ -122,10 +122,14 @@ public static class RipAudioLauncher
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    /// <summary>Whether this rip-audio.ps1 has the no-questions mode the Music tab needs.</summary>
-    public static bool SupportsUnattended(string scriptPath)
+    /// <summary>Whether this rip-audio.ps1 has all the Music tab needs: no questions, audiobooks, your own folder.</summary>
+    public static bool SupportsMusicTab(string scriptPath)
     {
-        try { return File.ReadAllText(scriptPath).Contains("[switch]$Unattended", StringComparison.OrdinalIgnoreCase); }
+        try
+        {
+            var script = File.ReadAllText(scriptPath);
+            return new[] { "[switch]$Unattended", "[switch]$Audiobook", "[string]$OutputFolder" }.All(p => script.Contains(p, StringComparison.OrdinalIgnoreCase));
+        }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
     }
@@ -139,8 +143,14 @@ public static class RipAudioLauncher
         var args = new List<string> { "-NoProfile", "-NonInteractive", "-ExecutionPolicy Bypass", $"-File \"{scriptPath}\"" };
         if (!o.Queue)
             args.Add($"-Drive {LetterOnly(o.Drive)}");
-        if (!string.IsNullOrWhiteSpace(o.OutputDrive))
+        if (!string.IsNullOrWhiteSpace(o.OutputFolder))
+            args.Add($"-OutputFolder \"{o.OutputFolder.TrimEnd('\\')}\"");
+        else if (!string.IsNullOrWhiteSpace(o.OutputDrive))
             args.Add($"-OutputDrive {LetterOnly(o.OutputDrive)}");
+        if (o.Audiobook)
+            args.Add("-Audiobook");
+        if (o.Audiobook && o.TotalDiscs > 0)
+            args.Add($"-TotalDiscs {o.TotalDiscs}");
         if (!string.IsNullOrWhiteSpace(o.Album))
             args.Add($"-album \"{Quote(o.Album)}\"");
         if (!string.IsNullOrWhiteSpace(o.Artist))

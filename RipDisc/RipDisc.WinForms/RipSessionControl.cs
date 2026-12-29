@@ -527,7 +527,7 @@ public class RipSessionControl : UserControl, ITabSession
                 _refreshAgain = false;
                 var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.CDRom).ToList();
                 // Drives another rip is using are never read: even a label read can disturb a rip
-                var busy = await GetBusyDrivesAsync();
+                var busy = await DrivesBusy.FindAsync(_claims, this, _config.LogDirectory);
                 var reads = drives.Select(d => ReadOpticalAsync(d, busy)).ToList();
                 var items = await Task.WhenAll(reads);
                 if (IsDisposed)
@@ -592,7 +592,7 @@ public class RipSessionControl : UserControl, ITabSession
         }
     }
 
-    private static async Task<DriveItem?> ReadOpticalAsync(DriveInfo drive, BusyState busy)
+    private static async Task<DriveItem?> ReadOpticalAsync(DriveInfo drive, DrivesBusy busy)
     {
         var letter = SafeNormalize(drive.Name);
         if (letter == null)
@@ -625,55 +625,6 @@ public class RipSessionControl : UserControl, ITabSession
         var finished = await Task.WhenAny(read, Task.Delay(DriveReadTimeout));
         return finished == read ? read.Result : new DriveItem(letter, " - still reading the disc...", null, LateRead: read);
     }
-
-    /// <summary>
-    /// Drives another rip is using, found without touching any drive (see <see cref="BusyDrives"/>):
-    /// ripaudio's claims, each cyanrip's "-d X:", and each MakeMKV rip's drive from its log.
-    /// Gives up on the process list after a few seconds and returns what it has: the claims
-    /// alone when Windows is slow to list processes.
-    /// </summary>
-    private async Task<BusyState> GetBusyDrivesAsync()
-    {
-        var claimed = await Task.Run(() => BusyDrives.ClaimedDrives(BusyDrives.DefaultClaimDirectory, BusyDrives.ProcessStartTime));
-        var logDirectory = _config.LogDirectory;
-        var fromProcesses = Task.Run(() =>
-        {
-            try
-            {
-                using var searcher = new System.Management.ManagementObjectSearcher(
-                    "SELECT Name, CommandLine FROM Win32_Process WHERE Name = 'cyanrip.exe' OR Name LIKE 'makemkvcon%'");
-                using var results = searcher.Get();
-                var processes = results.Cast<System.Management.ManagementObject>()
-                    .Select(o => (Name: (o["Name"] as string) ?? "", CommandLine: o["CommandLine"] as string))
-                    .ToList();
-                var cyanrip = BusyDrives.CyanripDrives(processes
-                    .Where(p => p.Name.Equals("cyanrip.exe", StringComparison.OrdinalIgnoreCase)).Select(p => p.CommandLine));
-                var makeMkv = BusyDrives.MakeMkvBusyDrives(processes
-                    .Where(p => p.Name.StartsWith("makemkvcon", StringComparison.OrdinalIgnoreCase)).Select(p => p.CommandLine),
-                    logDirectory, TimeSpan.FromDays(3), DateTime.Now);
-                return new BusyState(cyanrip.Concat(makeMkv.Drives).ToList(), makeMkv.UnknownRips);
-            }
-            catch (Exception ex) when (ex is System.Management.ManagementException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
-            {
-                return new BusyState(Array.Empty<string>(), RunningMakeMkvCount());
-            }
-        });
-        var finished = await Task.WhenAny(fromProcesses, Task.Delay(TimeSpan.FromSeconds(4)));
-        // Windows too slow to say which drives: a running MakeMKV still means no drive is safe to read
-        var found = finished == fromProcesses ? fromProcesses.Result : new BusyState(Array.Empty<string>(), RunningMakeMkvCount());
-        // Drives other tabs of this window are ripping count as busy too
-        var otherTabs = _claims.DrivesInUse(except: this);
-        return new BusyState(claimed.Concat(found.Drives).Concat(otherTabs).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), found.UnknownMakeMkvRips);
-    }
-
-    private static int RunningMakeMkvCount()
-    {
-        var running = System.Diagnostics.Process.GetProcesses();
-        try { return running.Count(p => p.ProcessName.StartsWith("makemkvcon", StringComparison.OrdinalIgnoreCase)); }
-        finally { foreach (var p in running) p.Dispose(); }
-    }
-
-    private sealed record BusyState(IReadOnlyList<string> Drives, int UnknownMakeMkvRips);
 
     /// <summary>
     /// Puts the selected disc's cleaned label in the title box, and its season/disc numbers
@@ -910,7 +861,7 @@ public class RipSessionControl : UserControl, ITabSession
     {
         if (_claims.IsSavingInto(path))
             return "another rip is saving into it.";
-        if (RenameEpisodesDialog.AnyIn(path))
+        if (RenameWindow.AnyIn(path))
             return "a \"Name the episodes?\" window is open for it.";
         try
         {
@@ -1087,8 +1038,8 @@ public class RipSessionControl : UserControl, ITabSession
         if (_drive.SelectedItem is DriveItem selectedDrive)
         {
             _start.Enabled = false;
-            BusyState now;
-            try { now = await GetBusyDrivesAsync(); }
+            DrivesBusy now;
+            try { now = await DrivesBusy.FindAsync(_claims, this, _config.LogDirectory); }
             finally { _start.Enabled = true; }
             if (IsDisposed)
                 return;
@@ -1700,7 +1651,7 @@ public class RipSessionControl : UserControl, ITabSession
         var what = (_queueRun ? "The encode queue has finished." : $"\"{_title.Text.Trim()}\" has finished.")
             + (summary.Rips > 0 ? $"{Environment.NewLine}{summary.Details(took)}" : "");
         var toName = result == RipResult.Success && _offerNames.Checked
-            ? folders.Where(f => SeriesRenamer.IsSeriesFolder(f) && Directory.Exists(f)).ToList() : new List<string>();
+            ? folders.Where(f => (SeriesRenamer.IsSeriesFolder(f) || SeriesExtras.IsExtrasFolder(f)) && Directory.Exists(f)).ToList() : new List<string>();
         if (toName.Count > 0)
             _ = NameThenShowAsync(toName, result, folders, what);
         else
@@ -1711,17 +1662,52 @@ public class RipSessionControl : UserControl, ITabSession
     private async Task NameThenShowAsync(IReadOnlyList<string> toName, RipResult result, IReadOnlyList<string> folders, string what)
     {
         foreach (var folder in toName)
-            await NameEpisodesAsync(folder, asked: false);
+            await NameAsync(folder, asked: false);
         // Not in the middle of the next rip
         if (!IsDisposed && !IsRunning)
             ShowFinishedFolders(result, folders, what);
+    }
+
+    private Task NameAsync(string folder, bool asked) => SeriesExtras.IsExtrasFolder(folder) ? NameExtrasAsync(folder, asked) : NameEpisodesAsync(folder, asked);
+
+    /// <summary>The extras in a series' Season 0 folder: the user says what each one is.</summary>
+    private async Task NameExtrasAsync(string folder, bool asked)
+    {
+        if (RenameWindow.For(folder) is { } already)
+        {
+            if (already.Visible)
+                already.Activate();
+            return;
+        }
+        using var dialog = new NameExtrasDialog(folder) { Busy = () => _claims.IsSavingInto(folder) };
+        void CloseWithTab(object? s, EventArgs e) => dialog.Close();
+        Disposed += CloseWithTab;
+        var count = await dialog.LoadAsync();
+        if (IsDisposed || dialog.IsDisposed)
+            return;
+        if ((count > 0 || asked) && FindForm() is { } window)
+        {
+            await dialog.ShowAsync(window, quiet: !asked);
+            if (IsDisposed)
+                return;
+        }
+        Disposed -= CloseWithTab;
+        if (dialog.Renamed == 0)
+        {
+            AppendLog($"Extras not renamed: {(count > 0 ? folder : dialog.Message)}", MessageKind.Detail);
+            return;
+        }
+        AppendLog($"Renamed {dialog.Renamed} file(s) in {folder}", MessageKind.Success);
+        AppendLog("To undo: right-click undo-rename.ps1 in that folder and choose Run with PowerShell", MessageKind.Detail);
+        if (asked)
+            ShowFinishedFolders(RipResult.Success, new[] { folder }, $"{dialog.Renamed} file(s) renamed.", "renamed");
     }
 
     /// <summary>Shows the names the episodes would get, and renames them when the user agrees.</summary>
     /// <param name="asked">The user pressed the button; otherwise it is offered after a rip, and only when there is something to rename.</param>
     private async Task NameEpisodesAsync(string folder, bool asked)
     {
-        if (RenameEpisodesDialog.For(folder) is { } already)
+        if (RenameWindow.For(folder) is { } already)
         {
             if (already.Visible)
                 already.Activate();
@@ -1822,7 +1808,7 @@ public class RipSessionControl : UserControl, ITabSession
             InitialDirectory = _title.Text.Trim().Length > 0 && Directory.Exists(mine) ? mine : root
         };
         if (picker.ShowDialog(this) == DialogResult.OK)
-            _ = NameEpisodesAsync(picker.SelectedPath, asked: true);
+            _ = NameAsync(picker.SelectedPath, asked: true);
     }
 
     /// <summary>

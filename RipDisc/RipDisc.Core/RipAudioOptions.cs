@@ -11,6 +11,12 @@ public sealed record RipAudioOptions
     public string Format { get; init; } = "flac";
     /// <summary>kbps for lossy formats (32-320); 0 = the encoder's default.</summary>
     public int Quality { get; init; }
+    /// <summary>Save here instead of the drive's Music or Audiobooks folder: "F:\Talk".</summary>
+    public string? OutputFolder { get; init; }
+    /// <summary>An audiobook or course: Audiobooks\Author\Title\Disc N (see <see cref="AudiobookSet"/>).</summary>
+    public bool Audiobook { get; init; }
+    /// <summary>How many discs the audiobook has; 0 = not known.</summary>
+    public int TotalDiscs { get; init; }
     /// <summary>Disc N of a set ripped into one shared folder; 0 = its own folder.</summary>
     public int DiscNum { get; init; }
     /// <summary>cyanrip paranoia 0-3; -1 = cyanrip's default (3).</summary>

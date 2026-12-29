@@ -55,7 +55,7 @@ public class MainForm : ThemedForm
 
         _tabMenu.Items.Add("New tab", null, (_, _) => AddTab());
         _tabMenu.Items.Add("Close tab", null, (_, _) => { if (_menuTab != null) CloseTab(_menuTab); });
-        _tabMenu.Items.Add("New Music tab (audio CD)", null, (_, _) => AddMusicTab(new MusicTabRequest("", Array.Empty<string>(), null, false), null));
+        _tabMenu.Items.Add("New Music tab (music CD, audiobook, course)", null, (_, _) => AddMusicTab(new MusicTabRequest("", Array.Empty<string>(), null, false), null));
 
         ResumeLayout(false);
         PerformLayout();
@@ -405,7 +405,7 @@ public class MainForm : ThemedForm
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (RenameEpisodesDialog.AnyRenaming)
+        if (RenameWindow.AnyRenaming)
         {
             e.Cancel = true;
             _closeWhenFinished = false;

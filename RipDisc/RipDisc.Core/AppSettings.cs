@@ -32,6 +32,10 @@ public class AppSettings
     /// <summary>Where the big MKV files go while a disc is ripped, or null to use ripdisc-config.json's tempRoot.</summary>
     public string? WorkRoot { get; set; }
 
+    /// <summary>Where a Music tab last saved music, and audiobooks: a drive or a folder.</summary>
+    public string? MusicOutput { get; set; }
+    public string? AudiobookOutput { get; set; }
+
     public bool QueueEncode { get; set; }
 
     /// <summary>An <see cref="EncodeQuality"/> key, or null for Standard.</summary>

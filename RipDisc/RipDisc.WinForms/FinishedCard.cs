@@ -8,6 +8,7 @@ internal sealed class FinishedCard : UserControl
 {
     private readonly Label _heading = Line(Theme.Heading);
     private readonly Label _details = Line(Theme.Body);
+    private readonly Label _next = Line(Theme.Body);
     private readonly Label _warning = Line(Theme.Body);
     private readonly Label _place = Line(Theme.Small);
     private readonly FlatButton _open = new() { Text = "Open folder" };
@@ -28,7 +29,7 @@ internal sealed class FinishedCard : UserControl
         Padding = new Padding(0, 0, 0, 10); // the gap to the log; a docked card loses its own
         AccessibleName = "Finished rip";
         var card = new Card { Dock = DockStyle.Top };
-        foreach (var line in new[] { _heading, _details, _warning, _place })
+        foreach (var line in new[] { _heading, _details, _next, _warning, _place })
             card.Add(line);
         var buttons = card.Add(new Row((_open, false), (_log, false), (_hide, false)));
         buttons.Margin = new Padding(0, 6, 0, 0);
@@ -41,8 +42,11 @@ internal sealed class FinishedCard : UserControl
     private static Label Line(Font font) => new() { AutoSize = true, UseMnemonic = false, Font = font, ForeColor = Theme.Ink, Margin = new Padding(0, 0, 0, 3) };
 
     /// <param name="log">The run's log file; a folder of logs (after a queue run) opens the list instead.</param>
-    public void Show(RipSummary summary, string name, TimeSpan took, bool failed, IReadOnlyList<string> folders, string? log)
+    /// <param name="next">What to do now: "Put in disc 2, then press Rip CD."</param>
+    public void Show(RipSummary summary, string name, TimeSpan took, bool failed, IReadOnlyList<string> folders, string? log, string? next = null)
     {
+        _next.Text = next ?? "";
+        _next.Visible = next != null;
         _heading.Text = $"{(failed ? "\u2717" : "\u2713")}  {summary.Heading(name, failed)}";
         _heading.ForeColor = failed ? Theme.Bad : Theme.Good;
         _details.Text = summary.Details(took);
@@ -63,7 +67,7 @@ internal sealed class FinishedCard : UserControl
     /// <summary>Lets the text wrap inside the box.</summary>
     public void FitTo(int width)
     {
-        foreach (var line in new[] { _heading, _details, _warning, _place })
+        foreach (var line in new[] { _heading, _details, _next, _warning, _place })
             line.MaximumSize = new Size(Math.Max(100, width), 0);
     }
 }
