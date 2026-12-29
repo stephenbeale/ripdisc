@@ -37,7 +37,7 @@ public static class HelpTopics
         new(HelpAction.OpenWhenDone, "Open the finished files without asking", "Opens the folder after a rip or a rename", "show folder ask question explorer"),
         new(HelpAction.DriveName, "Name a drive", "Give a drive your own name", "label rename call nickname"),
         new(HelpAction.SaveDefaults, "Save as defaults", "Start new tabs with these choices", "remember default preferences options"),
-        new(HelpAction.MusicCd, "Rip a music CD", "Opens a Music tab", "audio cd album flac mp3 song songs ripaudio"),
+        new(HelpAction.MusicCd, "Rip a music CD, audiobook or course", "Opens a Music tab", "audio cd album flac mp3 song songs ripaudio language lessons spoken talking book books"),
         new(HelpAction.NewTab, "New tab", "Rip another disc at the same time (Ctrl+T)", "second another add two"),
         new(HelpAction.CloseTab, "Close this tab", "Asks first if a rip is running (Ctrl+W)", "remove exit"),
         new(HelpAction.Logs, "Logs", "What happened in recent rips", "log history error errors problem failed activity report"),

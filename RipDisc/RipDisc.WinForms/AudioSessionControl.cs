@@ -6,7 +6,7 @@ using RipDisc.WinForms.Ui;
 namespace RipDisc.WinForms;
 
 /// <summary>
-/// A Music tab: rips a music CD with ripaudio's rip-audio.ps1, run with no questions
+/// A Music tab: rips a music CD, or an audiobook or course on CDs, with ripaudio's rip-audio.ps1, run with no questions
 /// (-Unattended) and its output shown here. Every rip-audio.ps1 option is on the form.
 /// The music logic stays in ripaudio; this tab only collects the options and shows progress.
 /// </summary>
@@ -28,6 +28,16 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     private readonly string? _script;
     private readonly MusicSetupCard _setup = new() { Dock = DockStyle.Fill, Margin = Padding.Empty, Visible = false };
 
+    private readonly ComboBox _kind = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320, AccessibleName = "What is on the CD" };
+    private readonly Label _albumCaption = Card.Caption("Album"), _artistCaption = Card.Caption("Artist"), _discCaption = Card.Caption(""), _ofCaption = Card.Caption("of");
+    private readonly NumericUpDown _total = new() { Minimum = 0, Maximum = 99, Width = 60, AccessibleName = "Discs in the set" };
+    private readonly FlatButton _lookup = new() { Text = "Look up...", AccessibleName = "Look up the title" };
+    private readonly FlatButton _pickFolder = new() { Text = "Folder..." };
+    private readonly Label _place = new() { AutoSize = true, UseMnemonic = false, Font = Theme.Small, ForeColor = Theme.Muted, Margin = new Padding(0, 2, 0, 4) };
+    // Looks in the title's folder once the typing stops
+    private readonly System.Windows.Forms.Timer _lookSoon = new() { Interval = 400 };
+    private bool _filling, _discChosen, _formatChosen;
+    private RipAudioOptions _ripping = new();
     private readonly ComboBox _drive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly ComboBox _outputDrive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly ComboBox _format = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
@@ -95,6 +105,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         _paranoia.Items.AddRange(new object[] { "Default (3, most careful)", "0 - fastest", "1", "2", "3 - most careful" });
         _paranoia.SelectedIndex = 0;
         _format.SelectedIndexChanged += (_, _) => UpdateQuality();
+        _format.SelectionChangeCommitted += (_, _) => _formatChosen = true;
         _queue.CheckedChanged += (_, _) => _drive.Enabled = !_queue.Checked && !IsRunning;
         UpdateQuality();
 
@@ -119,9 +130,19 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
 
         foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Network))
             _outputDrive.Items.Add(Describe(d));
-        var wanted = OutputLocation.DriveOf(outputDrive ?? _config.DefaultOutputDrive);
-        _outputDrive.SelectedItem = _outputDrive.Items.Cast<OutputItem>()
-            .FirstOrDefault(i => i.Letter.Equals(wanted.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) ?? (_outputDrive.Items.Count > 0 ? _outputDrive.Items[0] : null);
+        _givenOutput = outputDrive;
+        _kind.Items.AddRange(new object[] { "Music", "Audiobook or course" });
+        _kind.SelectedIndex = 0;
+        ShowKind();
+        _kind.SelectedIndexChanged += (_, _) => ShowKind();
+        _lookSoon.Tick += async (_, _) => { _lookSoon.Stop(); await ShowPlaceAsync(); };
+        foreach (var box in new[] { _album, _artist })
+            box.TextChanged += (_, _) => { _discChosen &= _filling; LookSoon(); };
+        _outputDrive.SelectedIndexChanged += (_, _) => LookSoon();
+        _total.ValueChanged += (_, _) => LookSoon();
+        _discNum.ValueChanged += (_, _) => { _discChosen |= !_filling; LookSoon(); };
+        _lookup.Click += (_, _) => LookUp();
+        _pickFolder.Click += (_, _) => PickFolder();
 
         _start.Click += (_, _) => StartRip();
         _cancel.Click += (_, _) => StopRun();
@@ -130,7 +151,8 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_format, "The audio format of the ripped files");
         _tips.SetToolTip(_quality, "Bitrate for MP3 / Opus / AAC; not used for lossless formats");
         _tips.SetToolTip(_coverArt, "Download the album cover and embed it in the files");
-        _tips.SetToolTip(_discNum, "For a set ripped into one shared folder: this disc's number (files become 2-01, 2-02...). 0 = this disc gets its own folder");
+        _tips.SetToolTip(_lookup, "Search by title and artist. With both empty, the CD itself is looked up");
+        _tips.SetToolTip(_pickFolder, "Save in a folder of your own");
         _tips.SetToolTip(_paranoia, "How hard cyanrip checks each read. Lower is faster on a clean disc");
         _tips.SetToolTip(_retries, "How many times a bad read is retried. 0 = cyanrip's default (10)");
         _tips.SetToolTip(_queue, "Add this album to ripaudio's queue instead of ripping now (Album name needed)");
@@ -141,7 +163,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         else
             AppendLog($"ripaudio: {_script}", MessageKind.Detail);
         _setup.Look();
-        AppendLog("Rips with no questions: best MusicBrainz match; stops (never overwrites) if the album folder already exists; skips unreadable parts. Fill in Album to name it yourself.", MessageKind.Detail);
+        AppendLog("Rips with no questions: best MusicBrainz match; stops (never overwrites) if the album folder already exists; skips unreadable parts. Fill in the title, or press Look up..., to name it yourself.", MessageKind.Detail);
         ResumeLayout(false);
         PerformLayout();
     }
@@ -178,12 +200,18 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         const AnchorStyles wide = AnchorStyles.Left | AnchorStyles.Right;
         var disc = new Card("Music CD");
         disc.AddField("CD drive", _drive);
-        disc.AddField("Album", _album);
-        disc.AddField("Artist", _artist);
-        disc.Add(new Row((Card.Caption("Disc number in a set (0 = its own folder)"), false), (_discNum, false)));
+        disc.AddField("What is on it", _kind);
+        disc.Add(_albumCaption);
+        disc.Add(new Row((_album, true), (_lookup, false))).Anchor = wide;
+        disc.Add(_artistCaption);
+        _artist.Anchor = wide;
+        _artist.Margin = new Padding(0, 0, 0, 4);
+        disc.Add(_artist);
+        disc.Add(new Row((_discCaption, false), (_discNum, false), (_ofCaption, false), (_total, false)));
 
         var output = new Card("Save to");
-        output.AddField("Drive", _outputDrive);
+        output.AddField("Drive or folder", new Row((_outputDrive, true), (_pickFolder, false)));
+        output.Add(_place);
         output.AddField("Format and quality", new Row((_format, true), (_quality, false)));
         output.Add(_coverArt);
 
@@ -228,6 +256,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         right.Controls.Add(_setup, 0, 0);
         right.Controls.Add(_finished, 0, 1);
         right.Controls.Add(_log, 0, 2);
+        output.SizeChanged += (_, _) => _place.MaximumSize = new Size(Math.Max(100, output.ClientSize.Width - LogicalToDeviceUnits(30)), 0);
         right.SizeChanged += (_, _) =>
         {
             _setup.FitTo(right.ClientSize.Width - LogicalToDeviceUnits(32));
@@ -244,22 +273,161 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         Controls.Add(status);
     }
 
+    private readonly string? _givenOutput;
+    private bool IsBook => _kind.SelectedIndex == 1;
+    private string OutputPlace => (_outputDrive.SelectedItem as OutputItem)?.Letter ?? "C:";
+
     private RipAudioOptions ReadOptions() => new()
     {
         Drive = _drive.SelectedItem as string ?? "",
-        OutputDrive = (_outputDrive.SelectedItem as OutputItem)?.Letter,
+        OutputDrive = OutputLocation.DriveOf(OutputPlace),
+        OutputFolder = OutputLocation.IsFolder(OutputPlace) ? OutputPlace : null,
+        Audiobook = IsBook,
+        TotalDiscs = IsBook ? (int)_total.Value : 0,
         Album = _album.Text.Trim(),
         Artist = _artist.Text.Trim(),
         Format = Formats[Math.Max(0, _format.SelectedIndex)].Value,
         Quality = _quality.Enabled && _quality.SelectedIndex > 0 ? int.Parse(((string)_quality.SelectedItem!).Split(' ')[0]) : 0,
-        DiscNum = (int)_discNum.Value,
+        DiscNum = DiscToRip,
         ParanoiaLevel = _paranoia.SelectedIndex - 1,
         Retries = (int)_retries.Value,
         RequireMusicBrainz = _requireMb.Checked,
         CheckEbayPrice = _ebay.Checked,
         CoverArt = _coverArt.Checked,
-        Queue = _queue.Checked
+        Queue = _queue.Checked && !IsBook
     };
+
+    // An audiobook on one disc needs no "Disc 1" folder. Without a title the CD's own entry says
+    // which disc it is, unless the user did.
+    private int DiscToRip => !IsBook ? (int)_discNum.Value
+        : _total.Value == 1 || (_album.Text.Trim().Length == 0 && !_discChosen) ? 0 : (int)_discNum.Value;
+
+    private string TitleFolder => AudiobookSet.TitleFolder(OutputPlace, _artist.Text, _album.Text, IsBook);
+    private string TargetFolder => IsBook && DiscToRip > 0 ? $@"{TitleFolder}\Disc {DiscToRip}" : TitleFolder;
+
+    private void ShowKind()
+    {
+        _albumCaption.Text = IsBook ? "Title" : "Album";
+        _artistCaption.Text = IsBook ? "Author or publisher" : "Artist";
+        _discCaption.Text = IsBook ? "Disc" : "Disc number in a set (0 = its own folder)";
+        _ofCaption.Visible = _total.Visible = IsBook;
+        _tips.SetToolTip(_discNum, IsBook ? "This disc's number. It moves on by itself after each disc"
+            : "For a set ripped into one shared folder: this disc's number (files become 2.01, 2.02...). 0 = this disc gets its own folder");
+        _tips.SetToolTip(_total, "How many discs the set has. 0 = not known");
+        // Speech needs no lossless files
+        if (!_formatChosen)
+            _format.SelectedIndex = IsBook ? 1 : 0;
+        if (IsBook)
+            _queue.Checked = false;
+        _queue.Enabled = !IsBook && !IsRunning;
+        _filling = true;
+        _discNum.Value = IsBook ? 1 : 0;
+        _filling = _discChosen = false;
+
+        var saved = AppSettings.Load(AppSettings.DefaultPath);
+        if (!SelectOutput(IsBook ? saved.AudiobookOutput : saved.MusicOutput) && !SelectOutput(_givenOutput) && !SelectOutput(_config.DefaultOutputDrive) && _outputDrive.SelectedIndex < 0 && _outputDrive.Items.Count > 0)
+            _outputDrive.SelectedIndex = 0;
+        LookSoon();
+    }
+
+    /// <summary>Selects a drive or folder; false when its drive is not there.</summary>
+    private bool SelectOutput(string? place)
+    {
+        if (string.IsNullOrWhiteSpace(place))
+            return false;
+        place = OutputLocation.Normalize(place);
+        var items = _outputDrive.Items.Cast<OutputItem>().ToList();
+        if (items.Find(i => i.Letter.Equals(OutputLocation.DriveOf(place), StringComparison.OrdinalIgnoreCase)) is not { } drive)
+            return false;
+        var item = items.Find(i => i.Letter.Equals(place, StringComparison.OrdinalIgnoreCase));
+        if (item == null)
+            _outputDrive.Items.Insert(0, item = new OutputItem(place, null, drive.State));
+        _outputDrive.SelectedItem = item;
+        return true;
+    }
+
+    private void PickFolder()
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = IsBook ? "Choose the folder to save audiobooks in" : "Choose the folder to save music in",
+            UseDescriptionForTitle = true, InitialDirectory = OutputPlace + "\\"
+        };
+        if (dialog.ShowDialog(this) == DialogResult.OK && (dialog.SelectedPath.StartsWith(@"\\", StringComparison.Ordinal) || !SelectOutput(dialog.SelectedPath)))
+            MessageBox.Show(this, "RipDisc needs a folder on a drive with a letter. Give the network folder a drive letter in Windows first (Map network drive).",
+                "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void LookSoon()
+    {
+        _lookSoon.Stop();
+        _lookSoon.Start();
+    }
+
+    /// <summary>Says where this disc goes and which are there, and moves on to the first one missing.</summary>
+    private async Task ShowPlaceAsync()
+    {
+        if (IsDisposed || IsRunning)
+            return;
+        if (_album.Text.Trim().Length == 0)
+        {
+            _place.Text = $"Saves in {AudiobookSet.Library(OutputPlace, IsBook)}";
+            return;
+        }
+        var there = "";
+        if (IsBook)
+        {
+            var folder = TitleFolder;
+            var have = await Task.Run(() => AudiobookSet.Discs(folder)); // a sleeping disk takes a while
+            if (IsDisposed || IsRunning || folder != TitleFolder)
+                return;
+            there = AudiobookSet.Describe(have, (int)_total.Value);
+            // Another tab's disc is as good as there
+            var others = _claims.SavingInto(folder).Select(f => System.Text.RegularExpressions.Regex.Match(f, @"\\Disc (\d+)$")).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value));
+            if (!_discChosen && AudiobookSet.Next(have.Concat(others).ToHashSet(), (int)_total.Value) is { } next && next != _discNum.Value)
+            {
+                _filling = true;
+                _discNum.Value = next;
+                _filling = false;
+            }
+        }
+        _place.Text = $"Saves in {TargetFolder}{(there.Length > 0 ? Environment.NewLine + there : "")}";
+    }
+
+    private void LookUp()
+    {
+        using var dialog = new MusicLookupDialog(_album.Text.Trim(), _artist.Text.Trim(), IsBook, new MusicLookup(), ReadDiscAsync);
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+        (_album.Text, _artist.Text) = (dialog.PickedTitle, dialog.PickedArtist);
+        if (dialog.Picked is not { Discs: > 1 } set)
+            return;
+        // Editions differ: a number the user typed stays
+        if (IsBook && _total.Value == 0)
+            _total.Value = Math.Min(set.Discs, 99);
+        // The CD said which one of the set it is
+        if (set.Disc is > 0 and <= 99)
+        {
+            _discNum.Value = set.Disc;
+            _discChosen = true;
+        }
+    }
+
+    // Never from a drive a rip is using: that can spoil it
+    private async Task<(CdToc? Toc, string? Problem)> ReadDiscAsync()
+    {
+        if (_drive.SelectedItem is not string drive)
+            return (null, "No CD drive is picked.");
+        var busy = await DrivesBusy.FindAsync(_claims, this, _config.LogDirectory);
+        if (busy.Drives.Contains(drive, StringComparer.OrdinalIgnoreCase))
+            return (null, $"{drive} is busy with a rip, so its CD was not looked at.");
+        if (busy.UnknownMakeMkvRips > 0)
+            return (null, $"MakeMKV is ripping from a drive that could not be told, so {drive} was not looked at.");
+        var reading = Task.Run(() => CdToc.Read(drive));
+        if (await Task.WhenAny(reading, Task.Delay(TimeSpan.FromSeconds(20))) != reading)
+            return (null, $"{drive} did not answer.");
+        return reading.Result is { } toc ? (toc, null) : (null, $"There is no music CD in {drive}.");
+    }
 
     private void StartRip()
     {
@@ -290,7 +458,10 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         }
         if (!options.Queue)
         {
-            var clash = _claims.TryClaimRip(this, options.Drive, $"music CD in {options.Drive}", TabName);
+            var target = options.Album.Length > 0 ? TargetFolder : null;
+            // The discs of a music set share a folder
+            var clash = _claims.TryClaimRip(this, options.Drive, target == null ? $"music CD in {options.Drive}" : $"{options.Album}{(options.DiscNum > 0 ? $", disc {options.DiscNum}" : "")}",
+                TabName, target == null ? null : $"{target}|{options.DiscNum}", target);
             if (clash != null)
             {
                 MessageBox.Show(this, clash, "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -335,6 +506,14 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         _outcome = new MusicOutcome();
         _started = Environment.TickCount64;
         _queueing = options.Queue;
+        _ripping = options;
+        AppSettings.Update(AppSettings.DefaultPath, s =>
+        {
+            if (options.Audiobook)
+                s.AudiobookOutput = OutputPlace;
+            else
+                s.MusicOutput = OutputPlace;
+        });
         _finished.Visible = false;
         SetCaption($"\u266A {(options.Queue ? "queue" : AlbumOrDrive)} ripping");
         _statusLabel.Text = options.Queue ? "Adding to the queue..." : $"Ripping the CD in {options.Drive}...";
@@ -382,19 +561,46 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         _claims.Release(this);
         var (mark, text, colour) = _stopping ? ("\u25A0", "Stopped.", MessageKind.Warning)
             : code == 0 ? ("\u2713", "Done.", MessageKind.Success)
+            : _outcome.Stopped is { } why ? ("\u2717", $"Nothing was ripped: {why}", MessageKind.Error)
             : code == 3 ? ("\u2717", "Stopped: ripaudio needed an answer it could not guess (see above).", MessageKind.Error)
             : ("\u2717", $"ripaudio ended with an error (exit code {code}). See above.", MessageKind.Error);
         AppendLog(text, colour);
         Progress = null;
-        Failed = !_stopping && code != 0;
+        Failed = !_stopping && (code != 0 || _outcome.Stopped != null);
+        var next = !_stopping && !Failed && _ripping.Audiobook ? NextDisc() : null;
+        if (next != null)
+        {
+            AppendLog(next, MessageKind.Success);
+            text = next;
+        }
         if (!_stopping && !_queueing)
             _finished.Show(Failed ? new RipSummary { Problem = text } : _outcome.Summary, CdName, TimeSpan.FromMilliseconds(Environment.TickCount64 - _started),
-                Failed, _outcome.Folder is { } made ? new[] { made } : Array.Empty<string>(), LogLocation);
+                Failed, _outcome.Folder is { } made ? new[] { made } : Array.Empty<string>(), LogLocation, next);
         _statusLabel.Text = text;
         SetCaption($"{mark} \u266A {AlbumOrDrive}");
         SetRunning(false);
         if (!_stopping)
             AttentionNeeded?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Fills in the disc after this one, and says so. Null for a book on one disc.</summary>
+    private string? NextDisc()
+    {
+        // The CD gave the names itself: the next disc has to go beside it
+        if (_album.Text.Trim().Length == 0 && _outcome.Folder is { } made && AudiobookSet.FromFolder(made, AudiobookSet.Library(OutputPlace, audiobook: true)) is { } found)
+            (_album.Text, _artist.Text) = found;
+        if (_ripping.DiscNum == 0)
+            return null;
+        var total = (int)_total.Value;
+        var have = AudiobookSet.Discs(TitleFolder);
+        have.Add(_ripping.DiscNum);
+        _discChosen = false;
+        if (AudiobookSet.Next(have, total) is not { } next)
+            return total > 0 ? $"All {total} discs are there." : null;
+        _filling = true;
+        _discNum.Value = next;
+        _filling = false;
+        return $"Put in disc {next}{(total > 0 ? $" of {total}" : "")}, then press Rip CD.";
     }
 
     public void StopRun()
@@ -409,7 +615,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     }
 
     // Without a typed album, the folder ripaudio made has the name it found
-    private string CdName => _album.Text.Trim() is { Length: > 0 } album ? album
+    private string CdName => _album.Text.Trim() is { Length: > 0 } album ? album + (_ripping.DiscNum > 0 ? $", disc {_ripping.DiscNum}" : "")
         : Path.GetFileName(_outcome.Folder?.TrimEnd('\\')) is { Length: > 0 } found ? found : "The music CD";
 
     private void OpenFolder(string folder)
@@ -455,8 +661,10 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     {
         _start.Enabled = !running;
         _cancel.Enabled = running;
-        foreach (Control c in new Control[] { _outputDrive, _format, _coverArt, _album, _artist, _discNum, _paranoia, _retries, _requireMb, _ebay, _queue, _processQueue })
+        foreach (Control c in new Control[] { _outputDrive, _format, _coverArt, _album, _artist, _discNum, _paranoia, _retries, _requireMb, _ebay, _processQueue, _kind, _total, _lookup, _pickFolder })
             c.Enabled = !running;
+        _queue.Enabled = !running && !IsBook;
+        LookSoon();
         _drive.Enabled = !running && !_queue.Checked;
         UpdateQuality();
         RunningChanged?.Invoke(this, EventArgs.Empty);
@@ -482,6 +690,8 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     {
         if (disposing && _process != null)
             StopRun();
+        if (disposing)
+            _lookSoon.Dispose();
         base.Dispose(disposing);
     }
 }

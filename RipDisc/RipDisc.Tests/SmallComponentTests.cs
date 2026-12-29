@@ -477,12 +477,12 @@ public class RipAudioArgumentsTests
         try
         {
             var script = Path.Combine(dir, RipAudioLauncher.ScriptName);
-            File.WriteAllText(script, "param([switch]$Unattended)");
+            File.WriteAllText(script, "param([switch]$Unattended, [switch]$Audiobook, [string]$OutputFolder)");
             Assert.Equal(script, RipAudioLauncher.FindScript(dir, @"C:\nowhere", null));
             Assert.Equal(script, RipAudioLauncher.FindScript(script, @"C:\nowhere", null));
-            Assert.True(RipAudioLauncher.SupportsUnattended(script));
+            Assert.True(RipAudioLauncher.SupportsMusicTab(script));
             File.WriteAllText(script, "param([string]$Drive)");
-            Assert.False(RipAudioLauncher.SupportsUnattended(script));
+            Assert.False(RipAudioLauncher.SupportsMusicTab(script));
         }
         finally { Directory.Delete(dir, true); }
     }

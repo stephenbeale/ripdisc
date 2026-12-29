@@ -68,11 +68,16 @@ public sealed class MusicOutcome
 
     public string? Folder { get; private set; }
 
+    /// <summary>Why ripaudio stopped without ripping, in its own words, or null.</summary>
+    public string? Stopped { get; private set; }
+
     public void Read(string line)
     {
         var text = line.Trim();
         if (After(text, "Final location: ") is { } folder)
             Folder = folder;
+        else if (After(text, "STOPPED (no questions mode): ") is { } why)
+            Stopped = why;
         else if (Regex.Match(text, @"^Total size: ([\d.,]+) MB$") is { Success: true } size
             && double.TryParse(size.Groups[1].Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var mb))
             _bytes = (long)(mb * 1024 * 1024);

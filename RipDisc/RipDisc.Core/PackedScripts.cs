@@ -7,16 +7,17 @@ internal static class PackedScripts
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RipTools", "app-scripts");
 
     /// <summary>Writes the scripts whose resource names start with the prefix, replacing any that differ.</summary>
-    public static void Write(string prefix, string folder)
+    /// <param name="name">For one script only: its file name.</param>
+    public static void Write(string prefix, string folder, string? name = null)
     {
         var assembly = typeof(PackedScripts).Assembly;
         Directory.CreateDirectory(folder);
-        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(prefix, StringComparison.Ordinal)))
+        foreach (var resource in assembly.GetManifestResourceNames().Where(n => n.StartsWith(prefix, StringComparison.Ordinal)))
         {
-            using var stream = assembly.GetManifestResourceStream(name)!;
+            using var stream = assembly.GetManifestResourceStream(resource)!;
             using var memory = new MemoryStream();
             stream.CopyTo(memory);
-            var path = Path.Combine(folder, name[prefix.Length..]);
+            var path = Path.Combine(folder, name ?? resource[prefix.Length..]);
             if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(memory.ToArray()))
                 File.WriteAllBytes(path, memory.ToArray());
         }

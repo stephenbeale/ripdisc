@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased - Windows App: Audiobooks and Courses, Look Up for CDs, Names for Extras
+
+### Added
+- Music tab, "What is on it: Audiobook or course": a set of CDs is kept like a TV series, `Audiobooks\Author\Title\Disc 2\Title - Disc 2 - 01 - Track.mp3`. The tab says which discs are there, picks the first one missing, and after each disc says "Put in disc 3 of 8, then press Rip CD". MP3 unless you choose another format.
+- Music tab, "Look up...": search by title and artist at MusicBrainz and Apple, and at Open Library for audiobooks. With both boxes empty, or with "From the CD", the disc itself is looked up at MusicBrainz, which also says which disc of a set it is. No key or account. The CD of a drive that is ripping is never read.
+- Music tab, "Folder...": save music, or audiobooks, in any folder. Each is remembered.
+- After an extras disc (Season 0) the app offers to name the extras. It used to offer nothing, because no episode list has them. Click a file to play it, type what it is (or leave it empty), and it becomes `Show (2003)-S02-D3-Extra01-Bloopers.mp4`, with an undo script. "Rename episodes..." does the same for a Season 0 folder picked by hand.
+
+### Fixed
+- The second disc of a music set (disc number 2) was reported as done although nothing was ripped: disc 1's files in the shared folder made ripaudio stop, and the tab did not notice. It is now ripped beside disc 1, and a CD that is not ripped is never shown as finished.
+- A disc that was only partly ripped is carried on with, instead of refused.
+
 ## Unreleased - Windows App: When a Rip Ends
 
 ### Added

@@ -44,7 +44,7 @@ public sealed class MusicToolsTests : IDisposable
     {
         var script = RipAudioLauncher.ScriptToRun(null, _root, null, Path.Combine(_root, "packed"));
         Assert.Equal(Path.Combine(_root, "packed", "ripaudio", "rip-audio.ps1"), script);
-        Assert.True(RipAudioLauncher.SupportsUnattended(script!));
+        Assert.True(RipAudioLauncher.SupportsMusicTab(script!));
         Assert.True(File.Exists(Path.Combine(_root, "packed", "ripaudio", "search-metadata.ps1")));
     }
 
@@ -53,7 +53,7 @@ public sealed class MusicToolsTests : IDisposable
     {
         var own = Put("ripaudio", "rip-audio.ps1");
         Assert.NotEqual(own, RipAudioLauncher.ScriptToRun(own, _root, null, Path.Combine(_root, "packed")));
-        File.WriteAllText(own, "param([switch]$Unattended)");
+        File.WriteAllText(own, "param([switch]$Unattended, [switch]$Audiobook, [string]$OutputFolder)");
         Assert.Equal(own, RipAudioLauncher.ScriptToRun(own, _root, null, Path.Combine(_root, "packed")));
     }
 }

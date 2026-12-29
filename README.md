@@ -50,7 +50,7 @@ This repository contains two implementations of the same disc ripping workflow:
 
 The PowerShell version is the primary implementation and has the most features. The C# version covers core ripping functionality but is behind on some newer features (see [Feature Parity](#feature-parity) below).
 
-> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no genre folders or resume). It has a dark mode (**Dark** at the top), three quality choices with their usual file sizes, and boxes that close to one line. Its **Music tab** rips audio CDs with ripaudio's scripts, which are inside the app; Install buttons there fetch cyanrip and FLAC when they are missing. After a TV disc it offers to name the episodes, with their own names from [TVmaze](https://www.tvmaze.com) (free, no key; data licensed CC BY-SA). In PowerShell: `.\rename-series.ps1 "F:\Series\The World at War" -EpisodeNames`.
+> **Beta:** the Windows app `RipDiscGui.exe` has completed real DVD and Blu-ray rips, but it is new and has fewer features than the PowerShell scripts (no genre folders or resume). It has a dark mode (**Dark** at the top), three quality choices with their usual file sizes, and boxes that close to one line. Its **Music tab** rips audio CDs, and audiobooks or courses on several CDs, with ripaudio's scripts, which are inside the app; Install buttons there fetch cyanrip and FLAC when they are missing. After a disc of extras it offers to name those, and after a TV disc the episodes, with their own names from [TVmaze](https://www.tvmaze.com) (free, no key; data licensed CC BY-SA). In PowerShell: `.\rename-series.ps1 "F:\Series\The World at War" -EpisodeNames`.
 
 ## Features
 
