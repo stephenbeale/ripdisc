@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace RipDisc.Core;
 
 /// <summary>
-/// An audiobook or a course on several CDs, kept like a series: Audiobooks\Author\Title\Disc N.
+/// An audiobook, a course or an album on several CDs, kept like a series: Audiobooks\Author\Title\Disc N.
 /// Folder names follow rip-audio.ps1's ConvertTo-SafeFolderName and Get-AlbumFolder.
 /// </summary>
 public static class AudiobookSet

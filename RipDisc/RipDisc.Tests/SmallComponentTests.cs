@@ -477,7 +477,7 @@ public class RipAudioArgumentsTests
         try
         {
             var script = Path.Combine(dir, RipAudioLauncher.ScriptName);
-            File.WriteAllText(script, "param([switch]$Unattended, [switch]$Audiobook, [string]$OutputFolder)");
+            File.WriteAllText(script, "param([switch]$Unattended, [switch]$Audiobook, [string]$OutputFolder) $script:SetDisc = 0");
             Assert.Equal(script, RipAudioLauncher.FindScript(dir, @"C:\nowhere", null));
             Assert.Equal(script, RipAudioLauncher.FindScript(script, @"C:\nowhere", null));
             Assert.True(RipAudioLauncher.SupportsMusicTab(script));
