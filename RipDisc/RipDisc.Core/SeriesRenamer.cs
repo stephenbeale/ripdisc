@@ -60,6 +60,15 @@ public sealed class SeriesRenamer
         // The renamer leaves Season 0 (extras and specials) alone
         !parts[^1].Equals("Season 0", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Of the folders rips are saving into, the names of the lower-numbered discs beside <paramref name="folder"/>.</summary>
+    public static IReadOnlyList<string> EarlierDiscs(string folder, IEnumerable<string> saving)
+    {
+        static int Disc(string path) => System.Text.RegularExpressions.Regex.Match(Path.GetFileName(path.TrimEnd('\\')), @"(?i)^disc\s*(\d{1,3})$") is { Success: true } m ? int.Parse(m.Groups[1].Value) : 0;
+        var season = Path.GetDirectoryName(folder.TrimEnd('\\'));
+        return saving.Where(f => Disc(f) > 0 && Disc(f) < Disc(folder) && string.Equals(Path.GetDirectoryName(f.TrimEnd('\\')), season, StringComparison.OrdinalIgnoreCase))
+            .Select(f => Path.GetFileName(f.TrimEnd('\\'))).ToList();
+    }
+
     /// <param name="startEpisode">First episode number, or 0 to carry on from the earlier discs.</param>
     /// <param name="kinds">Files the user marked: original name to Episode, Extra or Special.</param>
     /// <param name="episodeNames">Put the episodes' own names, looked up at TVmaze, in the file names.</param>

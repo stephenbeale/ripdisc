@@ -105,8 +105,8 @@ public class RipPipeline
     public string MakeMkvOutputDir => _makemkvOutputDir;
     public string FinalOutputDir => _finalOutputDir;
 
-    /// <summary>Called on the pipeline's thread once the disc is ripped and ejected: the drive is free again.</summary>
-    public Action? DiscFinished { get; init; }
+    /// <summary>Called on the pipeline's thread once the disc is ripped and the drive is free again. False when the disc did not come out.</summary>
+    public Action<bool>? DiscFinished { get; init; }
 
     /// <summary>Whether another running rip will save in this folder, so it is not offered as free.</summary>
     public Func<string, bool>? FolderInUse { get; init; }
@@ -609,10 +609,13 @@ public class RipPipeline
 
         // Eject disc
         _ui.Write($"\nEjecting disc from drive {_driveLetter}...", MessageKind.Warning);
-        _environment.EjectDrive(_driveLetter);
-        _ui.Write("Disc ejected successfully", MessageKind.Success);
-        _logger.Log($"Disc ejected from drive {_driveLetter}");
-        DiscFinished?.Invoke();
+        var isOut = _environment.EjectDrive(_driveLetter);
+        if (isOut)
+            _ui.Write("Disc ejected successfully", MessageKind.Success);
+        else
+            _ui.Write($"The disc did not come out of drive {_driveLetter} - press the button on the drive", MessageKind.Warning);
+        _logger.Log(isOut ? $"Disc ejected from drive {_driveLetter}" : $"Disc did not come out of drive {_driveLetter}");
+        DiscFinished?.Invoke(isOut);
         return true;
     }
 

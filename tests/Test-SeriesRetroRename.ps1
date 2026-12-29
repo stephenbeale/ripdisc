@@ -610,6 +610,18 @@ try {
     $x = Find-TvMazeShow -Title 'Whatever' -ImdbId 'tt0071075'
     Assert-Equal '/lookup/shows?imdb=tt0071075 7' "$($script:Asked -join ',') $($x.Show.Id)" "an IMDb id in the folder name finds the series"
 
+    Write-Host "`nBonus discs:" -ForegroundColor Cyan
+    $bonus = Join-Path $tempRoot 'World (1973) copy\World (1973)'
+    New-DiscFolder (Join-Path $bonus 'Season 1\Disc1') @{ 'a_t00.mp4' = 29; 'a_t01.mp4' = 29; 'a_t02.mp4' = 28; 'a_t03.mp4' = 29 }
+    New-DiscFolder (Join-Path $bonus 'Season 1\Disc2') @{ 'b_t00.mp4' = 29; 'b_t01.mp4' = 6; 'b_t02.mp4' = 12; 'b_t03.mp4' = 7 }
+    $bonusKinds = { param($r) (@($r.Results[-1].Result.Plan | ForEach-Object { "$($_.Kind)" }) -join ',') }
+    $r = Invoke-SeriesRetroRename -Root (Join-Path $bonus 'Season 1\Disc2') -NoTmdb -EpisodeNames -GetDuration $getDuration
+    Assert-Equal 'Special,Extra,Extra,Extra' (& $bonusKinds $r) "disc 2 alone: the unnamed disc 1 holds the whole season, so nothing here is an episode"
+    $r = Invoke-SeriesRetroRename -Root $bonus -NoTmdb -EpisodeNames -GetDuration $getDuration
+    Assert-Equal 'Special,Extra,Extra,Extra' (& $bonusKinds $r) "the same when both discs are named together"
+    $r = Invoke-SeriesRetroRename -Root (Join-Path $bonus 'Season 1\Disc2') -NoTmdb -StartEpisode 1 -GetDuration $getDuration
+    Assert-Equal 'Episode,Extra,Extra,Extra' (& $bonusKinds $r) "without a look-up the first disc's lengths still sort out the clips"
+
     Write-Host "`nA rip is still running:" -ForegroundColor Cyan
     $busyShow = Join-Path $tempRoot 'Busy Show'
     New-DiscFolder (Join-Path $busyShow 'Season 1\Disc1') @{ 'a_t00.mp4' = 50 }

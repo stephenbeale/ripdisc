@@ -375,6 +375,13 @@ function Get-SeriesTitleClassification {
         # rename-series.ps1 -Renumber: episode numbers in the file names are ignored (they
         # are the wrong numbers being fixed), so files are numbered in order from -StartEpisode.
         [switch]$IgnoreNameNumbers,
+        # How long this season's episodes are, known from its earlier discs or (-TypicalIsSlot)
+        # from the broadcast slot at TVmaze. A disc of clips says nothing about that itself.
+        [double]$TypicalSec = 0,
+        [switch]$TypicalIsSlot,
+        # Episodes in the season (TVmaze); 0 = not known. An episode-length title past the last
+        # one is a special.
+        [int]$SeasonEpisodeCount = 0,
         [double]$ShortRatio = 0.6,
         [double]$LongRatio = 1.6,
         [double]$TolerancePct = 0.15,
@@ -411,6 +418,12 @@ function Get-SeriesTitleClassification {
         $members = @($group.Group)
         if ($members.Count -lt 3) { continue }
         $largest = $members | Sort-Object DurationSec -Descending | Select-Object -First 1
+        # Two episodes and a short clip (44, 44, 5) also add up: a real play-all is far longer
+        # than the longest title it plays.
+        $second = ($members | Where-Object { $_ -ne $largest } | Measure-Object -Property DurationSec -Maximum).Maximum
+        if ($largest.DurationSec -lt ($second * 1.5)) { continue }
+        # As long as this season's episodes: it is one, though the clips beside it add up to that
+        if ($TypicalSec -gt 0 -and $largest.DurationSec -lt ($TypicalSec * 1.3)) { continue }
         $sumOthers = ($members | Where-Object { $_ -ne $largest } | Measure-Object -Property DurationSec -Sum).Sum
         if ($largest.DurationSec -ge ($sumOthers * 0.7) -and $largest.DurationSec -le ($sumOthers * 1.3)) {
             $largest.Kind = 'Extra'
@@ -419,6 +432,13 @@ function Get-SeriesTitleClassification {
     }
 
     $medianSec = Get-Median -Values @($known | Where-Object { $_.Kind -ne 'Extra' } | ForEach-Object { $_.DurationSec })
+
+    if ($TypicalSec -gt 0 -and $null -ne $medianSec -and $medianSec -lt ($TypicalSec * $LongRatio)) {
+        # Several titles of about the same length are episodes, whatever the slot was
+        $middle = $medianSec
+        $alike = @($known | Where-Object { [math]::Abs($_.DurationSec - $middle) -le ($middle * 0.2) }).Count
+        if (-not ($TypicalIsSlot -and $alike -ge 3 -and $medianSec -ge ($TypicalSec * 0.4))) { $medianSec = $TypicalSec }
+    }
 
     $runtimeByEpisode = @{}
     foreach ($ep in $TmdbEpisodes) {
@@ -554,6 +574,10 @@ function Get-SeriesTitleClassification {
             if ($null -ne $medianSec -and $item.DurationSec -lt ($medianSec * $ShortRatio)) {
                 $item.Kind = 'Extra'
                 $item.Note = "short (under 60% of typical {0})" -f (Format-SeriesDuration $medianSec)
+            } elseif ($SeasonEpisodeCount -gt 0 -and $nextEpisode -gt $SeasonEpisodeCount) {
+                $item.Kind = 'Special'
+                $item.Note = "the season has only $SeasonEpisodeCount episodes - a special? - check"
+                $item.Mismatch = $true
             } elseif ($null -ne $medianSec -and $item.DurationSec -ge ($medianSec * $LongRatio)) {
                 $item.Kind = 'Episode'
                 $item.Note = "much longer than typical {0} - a special? To mark it: [e]dit, then type {{row}}s - check" -f (Format-SeriesDuration $medianSec)
@@ -984,6 +1008,10 @@ function Invoke-SeriesEpisodeRename {
         # Episode number -> name for this season (Get-TvMazeEpisodeNames). An episode that has
         # its number but no name yet is renamed to get it, keeping the number.
         [hashtable]$EpisodeNames = @{},
+        # See Get-SeriesTitleClassification.
+        [double]$TypicalSec = 0,
+        [switch]$TypicalIsSlot,
+        [int]$SeasonEpisodeCount = 0,
         # Live rips: the names this run made. Any other unnamed file in the folder is left
         # alone. Not given (rename-series.ps1) = every file in the folder.
         [AllowEmptyCollection()][string[]]$OnlyFiles
@@ -1099,6 +1127,9 @@ function Invoke-SeriesEpisodeRename {
         DiscDbMap        = $discDbMap
         Season           = $Season
         IgnoreNameNumbers = [bool]$Renumber
+        TypicalSec       = $TypicalSec
+        TypicalIsSlot    = [bool]$TypicalIsSlot
+        SeasonEpisodeCount = $SeasonEpisodeCount
     }
     if ($GroupOf) {
         $groups = @{}
@@ -1249,21 +1280,27 @@ function Find-TvMazeShow {
     return $answer
 }
 
-# Episode number -> name, ready for a file name, for one season. Throws when TVmaze fails.
-function Get-TvMazeEpisodeNames {
+# One season: Names (episode number -> name, ready for a file name), Count (its episodes) and
+# SlotSec (the usual length of the broadcast slot, 0 = not known). Throws when TVmaze fails.
+function Get-TvMazeSeason {
     param([int]$ShowId, [int]$Season)
     $names = @{}
+    $numbers = @{}
+    $slots = @()
     $wanted = if ($Season -gt 0) { $Season } else { 1 }
     foreach ($page in @(Invoke-TvMazeRequest "/shows/$ShowId/episodes")) {
         foreach ($e in $page) {
             if ([int]$e.season -ne $wanted -or -not $e.number) { continue }
+            $numbers[[int]$e.number] = $true
+            if ([int]$e.runtime -gt 0) { $slots += [double]$e.runtime * 60 }
             # "Episode 5" says nothing the number does not
             if ("$($e.name)" -match '^(?i)(?:episode\s*\d+|tba)$') { continue }
             $name = Get-SeriesExtraLabel -Name $e.name -MaxLength 80
             if ($name) { $names[[int]$e.number] = $name }
         }
     }
-    return $names
+    $slot = Get-Median -Values $slots
+    return [pscustomobject]@{ Names = $names; Count = $numbers.Count; SlotSec = $(if ($slot) { [double]$slot } else { 0 }) }
 }
 
 # ---------------------------------------------------------------------------

@@ -183,6 +183,33 @@ function Split-SeriesUnitsByBusy {
     return [pscustomobject]@{ Units = $keep; LeftOut = $leftOut }
 }
 
+# What the season's earlier discs say about this one: TypicalSec (the length of their episodes,
+# 0 = not known) and Unnamed (episode-length files there without an episode number yet).
+function Get-SeriesEarlierDiscEpisodes {
+    param([string]$SeasonDir, [int]$Disc, [string]$Title, [int]$Season, [scriptblock]$GetDuration = $null)
+    $pattern = Get-SeriesNamePattern -Title $Title -Season $Season
+    $lengths = @(); $unnamed = 0
+    foreach ($dir in @(Get-ChildItem -LiteralPath $SeasonDir -Directory -ErrorAction SilentlyContinue)) {
+        $n = Get-DiscFolderNumber $dir.Name
+        if ($null -eq $n -or $n -ge $Disc) { continue }
+        $raw = @()
+        foreach ($f in @(Get-ChildItem -LiteralPath $dir.FullName -File | Where-Object { $_.Extension -match '^\.(mp4|mkv)$' -and -not $_.Name.StartsWith('._') })) {
+            # No HandBrake scan here: it is slow, and a file still being written has no length yet
+            $d = if ($GetDuration) { & $GetDuration $f.FullName } else { Get-VideoDurationSeconds -Path $f.FullName }
+            if (-not $d) { continue }
+            if ($f.Name -match $pattern) { if ($Matches['ep']) { $lengths += [double]$d } }
+            else { $raw += [pscustomobject]@{ Name = $f.Name; DurationSec = [double]$d } }
+        }
+        if ($raw.Count) {
+            $episodes = @((Get-SeriesTitleClassification -Titles $raw).Items | Where-Object { $_.Kind -eq 'Episode' })
+            $unnamed += $episodes.Count
+            $lengths += @($episodes | ForEach-Object { $_.DurationSec })
+        }
+    }
+    $typical = Get-Median -Values $lengths
+    return [pscustomobject]@{ TypicalSec = $(if ($typical) { [double]$typical } else { 0 }); Unnamed = $unnamed }
+}
+
 # Runs every unit under -Root through Invoke-SeriesEpisodeRename, in season then disc
 # order. Dry run (no -Apply): shows each folder's planned names and changes nothing.
 # Episode numbers continue across the discs of a season - from the earlier discs' renamed
@@ -312,6 +339,15 @@ function Invoke-SeriesRetroRename {
             $suggested = Get-SuggestedStartEpisode -SeasonDir $u.SeasonDir -Disc $u.Disc
             if ($suggested -and [int]$suggested -gt $start) { $start = [int]$suggested; $fromWhere = "after the episodes on earlier discs" }
         }
+        $earlier = $null
+        if ($u.Disc -ge 2) {
+            $earlier = Get-SeriesEarlierDiscEpisodes -SeasonDir $u.SeasonDir -Disc $u.Disc -Title $u.Title -Season $u.Season -GetDuration $GetDuration
+            # Earlier discs not named yet, and not part of this run: count their episodes
+            if ($earlier.Unnamed -gt 0 -and -not $nextBySeason.ContainsKey($key) -and -not $Renumber) {
+                $start = [math]::Max(1, $start) + $earlier.Unnamed
+                $fromWhere = "after $($earlier.Unnamed) episode(s) on earlier discs that have no names yet"
+            }
+        }
         if ($StartEpisode -ge 1 -and -not $startUsed.ContainsKey($key)) {
             # Said on the command line: wins for the first folder of each season, even over
             # earlier discs (an episode missing from the rip leaves a gap they cannot know).
@@ -336,6 +372,7 @@ function Invoke-SeriesRetroRename {
         }
 
         $names = @{}
+        $seasonInfo = $null
         if ($EpisodeNames) {
             if (-not $showByTitle.ContainsKey($u.Title)) {
                 $imdb = if ($u.Directory -match '\[imdbid-(tt\d+)\]') { $Matches[1] } else { "" }
@@ -346,14 +383,15 @@ function Invoke-SeriesRetroRename {
                 $namesKey = "$($lookup.Show.Id) $key"
                 if (-not $namesBySeason.ContainsKey($namesKey)) {
                     try {
-                        $namesBySeason[$namesKey] = Get-TvMazeEpisodeNames -ShowId $lookup.Show.Id -Season $u.Season
-                        $lookup.Message = if ($namesBySeason[$namesKey].Count) { "Episode names: $($lookup.Show.Text), from TVmaze." } else { "No episode names: TVmaze has none for season $key of $($lookup.Show.Text)." }
+                        $namesBySeason[$namesKey] = Get-TvMazeSeason -ShowId $lookup.Show.Id -Season $u.Season
+                        $lookup.Message = if ($namesBySeason[$namesKey].Names.Count) { "Episode names: $($lookup.Show.Text), from TVmaze." } else { "No episode names: TVmaze has none for season $key of $($lookup.Show.Text)." }
                     } catch {
-                        $namesBySeason[$namesKey] = @{}
+                        $namesBySeason[$namesKey] = [pscustomobject]@{ Names = @{}; Count = 0; SlotSec = 0 }
                         $lookup.Message = "No episode names: TVmaze could not be asked ($($_.Exception.Message))."
                     }
                 }
-                $names = $namesBySeason[$namesKey]
+                $seasonInfo = $namesBySeason[$namesKey]
+                $names = $seasonInfo.Names
             }
             Write-Host "  $($lookup.Message)" -ForegroundColor $(if ($names.Count) { 'Gray' } else { 'Yellow' })
             if (-not $lookup.Show) { foreach ($c in $lookup.Choices) { Write-Host "    -TvMazeId $($c.Id)   $($c.Text)" -ForegroundColor Yellow } }
@@ -376,6 +414,11 @@ function Invoke-SeriesRetroRename {
             ReservedSpecials = [int[]]$plannedSpecials
             Renumber         = [bool]$Renumber
         }
+        if ($seasonInfo) { $renameArgs.SeasonEpisodeCount = $seasonInfo.Count }
+        # The earlier discs' episodes are the best measure. The broadcast slot only helps on a
+        # later disc: disc 1 holds episodes, and its own lengths say more than the slot.
+        if ($earlier -and $earlier.TypicalSec -gt 0) { $renameArgs.TypicalSec = $earlier.TypicalSec }
+        elseif ($u.Disc -ge 2 -and $seasonInfo -and $seasonInfo.SlotSec -gt 0) { $renameArgs.TypicalSec = $seasonInfo.SlotSec; $renameArgs.TypicalIsSlot = $true }
         if ($GetDuration) { $renameArgs.GetDuration = $GetDuration }
         $r = Invoke-SeriesEpisodeRename @renameArgs
         $results += [pscustomobject]@{ Unit = $u; Result = $r }
