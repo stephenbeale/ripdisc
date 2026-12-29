@@ -429,20 +429,57 @@ try {
     $failManifest = Join-Path $failDir 'rename-manifest.csv'
     $null = Write-RenameManifest -Plan $plan -ManifestPath $failManifest
     $lock = [System.IO.File]::Open((Join-Path $failDir 'title_t01.mp4'), 'Open', 'Read', 'None')
-    $threw = $false
-    try { Invoke-SeriesRenamePlan -Plan $plan -MaxRetries 1 -RetryDelaySec 0 6>$null | Out-Null } catch { $threw = $true } finally { $lock.Close() }
-    Assert-True $threw 'a locked file stops the rename part-way through'
+    try { $outcome = Invoke-SeriesRenamePlan -Plan $plan -MaxRetries 2 -RetryDelaySec 0 6>$null } finally { $lock.Close() }
+    Assert-Equal '2 title_t01.mp4' "$($outcome.Renamed) $($outcome.Locked.OriginalName)" 'a locked file does not stop the others, and is reported'
     Assert-Equal 3 @(Import-Csv $failManifest).Count 'the manifest already lists every planned rename'
-    Assert-True ((Test-Path (Join-Path $failDir 'Fargo-S01-E05.mp4')) -and (Test-Path (Join-Path $failDir 'title_t01.mp4'))) 'first file renamed, the locked one untouched (no-season -> S01)'
+    Assert-True ((Test-Path (Join-Path $failDir 'Fargo-S01-E05.mp4')) -and (Test-Path (Join-Path $failDir 'Fargo-S01-E07.mp4')) -and (Test-Path (Join-Path $failDir 'title_t01.mp4'))) 'the files before and after it are renamed, the locked one untouched (no-season -> S01)'
 
     $result = Invoke-SeriesEpisodeRename -Directory $failDir -Title 'Fargo' -Season 0 -StartEpisode 5 `
         -ReadInput (New-InputQueue @('')) -GetDuration { param($p) 2640 } 6>$null
     $names = (Get-ChildItem -LiteralPath $failDir -Filter '*.mp4' | Sort-Object Name | ForEach-Object { $_.Name }) -join ','
     Assert-Equal 'Fargo-S01-E05.mp4,Fargo-S01-E06.mp4,Fargo-S01-E07.mp4' $names 're-running picks up where it stopped without renumbering the finished file'
-    Assert-Equal 5 @(Import-Csv $failManifest).Count 'the re-run appends to the existing manifest'
+    Assert-Equal 4 @(Import-Csv $failManifest).Count 'the re-run appends to the existing manifest'
     $undo = & $undoPath -ManifestPath $failManifest 3>$null 6>$null
     $names = (Get-ChildItem -LiteralPath $failDir -Filter '*.mp4' | Sort-Object Name | ForEach-Object { $_.Name }) -join ','
     Assert-Equal 'title_t00.mp4,title_t01.mp4,title_t02.mp4' $names 'undo restores every file, warning on the stale rows from the failed attempt'
+
+    Write-Host "`nA file another program has open" -ForegroundColor Cyan
+    $realRename = ${function:Invoke-SeriesRenamePlan}
+    function Invoke-SeriesRenamePlan { param([object[]]$Plan) & $realRename -Plan $Plan -MaxRetries 2 -RetryDelaySec 0 }
+
+    $useDir = Join-Path $tempRoot 'Series\Use\Season 1\Disc1'
+    New-Item -ItemType Directory -Path $useDir -Force | Out-Null
+    'a.mp4', 'b.mp4', 'c.mp4' | ForEach-Object { Set-Content -LiteralPath (Join-Path $useDir $_) -Value $_ }
+    $useManifest = Join-Path $useDir 'rename-manifest.csv'
+    $useArgs = @{ Directory = $useDir; Title = 'Use'; Season = 1; StartEpisode = 1; GetDuration = { param($p) 2640 }; AutoAccept = $true; UndoScriptSource = $undoPath }
+    $lock = [System.IO.File]::Open((Join-Path $useDir 'b.mp4'), 'Open', 'Read', 'Read')
+    try { $r = Invoke-SeriesEpisodeRename @useArgs 6>$null } finally { $lock.Close() }
+    Assert-Equal '2 b.mp4' "$($r.Renamed) $($r.Locked.OriginalName)" 'the result says how many were renamed and which file was in use'
+    Assert-Equal 'a.mp4,c.mp4' (@(Import-Csv $useManifest).OriginalName -join ',') 'the undo list holds only what was renamed'
+    $r = Invoke-SeriesEpisodeRename @useArgs 6>$null
+    Assert-Equal 'b.mp4' ("$(Get-Content -LiteralPath (Join-Path $useDir 'Use-S01-E02.mp4'))") 'the next run gives it the number that was kept for it'
+    Assert-Equal 0 $r.Locked.Count 'nothing in use then'
+    $undo = & $undoPath -ManifestPath $useManifest 3>$null 6>$null
+    Assert-Equal '3 0' "$($undo.Restored) $($undo.Skipped)" 'undo restores all three without warnings'
+
+    $lock = [System.IO.File]::Open((Join-Path $useDir 'a.mp4'), 'Open', 'Read', 'Read')
+    $lock2 = [System.IO.File]::Open((Join-Path $useDir 'b.mp4'), 'Open', 'Read', 'Read')
+    $lock3 = [System.IO.File]::Open((Join-Path $useDir 'c.mp4'), 'Open', 'Read', 'Read')
+    try { $r = Invoke-SeriesEpisodeRename @useArgs 6>$null } finally { $lock.Close(); $lock2.Close(); $lock3.Close() }
+    Assert-True ($r.Renamed -eq 0 -and $r.Locked.Count -eq 3 -and -not (Test-Path -LiteralPath $useManifest)) 'all in use: no undo list is left behind'
+
+    # -Renumber: E02 -> E01, E03 -> E02, so the files need each other's names
+    $numDir = Join-Path $tempRoot 'Series\Num\Season 1\Disc1'
+    New-Item -ItemType Directory -Path $numDir -Force | Out-Null
+    'Num-S01-E02.mp4', 'Num-S01-E03.mp4', 'Num-S01-E04.mp4' | ForEach-Object { Set-Content -LiteralPath (Join-Path $numDir $_) -Value $_ }
+    $numArgs = @{ Directory = $numDir; Title = 'Num'; Season = 1; StartEpisode = 1; GetDuration = { param($p) 2640 }; AutoAccept = $true; Renumber = $true }
+    $lock = [System.IO.File]::Open((Join-Path $numDir 'Num-S01-E03.mp4'), 'Open', 'Read', 'Read')
+    try { $r = Invoke-SeriesEpisodeRename @numArgs 6>$null } finally { $lock.Close() }
+    Assert-Equal 'Num-S01-E02.mp4,Num-S01-E03.mp4,Num-S01-E04.mp4' ((Get-ChildItem -LiteralPath $numDir -File | Sort-Object Name).Name -join ',') 'renumbering with one in use: every file is back under its name, no list left'
+    Assert-Equal '0 Num-S01-E03.mp4' "$($r.Renamed) $($r.Locked.OriginalName)" 'and it says which one'
+    $r = Invoke-SeriesEpisodeRename @numArgs 6>$null
+    Assert-Equal '3 Num-S01-E03.mp4' "$($r.Renamed) $(Get-Content -LiteralPath (Join-Path $numDir 'Num-S01-E02.mp4'))" 'the next run renumbers them'
+    ${function:Invoke-SeriesRenamePlan} = $realRename
 
     Write-Host "`nNo overwrite, decline and edit at the confirmation prompt" -ForegroundColor Cyan
 

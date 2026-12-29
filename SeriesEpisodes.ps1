@@ -880,54 +880,85 @@ function Write-RenameManifest {
     return $rows.Count
 }
 
+# Takes rows out of the manifest whose rename never happened (the file was locked). Left in,
+# undo-rename.ps1 could later apply them to another file that got that name. When the file
+# cannot be rewritten the rows stay: undo then only warns about them in the normal case.
+function Remove-RenameManifestRows {
+    param([object[]]$Plan, [string]$ManifestPath)
+
+    $temp = "$ManifestPath.tmp"
+    try {
+        $rows = [System.Collections.ArrayList]@(Import-Csv -LiteralPath $ManifestPath)
+        foreach ($p in $Plan) {
+            # The newest matching row is this run's; older ones are records of real renames
+            for ($i = $rows.Count - 1; $i -ge 0; $i--) {
+                if ($rows[$i].OriginalName -eq $p.OriginalName -and $rows[$i].NewName -eq $p.NewName) { $rows.RemoveAt($i); break }
+            }
+        }
+        if ($rows.Count -eq 0) { Remove-Item -LiteralPath $ManifestPath -ErrorAction Stop; return }
+        $rows | Export-Csv -LiteralPath $temp -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+        Move-Item -LiteralPath $temp -Destination $ManifestPath -Force -ErrorAction Stop
+    } catch {
+        Write-Log "WARNING: could not take the unused rows out of ${ManifestPath}: $($_.Exception.Message)"
+        Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # Renames each planned file. Never overwrites: a target that already exists is skipped
-# with a warning. File-lock IOExceptions are retried, matching the rest of Step 3.
+# with a warning. A file another program has open does not hold up the others: they are
+# renamed first, the locked ones are tried again a few times, and what is still locked
+# keeps its name and comes back in Locked.
 function Invoke-SeriesRenamePlan {
-    param([object[]]$Plan, [int]$MaxRetries = 10, [int]$RetryDelaySec = 5)
+    param([object[]]$Plan, [int]$MaxRetries = 4, [int]$RetryDelaySec = 5)
 
     $renamed = 0
     $skipped = 0
-    foreach ($p in $Plan) {
-        if ($p.Unchanged) { continue }
-        if ($p.Skip -or (Test-Path -LiteralPath $p.NewPath)) {
-            Write-Host "  SKIPPED $($p.OriginalName): $($p.NewName) already exists - not overwriting" -ForegroundColor Red
-            Write-Log "WARNING: Not renaming $($p.OriginalName) - target $($p.NewName) already exists"
-            $skipped++
-            continue
-        }
-        if (-not (Test-Path -LiteralPath $p.OriginalPath)) {
-            Write-Host "  SKIPPED $($p.OriginalName): file not found" -ForegroundColor Red
-            Write-Log "WARNING: Not renaming $($p.OriginalName) - file not found"
-            $skipped++
-            continue
-        }
-        # Extras move into the series-level Season 0 folder; create it on first use only,
-        # so a series with no extras gets no empty folder.
-        $targetDir = Split-Path -Parent $p.NewPath
-        if (-not (Test-Path -LiteralPath $targetDir)) {
-            New-Item -ItemType Directory -Path $targetDir -Force -ErrorAction Stop | Out-Null
-        }
-        for ($attempt = 1; $attempt -le $MaxRetries; $attempt++) {
+    $waiting = @($Plan | Where-Object { -not $_.Unchanged })
+    for ($attempt = 1; $waiting.Count -gt 0; $attempt++) {
+        $locked = @()
+        foreach ($p in $waiting) {
+            if ($p.Skip -or (Test-Path -LiteralPath $p.NewPath)) {
+                Write-Host "  SKIPPED $($p.OriginalName): $($p.NewName) already exists - not overwriting" -ForegroundColor Red
+                Write-Log "WARNING: Not renaming $($p.OriginalName) - target $($p.NewName) already exists"
+                $skipped++
+                continue
+            }
+            if (-not (Test-Path -LiteralPath $p.OriginalPath)) {
+                Write-Host "  SKIPPED $($p.OriginalName): file not found" -ForegroundColor Red
+                Write-Log "WARNING: Not renaming $($p.OriginalName) - file not found"
+                $skipped++
+                continue
+            }
             try {
+                # Extras move into the series-level Season 0 folder; create it on first use only,
+                # so a series with no extras gets no empty folder.
+                $targetDir = Split-Path -Parent $p.NewPath
+                if (-not (Test-Path -LiteralPath $targetDir)) {
+                    New-Item -ItemType Directory -Path $targetDir -Force -ErrorAction Stop | Out-Null
+                }
                 # Move-Item, not Rename-Item, so extras can change folder. Same volume, so
                 # it is still a rename on disk; it never overwrites (no -Force).
                 Move-Item -LiteralPath $p.OriginalPath -Destination $p.NewPath -ErrorAction Stop
-                break
-            } catch [System.IO.IOException] {
-                if ($attempt -eq $MaxRetries) {
-                    Write-Host "  FAILED to rename $($p.OriginalName) after $MaxRetries attempts: $_" -ForegroundColor Red
-                    Write-Log "ERROR: Failed to rename $($p.OriginalName) after $MaxRetries attempts: $_"
-                    throw
-                }
-                Write-Host "  File locked: $($p.OriginalName) - retrying in ${RetryDelaySec}s (attempt $attempt/$MaxRetries)..." -ForegroundColor Yellow
-                Start-Sleep -Seconds $RetryDelaySec
+            } catch {
+                if ($_.Exception -isnot [System.IO.IOException] -and $_.Exception -isnot [System.UnauthorizedAccessException]) { throw }
+                Write-Log "Not renamed yet (attempt $attempt/$MaxRetries): $($p.OriginalName) - $($_.Exception.Message)"
+                $locked += $p
+                continue
             }
+            Write-Host "  $($p.OriginalName) -> $($p.NewName)" -ForegroundColor Gray
+            Write-Log "Renamed ($($p.Kind)): $($p.OriginalName) -> $($p.NewName)"
+            $renamed++
         }
-        Write-Host "  $($p.OriginalName) -> $($p.NewName)" -ForegroundColor Gray
-        Write-Log "Renamed ($($p.Kind)): $($p.OriginalName) -> $($p.NewName)"
-        $renamed++
+        $waiting = @($locked)
+        if ($waiting.Count -eq 0 -or $attempt -ge $MaxRetries) { break }
+        Write-Host "  In use: $(@($waiting | ForEach-Object { $_.OriginalName }) -join ', ') - trying again in ${RetryDelaySec}s (attempt $attempt/$MaxRetries)..." -ForegroundColor Yellow
+        Start-Sleep -Seconds $RetryDelaySec
     }
-    return [pscustomobject]@{ Renamed = $renamed; Skipped = $skipped }
+    foreach ($p in $waiting) {
+        Write-Host "  NOT RENAMED $($p.OriginalName): another program has it open" -ForegroundColor Red
+        Write-Log "WARNING: Not renamed, still in use after $attempt attempt(s): $($p.OriginalName)"
+    }
+    return [pscustomobject]@{ Renamed = $renamed; Skipped = $skipped; Locked = @($waiting) }
 }
 
 # Episode numbers missing between -StartEpisode and the highest already-named episode
@@ -1171,6 +1202,7 @@ function Invoke-SeriesEpisodeRename {
     # first. Both steps are manifest rows, so undo-rename.ps1 (last row first) walks back
     # through the temporary names for any shuffle, swaps included.
     $runPlan = $plan
+    $shuffle = $false
     if ($Renumber -and @($plan | Where-Object { -not $_.Skip -and (Test-Path -LiteralPath $_.NewPath) }).Count -gt 0) {
         $stamp = Get-Date -Format 'yyyyMMddHHmmss'
         $moving = @($plan | Where-Object { -not $_.Skip })
@@ -1185,6 +1217,7 @@ function Invoke-SeriesEpisodeRename {
                 OriginalPath = $toTemp[$i].NewPath; NewPath = $p.NewPath; Skip = $false; Unchanged = $false }
         })
         $runPlan = @($toTemp) + @($fromTemp)
+        $shuffle = $true
         Write-Log "Series rename (-Renumber): new names overlap current ones - renaming via temporary names ($($moving.Count) file(s))"
     }
 
@@ -1203,28 +1236,59 @@ function Invoke-SeriesEpisodeRename {
 
     if ($UndoScriptSource -and (Test-Path -LiteralPath $UndoScriptSource)) {
         $undoTarget = Join-Path $Directory 'undo-rename.ps1'
-        Copy-Item -LiteralPath $UndoScriptSource -Destination $undoTarget -Force
-        Write-Log "Undo script copied: $undoTarget"
+        try {
+            Copy-Item -LiteralPath $UndoScriptSource -Destination $undoTarget -Force -ErrorAction Stop
+            Write-Log "Undo script copied: $undoTarget"
+        } catch {
+            # Open in an editor, say: the one already there does the job
+            Write-Log "WARNING: undo script not copied to ${undoTarget}: $($_.Exception.Message)"
+        }
     } elseif ($UndoScriptSource) {
         Write-Host "  WARNING: undo script not found at $UndoScriptSource - use the repo's undo-rename.ps1 -ManifestPath `"$manifestPath`"" -ForegroundColor Yellow
         Write-Log "WARNING: undo script not found at $UndoScriptSource"
     }
 
-    $outcome = Invoke-SeriesRenamePlan -Plan $runPlan
-    if ($runPlan.Count -ne $plan.Count) {
-        # Two steps per file: report files, not steps
-        $outcome = [pscustomobject]@{ Renamed = [int][math]::Floor($outcome.Renamed / 2); Skipped = $outcome.Skipped }
+    if ($shuffle) {
+        # Two steps per file. The files swap names among themselves, so one that cannot move
+        # would leave another without its name: then all of them keep the names they had.
+        $outcome = Invoke-SeriesRenamePlan -Plan $toTemp
+        if ($outcome.Locked.Count -gt 0) {
+            $stuck = @($outcome.Locked)
+            $back = @($toTemp | Where-Object { $stuck -notcontains $_ -and (Test-Path -LiteralPath $_.NewPath) } | ForEach-Object {
+                [pscustomobject]@{ OriginalName = $_.NewName; NewName = $_.OriginalName; Kind = $_.Kind; OriginalPath = $_.NewPath; NewPath = $_.OriginalPath; Skip = $false; Unchanged = $false }
+            })
+            $undone = if ($back.Count) { Invoke-SeriesRenamePlan -Plan $back } else { [pscustomobject]@{ Locked = @() } }
+            $stillTemp = @($undone.Locked | ForEach-Object { $_.OriginalName })
+            Remove-RenameManifestRows -Plan @($runPlan | Where-Object { $stillTemp -notcontains $_.NewName }) -ManifestPath $manifestPath
+            Write-Host "  The new numbers swap names between these files, so none was renamed. Close the program and run it again." -ForegroundColor Yellow
+            Write-Log "Series rename (-Renumber): a file was in use - every file put back under its old name"
+            $outcome = [pscustomobject]@{ Renamed = 0; Skipped = $outcome.Skipped; Locked = $stuck }
+        } else {
+            $second = Invoke-SeriesRenamePlan -Plan $fromTemp
+            $outcome = [pscustomobject]@{ Renamed = $second.Renamed; Skipped = $second.Skipped; Locked = @($second.Locked) }
+            if ($outcome.Locked.Count) { Remove-RenameManifestRows -Plan $outcome.Locked -ManifestPath $manifestPath }
+        }
+    } else {
+        $outcome = Invoke-SeriesRenamePlan -Plan $runPlan
+        if ($outcome.Locked.Count) { Remove-RenameManifestRows -Plan $outcome.Locked -ManifestPath $manifestPath }
     }
-    $episodes =@($plan | Where-Object { $_.Kind -eq 'Episode' -and -not $_.Skip }).Count
-    $extras = @($plan | Where-Object { $_.Kind -eq 'Extra' -and -not $_.Skip }).Count
-    $specials = @($plan | Where-Object { $_.Kind -eq 'Special' -and -not $_.Skip }).Count
+    $locked = @($outcome.Locked)
+    $given = @($plan | Where-Object { -not $_.Skip -and (Test-Path -LiteralPath $_.NewPath) -and -not (Test-Path -LiteralPath $_.OriginalPath) })
+    $episodes = @($given | Where-Object { $_.Kind -eq 'Episode' }).Count
+    $extras = @($given | Where-Object { $_.Kind -eq 'Extra' }).Count
+    $specials = @($given | Where-Object { $_.Kind -eq 'Special' }).Count
     $specialsText = if ($specials) { ", $specials special(s)" } else { "" }
     Write-Host "Renamed $($outcome.Renamed) file(s) ($episodes episode(s), $extras extra(s)$specialsText)$(if ($outcome.Skipped) { ", skipped $($outcome.Skipped)" })" -ForegroundColor Green
     if ($extras + $specials -gt 0) { Write-Host "  Extras / specials moved to: $extrasDir" -ForegroundColor Gray }
-    Write-Host "  To undo: & `"$(Join-Path $Directory 'undo-rename.ps1')`"   (add -WhatIf to preview)" -ForegroundColor Gray
-    Write-Log "Series rename: $($outcome.Renamed) renamed, $($outcome.Skipped) skipped"
+    if ($locked.Count -gt 0) {
+        Write-Host "  $($locked.Count) file(s) kept the old name because another program has them open:" -ForegroundColor Yellow
+        foreach ($p in $locked) { Write-Host "    $($p.OriginalName)" -ForegroundColor Yellow }
+        Write-Host "  Close that program, then run: .\rename-series.ps1 `"$Directory`" -Apply" -ForegroundColor Yellow
+    }
+    if ($outcome.Renamed -gt 0) { Write-Host "  To undo: & `"$(Join-Path $Directory 'undo-rename.ps1')`"   (add -WhatIf to preview)" -ForegroundColor Gray }
+    Write-Log "Series rename: $($outcome.Renamed) renamed, $($outcome.Skipped) skipped, $($locked.Count) in use"
 
-    return [pscustomobject]@{ Renamed = $outcome.Renamed; Skipped = $outcome.Skipped; Declined = $false; ManifestPath = $manifestPath; Plan = $plan; DryRun = $false }
+    return [pscustomobject]@{ Renamed = $outcome.Renamed; Skipped = $outcome.Skipped; Declined = $false; ManifestPath = $manifestPath; Plan = $plan; DryRun = $false; Locked = $locked }
 }
 
 # ---------------------------------------------------------------------------

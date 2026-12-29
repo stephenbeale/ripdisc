@@ -184,7 +184,8 @@ if ($PlanJson) {
     })
     $report = [pscustomobject]@{ Folders = $summary.Units; Renamed = $summary.Renamed; Skipped = $summary.Skipped
         Failed = @($summary.Results | Where-Object { $_.Result.Failed }).Count; Items = $items; Names = $summary.Names
-        LeftOut = @($summary.LeftOut | Where-Object { $_ }) }
+        LeftOut = @($summary.LeftOut | Where-Object { $_ })
+        Locked = @($summary.Locked | Where-Object { $_ }) }
     [System.IO.File]::WriteAllText($PlanJson, (ConvertTo-Json -InputObject $report -Depth 6))
 }
 if ($Apply -and $summary.Units -gt 0) { Write-Host "Log: $script:LogFile" -ForegroundColor Gray }

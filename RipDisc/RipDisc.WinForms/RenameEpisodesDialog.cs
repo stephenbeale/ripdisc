@@ -41,7 +41,7 @@ internal sealed class RenameEpisodesDialog : RenameWindow
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public Action<bool>? NamesChosen { get; init; }
 
-    /// <summary>What was done, or null when the names were kept.</summary>
+    /// <summary>What was done, all attempts together, or null when the names were kept.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public RenameReport? Done { get; private set; }
 
@@ -51,6 +51,13 @@ internal sealed class RenameEpisodesDialog : RenameWindow
     /// <summary>Earlier discs of the season still being ripped ("Disc1"): the numbers are a guess until they are done.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public Func<IReadOnlyList<string>> NotFinished { get; init; } = Array.Empty<string>;
+    /// <summary>What each file is, by its original name, when that is known already; and what the user said here.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public IReadOnlyDictionary<string, string> Kinds
+    {
+        get => _kinds;
+        init { foreach (var (name, kind) in value) _kinds[name] = kind; }
+    }
     private IReadOnlyList<string> _busy = Array.Empty<string>(); // as in the list on screen
 
     public RenameEpisodesDialog(SeriesRenamer renamer, string folder, bool episodeNames) : base(folder)
@@ -254,33 +261,57 @@ internal sealed class RenameEpisodesDialog : RenameWindow
             return;
         }
         Renaming = true;
-        _rename.Enabled = _keep.Enabled = _first.Enabled = _list.Enabled = _names.Enabled = _which.Enabled = false;
-        foreach (var mark in _marks)
-            mark.Enabled = false;
+        _rename.Enabled = false;
+        AllowChanges(false);
         Say("Renaming...", Theme.Muted);
         string? problem = null;
         try
         {
-            Done = await _renamer.RunAsync(Folder, apply: true, _start, _kinds, default, _names.Checked, _showId, _busy);
-            if (Done.Failed > 0)
-                problem = "The files could not be renamed: the undo list could not be written there. They keep their names.";
+            var report = await _renamer.RunAsync(Folder, apply: true, _start, _kinds, default, _names.Checked, _showId, _busy);
+            Done = report with { Renamed = report.Renamed + (Done?.Renamed ?? 0) };
+            if (report.Failed > 0)
+                problem = "The undo list, rename-manifest.csv, could not be written there, so those files keep their names. Is it open in another program? Close it, then press Try again.";
+            if (report.LockedText() is { Length: > 0 } locked)
+            {
+                problem = $"{(report.Renamed > 0 ? $"{report.Renamed} file(s) renamed. " : "")}{locked} {problem}".TrimEnd();
+                // On its own a file can look like something else: it stays what it was in the whole list
+                foreach (var file in report.Locked!.Where(f => f.Kind.Length > 0))
+                    _kinds[file.Name] = file.Kind;
+            }
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             problem = ex.Message;
         }
         Renaming = false;
+        // Later discs count on from the names just given
+        foreach (var other in Open.OfType<RenameEpisodesDialog>().Where(d => d != this && !d.Renaming).ToList())
+            other.WaitForPreview();
         if (problem == null)
         {
             Close();
-            // Later discs count on from the names just given
-            foreach (var other in Open.OfType<RenameEpisodesDialog>().Where(d => d != this && !d.Renaming).ToList())
-                other.WaitForPreview();
             return;
         }
-        Say(problem, Theme.Bad);
-        _keep.Enabled = true;
+        AllowChanges(true);
         _keep.Text = "Close";
+        _rename.Text = "Try again";
+        await PreviewAsync(); // the list now holds what is left
+        if (!IsDisposed)
+            Say(problem = _rename.Enabled ? problem : $"{problem} {_message.Text}", Theme.Bad);
+        // Says so when the file is free
+        var waiting = Done?.Locked ?? Array.Empty<LockedFile>();
+        while (waiting.Count > 0 && !IsDisposed && _message.Text == problem)
+        {
+            await Task.Delay(1000);
+            if (!IsDisposed && _message.Text == problem && _rename.Enabled && !waiting.Any(f => FileUse.InUse(f.Path)))
+                Say($"{(waiting.Count == 1 ? $"{waiting[0].Name} is" : "Those files are")} free now. Press Try again.", Theme.Ink);
+        }
+    }
+
+    private void AllowChanges(bool on)
+    {
+        foreach (var control in new Control[] { _keep, _first, _list, _names, _which }.Concat(_marks))
+            control.Enabled = on;
     }
 
     private void Say(string text, Color colour)

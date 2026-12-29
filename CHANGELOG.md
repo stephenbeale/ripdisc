@@ -15,6 +15,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - After an extras disc (Season 0) the app offers to name the extras. It used to offer nothing, because no episode list has them. Click a file to play it, type what it is (or leave it empty), and it becomes `Show (2003)-S02-D3-Extra01-Bloopers.mp4`, with an undo script. "Rename episodes..." does the same for a Season 0 folder picked by hand.
 
 ### Fixed
+- Naming episodes when one file is open in another program: it stopped there and left the files after it unnamed. The others are renamed now, that file keeps its old name and its number is kept for it, and you are told which one it is. The app also says which program has it open, has "Try again", and offers the rest again once it is closed. Also in the scripts.
 - The window offering episode names opened behind the main window after a rip, so it looked as if nothing was offered. It now stays in front, beside the form. A disc whose earlier disc is still being ripped is offered when that one is finished, as its numbers follow on.
 - Bonus discs: short clips were named as episodes because a disc was only measured against itself. The season's earlier discs, or its programme length at TVmaze, are used now, and an episode-length title past the end of the season becomes a special. Also in `rename-series.ps1`.
 - Two episodes and a short clip: the first episode was taken for a "play all".
