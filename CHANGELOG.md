@@ -20,6 +20,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - The Music tab's boxes (Music CD, Save to, Reading) close to one line that says what is in them, like the other tabs' boxes, and stay that way.
 - A new rip in a Music tab starts with an empty screen, as in the other tabs. Earlier rips are under Logs.
 - Music: a disc number saves the disc in its own folder (`Album\Disc 2`), like audiobooks, instead of mixing all discs in one folder as `2.01`, `2.02`.
+- Music tab: "Default" beside the format makes it, with its bitrate, the one new tabs start with. Music and audiobooks each have their own.
+- "DVD / Blu-ray | Music CD" at the top of every tab's options switches the tab between the two; what was typed is kept for switching back. While the tab rips, it opens a new tab. Until now a Music tab needed a right-click on a tab.
+- Music tab: before ripping, it says what is on the CD: how many tracks, how long, which album and disc it is, and the names of its first and last track.
 - "Safe to close": the buttons are in the order Yes, No, Show log.
 
 ## Unreleased - Windows App: When a Rip Ends

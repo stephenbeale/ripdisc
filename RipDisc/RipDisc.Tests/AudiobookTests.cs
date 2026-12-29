@@ -107,6 +107,15 @@ public class MusicLookupTests
     private static readonly CdToc Disc = new(1, 45150, new[] { 150, 15150, 30150 });
 
     [Fact]
+    public async Task ByDisc_GivesTheFirstAndLastTrackOfThisDisc()
+    {
+        var set = """{"releases":[{"title":"French","media":[{"position":1,"track-count":1,"tracks":[{"title":"Other"}]},{"position":2,"track-count":3,"discs":[{"id":"@ID"}],"tracks":[{"title":"Hello"},{"title":"Middle"},{"title":"Goodbye"}]}]}]}""";
+        var match = (await new MusicLookup((_, _) => Task.FromResult<string?>(set.Replace("@ID", Disc.DiscId)), TimeSpan.Zero).ByDiscAsync(Disc)).Found.Single();
+        Assert.Equal(string.Join(Environment.NewLine, "3 tracks, 10:00. French, disc 2 of 2", "First: Hello", "Last: Goodbye"), MusicMatch.Contents(3, "10:00", match));
+        Assert.Equal("1 track, 4:00", MusicMatch.Contents(1, "4:00", null));
+    }
+
+    [Fact]
     public async Task ByDisc_SaysWhichDiscOfTheSetItIs()
     {
         string? asked = null;
@@ -207,5 +216,15 @@ public sealed class SeriesExtrasTests : IDisposable
         Assert.Single(SeriesExtras.Apply(_folder, plan));
         Assert.Equal("S02-D1-Extra01", File.ReadAllText(Path.Combine(_folder, $"{Title}-S02-D1-Extra01.mp4")));
         Assert.True(File.Exists(Path.Combine(_folder, $"{Title}-A1_t00.mp4")));
+    }
+
+    [Theory]
+    [InlineData("flac", 0, "flac")]
+    [InlineData("mp3", 192, "mp3@192")]
+    [InlineData("flac,mp3", 320, "flac,mp3@320")]
+    public void FormatKey_ReadsBack(string format, int quality, string key)
+    {
+        Assert.Equal(key, RipAudioOptions.FormatKey(format, quality));
+        Assert.Equal((format, quality), RipAudioOptions.ReadFormatKey(key));
     }
 }

@@ -11,6 +11,16 @@ public sealed record RipAudioOptions
     public string Format { get; init; } = "flac";
     /// <summary>kbps for lossy formats (32-320); 0 = the encoder's default.</summary>
     public int Quality { get; init; }
+    /// <summary>Format and bitrate as one text for the settings: "mp3@192", or "mp3" without a bitrate.</summary>
+    public static string FormatKey(string format, int quality) => quality > 0 ? $"{format}@{quality}" : format;
+
+    /// <summary>The format and bitrate (0 = none) of a <see cref="FormatKey"/>.</summary>
+    public static (string Format, int Quality) ReadFormatKey(string key)
+    {
+        var parts = key.Split('@', 2);
+        return (parts[0].Trim(), parts.Length > 1 && int.TryParse(parts[1], out var quality) ? quality : 0);
+    }
+
     /// <summary>Save here instead of the drive's Music or Audiobooks folder: "F:\Talk".</summary>
     public string? OutputFolder { get; init; }
     /// <summary>An audiobook or course: Audiobooks\Author\Title\Disc N (see <see cref="AudiobookSet"/>).</summary>

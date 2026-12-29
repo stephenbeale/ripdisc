@@ -73,7 +73,11 @@ internal sealed class MusicLookupDialog : ThemedForm
         _list.SelectedIndexChanged += (_, _) =>
         {
             if (_list.SelectedItem is MusicMatch m)
+            {
                 (_title.Text, _artist.Text) = (m.Title, m.Artist);
+                if (m.FirstTrack.Length > 0)
+                    Say($"First track: {m.FirstTrack}. Last: {m.LastTrack}.", Theme.Ink);
+            }
         };
         _list.DoubleClick += (_, _) => { if (_list.SelectedItem != null) Accept(); };
         _ok.Click += (_, _) => Accept();

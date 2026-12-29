@@ -5,8 +5,12 @@ namespace RipDisc.WinForms.Ui;
 /// <summary>One tab: its session and the control that shows it.</summary>
 internal sealed class SessionTab
 {
-    public required ITabSession Session { get; init; }
-    public required Control Content { get; init; }
+    public required int Number { get; init; }
+    public required ITabSession Session { get; set; }
+    public Control Content => (Control)Session;
+
+    /// <summary>The form of the other kind of disc, kept as it was when the user switched away from it.</summary>
+    public ITabSession? Spare { get; set; }
 }
 
 /// <summary>
