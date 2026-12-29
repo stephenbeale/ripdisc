@@ -16,6 +16,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - The second disc of a music set (disc number 2) was reported as done although nothing was ripped: disc 1's files in the shared folder made ripaudio stop, and the tab did not notice. It is now ripped beside disc 1, and a CD that is not ripped is never shown as finished.
 - A disc that was only partly ripped is carried on with, instead of refused.
 
+### Changed
+- "Safe to close": the buttons are in the order Yes, No, Show log.
+
 ## Unreleased - Windows App: When a Rip Ends
 
 ### Added
