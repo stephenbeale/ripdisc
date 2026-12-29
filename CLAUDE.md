@@ -19,6 +19,12 @@ Older session notes (2026-01-19 to 2026-08-31) are archived verbatim in
 [docs/session-history.md](docs/session-history.md). Search there for the history
 behind a feature or fix; only the current notes are kept here.
 
+### 2026-12-29 - Notes only; NEXT SESSION items
+
+1. **Bug found, not fixed:** a disc with two episodes and one short extra (44, 44, 5 min) has its first episode taken for a "play all" in `Get-SeriesTitleClassification` (`SeriesEpisodes.ps1`). Fix idea: a play-all must be at least 1.5x any other title.
+2. Credit TheDiscDB (Apache 2.0) in the README and the About box for the disc content hash method.
+3. Carry forward the 2026-12-28 NEXT SESSION list (below).
+
 ### 2026-12-28 - Temporary folder, repeated titles, Help, rename beside a rip (#282-#288 MERGED, main = 5ce8a9e)
 
 **Not in any release** (latest is pre-release `v1.1.0-beta.3`); the same is true of #276-#282.
