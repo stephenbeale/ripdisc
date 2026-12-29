@@ -12,6 +12,9 @@ internal sealed class EjectButton : FlatButton
     /// <summary>Opens the tray; for tests.</summary>
     internal Func<string, string?> OpenTray { get; set; } = DiscTray.Open;
 
+    /// <summary>The tray of this drive has just opened.</summary>
+    public event Action<string>? Opened;
+
     /// <param name="drive">The picked drive's letter ("D:"), if any.</param>
     /// <param name="busy">The drives in use, this tab's own rip included.</param>
     /// <param name="say">Where the outcome is shown.</param>
@@ -53,11 +56,20 @@ internal sealed class EjectButton : FlatButton
                 return;
             _say(!answered ? $"{name} does not answer. Press the button on the drive itself."
                 : opening.Result is { } why ? $"{name} did not open: {why}" : $"{name} is open.");
+            if (answered && opening.Result == null)
+            {
+                Opened?.Invoke(letter);
+                Text = "\u2713 Open";
+                await Task.Delay(TimeSpan.FromSeconds(4));
+            }
         }
         finally
         {
             if (!IsDisposed)
+            {
+                Text = "Eject";
                 Enabled = true;
+            }
         }
     }
 }

@@ -88,7 +88,7 @@ function Assert-True {
     }
 }
 
-function Get-Kinds { param($Classification) ($Classification.Items | ForEach-Object { if ($_.Kind -eq 'Episode') { "E$($_.EpisodeNumber)" } else { "X$($_.ExtraNumber)" } }) -join ',' }
+function Get-Kinds { param($Classification) ($Classification.Items | ForEach-Object { if ($_.Kind -eq 'Episode') { "E$($_.EpisodeNumber)" } elseif ($_.Kind -eq 'Special') { "S$($_.SpecialNumber)" } else { "X$($_.ExtraNumber)" } }) -join ',' }
 function New-Titles { param([double[]]$Minutes) $i = 0; foreach ($m in $Minutes) { [pscustomobject]@{ Name = ('title_t{0:D2}.mkv' -f $i); DurationSec = if ($m -gt 0) { $m * 60 } else { $null } }; $i++ } }
 # Video files under a folder, as paths relative to it. Pass the series folder to see
 # extras too: they live in <Series>\Season 0\, outside the Disc folder.
@@ -186,6 +186,17 @@ try {
     $c = Get-SeriesTitleClassification -Titles (New-Titles 44, 0, 44)
     Assert-Equal 'E1,E2,E3' (Get-Kinds $c) 'a title with no readable duration stays an episode...'
     Assert-True ($c.Items[1].Mismatch) '...but is flagged for checking'
+
+    $c = Get-SeriesTitleClassification -Titles (New-Titles 44, 44, 5)
+    Assert-Equal 'E1,E2,X1' (Get-Kinds $c) 'two episodes and a short clip: neither episode is a play-all'
+    $c = Get-SeriesTitleClassification -Titles (New-Titles 15.3, 5.3, 46.1, 6.3) -TypicalSec 1800 -TypicalIsSlot
+    Assert-Equal 'X1,X2,E1,X3' (Get-Kinds $c) 'a disc of clips is measured against the season, not against itself'
+    $c = Get-SeriesTitleClassification -Titles (New-Titles 29, 6, 12, 7, 9.5, 2, 2, 3) -TypicalSec 1740 -SeasonEpisodeCount 6 -StartEpisode 7
+    Assert-Equal 'S1,X1,X2,X3,X4,X5,X6,X7' (Get-Kinds $c) 'an episode-length title past the end of the season is a special, the clips are extras'
+    $c = Get-SeriesTitleClassification -Titles (New-Titles 22, 22, 23, 4) -TypicalSec 2700 -TypicalIsSlot
+    Assert-Equal 'E1,E2,E3,X1' (Get-Kinds $c) 'three alike are episodes, though the slot was longer'
+    $c = Get-SeriesTitleClassification -Titles (New-Titles 88, 90) -TypicalSec 1800
+    Assert-Equal 'E1,E2' (Get-Kinds $c) 'longer than usual is no reason to drop an episode'
 
     # 45 is not 70-130% of 22+23+22=67, so it is not a play-all. (With only 22, 23, 45
     # it WOULD be - a double episode equal to the sum of the others is indistinguishable

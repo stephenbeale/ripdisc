@@ -30,6 +30,11 @@ public sealed class SeriesRenamerTests : IDisposable
     public void KnowsASeriesFolder(string path, bool expected) => Assert.Equal(expected, SeriesRenamer.IsSeriesFolder(path));
 
     [Fact]
+    public void EarlierDiscs_AreTheLowerNumberedOnesOfTheSameSeason() => Assert.Equal(new[] { "Disc1" },
+        SeriesRenamer.EarlierDiscs(@"F:\Series\Fargo\Season 2\Disc2",
+            new[] { @"F:\Series\Fargo\Season 2\Disc1", @"F:\Series\Fargo\Season 2\Disc2", @"F:\Series\Fargo\Season 2\Disc3", @"F:\Series\Fargo\Season 1\Disc1" }));
+
+    [Fact]
     public async Task Preview_ChangesNothing_ThenRename_CarriesOnFromDisc1()
     {
         var one = Disc(1, "t00.mp4", "t01.mp4");

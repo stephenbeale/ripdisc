@@ -6,7 +6,8 @@ namespace RipDisc.Core;
 /// </summary>
 public interface IRipEnvironment
 {
-    void EjectDrive(string driveLetter);
+    /// <summary>False when the disc did not come out.</summary>
+    bool EjectDrive(string driveLetter);
     void OpenDirectory(string path);
     (bool Ready, string Drive, string Message) TestDriveReady(string path);
 
@@ -16,7 +17,7 @@ public interface IRipEnvironment
 
 public class WindowsRipEnvironment : IRipEnvironment
 {
-    public void EjectDrive(string driveLetter) => FileHelper.EjectDrive(driveLetter);
+    public bool EjectDrive(string driveLetter) => FileHelper.EjectDrive(driveLetter);
     public void OpenDirectory(string path) => FileHelper.OpenDirectory(path);
     public (bool Ready, string Drive, string Message) TestDriveReady(string path) => FileHelper.TestDriveReady(path);
     public void WaitForFileHandles() => Thread.Sleep(3000);

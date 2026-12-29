@@ -102,7 +102,23 @@ public static class FileHelper
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    public static void EjectDrive(string driveLetter)
+    private static bool DiscIsOut(string driveLetter, TimeSpan wait)
+    {
+        var until = DateTime.UtcNow + wait;
+        do
+        {
+            // A drive that is busy opening may not answer: ask again
+            var ready = Task.Run(() => new DriveInfo(driveLetter).IsReady);
+            if (ready.Wait(TimeSpan.FromSeconds(2)) && !ready.Result)
+                return true;
+            Thread.Sleep(300);
+        } while (DateTime.UtcNow < until);
+        return false;
+    }
+
+    /// <summary>Opens the drive. False when the disc is still in it afterwards.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static bool EjectDrive(string driveLetter)
     {
         try
         {
@@ -120,7 +136,15 @@ public static class FileHelper
         }
         catch
         {
-            // Silently ignore eject errors
+            // Tried another way below
+        }
+        try
+        {
+            return DiscIsOut(driveLetter, TimeSpan.FromSeconds(10)) || (DiscTray.Open(driveLetter) == null && DiscIsOut(driveLetter, TimeSpan.FromSeconds(5)));
+        }
+        catch (Exception ex) when (ex is ArgumentException or AggregateException)
+        {
+            return false;
         }
     }
 

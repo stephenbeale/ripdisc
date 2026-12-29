@@ -28,7 +28,7 @@ public sealed class RipPipelineTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
-    private RipPipeline CreatePipeline(RipOptions options, string? finalDir = null, Action? discFinished = null)
+    private RipPipeline CreatePipeline(RipOptions options, string? finalDir = null, Action<bool>? discFinished = null)
     {
         var paths = new RipPaths
         {
@@ -172,12 +172,24 @@ public sealed class RipPipelineTests : IDisposable
         Assert.True(Directory.Exists(pipeline.FolderToOpen));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DiscFinished_SaysWhetherTheDiscCameOut(bool stuck)
+    {
+        _runner.MkvFiles["title_t01.mkv"] = 5;
+        _environment.DiscStuck = stuck;
+        bool? isOut = null;
+        Assert.Equal(RipResult.Success, CreatePipeline(new RipOptions { Title = "The Matrix" }, discFinished: o => isOut = o).Run());
+        Assert.Equal(!stuck, isOut);
+    }
+
     [Fact]
     public void DiscFinished_ComesAfterTheEjectAndBeforeTheEncode()
     {
         _runner.MkvFiles["title_t01.mkv"] = 5;
         var seen = new List<(int Ejected, int Calls)>();
-        var pipeline = CreatePipeline(new RipOptions { Title = "The Matrix" }, discFinished: () => seen.Add((_environment.Ejected.Count, _runner.Calls.Count)));
+        var pipeline = CreatePipeline(new RipOptions { Title = "The Matrix" }, discFinished: _ => seen.Add((_environment.Ejected.Count, _runner.Calls.Count)));
 
         Assert.Equal(RipResult.Success, pipeline.Run());
 

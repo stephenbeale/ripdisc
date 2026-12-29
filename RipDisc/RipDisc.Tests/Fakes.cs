@@ -118,7 +118,13 @@ internal class FakeRipEnvironment : IRipEnvironment
     public List<string> Opened { get; } = new();
     public bool DriveReady { get; set; } = true;
 
-    public void EjectDrive(string driveLetter) => Ejected.Add(driveLetter);
+    public bool DiscStuck { get; set; }
+
+    public bool EjectDrive(string driveLetter)
+    {
+        Ejected.Add(driveLetter);
+        return !DiscStuck;
+    }
     public void OpenDirectory(string path) => Opened.Add(path);
     public (bool Ready, string Drive, string Message) TestDriveReady(string path) =>
         DriveReady ? (true, "X:", "Drive is ready") : (false, "X:", "Destination drive X: is not ready");

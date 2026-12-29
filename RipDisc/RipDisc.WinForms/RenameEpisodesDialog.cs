@@ -48,6 +48,9 @@ internal sealed class RenameEpisodesDialog : RenameWindow
     /// <summary>The folders running rips are saving into, here or below; those discs are left out.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public Func<IReadOnlyList<string>> Busy { get; init; } = Array.Empty<string>;
+    /// <summary>Earlier discs of the season still being ripped ("Disc1"): the numbers are a guess until they are done.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Func<IReadOnlyList<string>> NotFinished { get; init; } = Array.Empty<string>;
     private IReadOnlyList<string> _busy = Array.Empty<string>(); // as in the list on screen
 
     public RenameEpisodesDialog(SeriesRenamer renamer, string folder, bool episodeNames) : base(folder)
@@ -220,6 +223,8 @@ internal sealed class RenameEpisodesDialog : RenameWindow
         _rename.Enabled = count > 0;
         if (report.LeftOutText is { Length: > 0 } left)
             Say((count > 0 ? $"{count} file(s) will be renamed. An undo script is put beside the files. " : "There is nothing to rename yet. ") + left + names, Theme.Ink);
+        else if (count > 0 && NotFinished() is { Count: > 0 } ripping)
+            Say($"{string.Join(" and ", ripping)} is still being ripped, so these episode numbers may be wrong. Better wait until it is finished, or check them first.{names}", Theme.Bad);
         else if (count == 0)
             Say("There is nothing to rename here: the files already have their names." + names, Theme.Muted);
         else

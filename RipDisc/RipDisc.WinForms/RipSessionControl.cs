@@ -189,7 +189,7 @@ public class RipSessionControl : UserControl, ITabSession
 
         _tips.SetToolTip(_season, "0 = extras and specials (Season 0 folder). None, below 0 = no season folder");
         _series.CheckedChanged += (_, _) => { _season.Enabled = _series.Checked; };
-        _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) { EndRest(); FillFromDisc(userAsked: false); } };
+        _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) { HideDiscOut(); EndRest(); FillFromDisc(userAsked: false); } };
         _fromDisc.Click += (_, _) => { EndRest(); FillFromDisc(userAsked: true); };
         _tips.SetToolTip(_eject, "Open this drive. A drive that is ripping stays shut.");
         _tips.SetToolTip(_fromDisc, "Fill the title (and season/disc for a series) from the disc's label");
@@ -341,6 +341,9 @@ public class RipSessionControl : UserControl, ITabSession
         var discRow = disc.Add(new Row((_drive, true), (_fromDisc, false), (_eject, false)));
         discRow.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         discRow.Margin = new Padding(0, 0, 0, 4);
+        disc.Add(_discOut);
+        disc.SizeChanged += (_, _) => _discOut.MaximumSize = new Size(Math.Max(100, disc.ClientSize.Width - LogicalToDeviceUnits(30)), 0);
+        _eject.Opened += letter => ShowDiscOut(letter, isOut: true);
 
         var title = _titleCard = new Card("Title", () => FormSummary.Title(_title.Text, _year.Text, _series.Checked, _season.Season, (int)_disc.Value));
         title.AddField("Suggested", new Row((_suggested, true), (_useSuggestion, false)));
@@ -443,6 +446,7 @@ public class RipSessionControl : UserControl, ITabSession
         preview.Controls.Add(_poster, 1, 0);
         preview.SetRowSpan(_poster, 2);
         Disposed += (_, _) => _poster.Image = null; // shared with other tabs
+        _progressPanel.Add(_discOutBeside);
         _progressPanel.Add(_progressText);
         _progressPanel.Add(_progressBar);
 
@@ -457,13 +461,14 @@ public class RipSessionControl : UserControl, ITabSession
         right.Controls.Add(_progressPanel, 0, 2);
         right.Controls.Add(_finished, 0, 3);
         right.Controls.Add(_log, 0, 4);
+        _finished.NameFolder += folder => _ = NameAsync(folder, asked: true);
         _finished.OpenFolders += OpenFolder;
         _finished.ShowLog += log => LogRequested?.Invoke(this, log);
         // Long lines wrap inside their box instead of being cut off
         right.SizeChanged += (_, _) =>
         {
             var width = Math.Max(100, right.ClientSize.Width - LogicalToDeviceUnits(32));
-            _progressText.MaximumSize = new Size(width, 0);
+            _progressText.MaximumSize = _discOutBeside.MaximumSize = new Size(width, 0);
             _setup.FitTo(width);
             _finished.FitTo(width);
         };
@@ -795,7 +800,8 @@ public class RipSessionControl : UserControl, ITabSession
         if (_suggested.SelectedItem is not TitleCandidate pick || _cancellation != null)
             return;
         _pickedTitle = pick;
-        _title.Text = FolderName.Clean(pick.Title);
+        _lookedUpTitle = FolderName.Clean(pick.Title);
+        _title.Text = _lookedUpTitle;
         _year.Text = _lookedUpYear = pick.Year;
         SetImdbId(pick.ImdbId, add: true); // the row says it has the id
         _settledTitle = _title.Text.Trim();
@@ -804,6 +810,7 @@ public class RipSessionControl : UserControl, ITabSession
             _series.Checked = _seriesFromSuggestion = true;
         else if (!pick.IsSeries && _seriesFromSuggestion)
             _series.Checked = _seriesFromSuggestion = false;
+        FormChanged(); // also when the title was the same already
         _statusLabel.Text = $"Title set to {pick.Title}{(pick.Year.Length > 0 ? $" ({pick.Year})" : "")}{(pick.IsSeries ? " - TV series ticked, check the season" : "")}";
     }
 
@@ -1214,6 +1221,8 @@ public class RipSessionControl : UserControl, ITabSession
         _queueRun = false;
         _ripOnly = options.Queue;
         _ripQuality = PickedQuality;
+        _lookedUpTitle = null; // looked up for this rip; the next disc needs its own
+        _picked = null;
         _rip = RipName.Of(options.Title, options.Series, options.HasSeasonFolder ? options.Season : null, options.Disc);
         _ripIsBluray = options.Bluray;
         _encodeRatio = null;
@@ -1222,7 +1231,7 @@ public class RipSessionControl : UserControl, ITabSession
         {
             var pipeline = new RipPipeline(options, _config, ui)
             {
-                DiscFinished = FreeDrive,
+                DiscFinished = isOut => FreeDrive(options.Drive, isOut),
                 FolderInUse = folder => _claims.IsFinalFolderInUse(this, folder),
                 FinalFolderChanged = folder => _claims.ChangeFinalFolder(this, folder)
             };
@@ -1236,11 +1245,41 @@ public class RipSessionControl : UserControl, ITabSession
         $"\"{options.Title}\"{(options.HasSeasonFolder ? $" Season {options.Season}" : "")} Disc {options.Disc}";
 
     // From the pipeline's thread. The other tabs may use the drive while this one encodes
-    private void FreeDrive()
+    private void FreeDrive(string drive, bool isOut)
     {
         _claims.ReleaseDrive(this);
-        try { BeginInvoke(() => DriveFreed?.Invoke(this, EventArgs.Empty)); }
+        try
+        {
+            BeginInvoke(() =>
+            {
+                ShowDiscOut(drive, isOut);
+                DriveFreed?.Invoke(this, EventArgs.Empty);
+            });
+        }
         catch (InvalidOperationException) { } // the tab is closing
+    }
+
+    private static Label DiscOutLabel() => new() { AutoSize = true, UseMnemonic = false, Font = Theme.Heading, Visible = false, Margin = new Padding(0, 2, 0, 6) };
+    // In the disc's box, and beside the progress while the files are still being converted
+    private readonly Label _discOut = DiscOutLabel(), _discOutBeside = DiscOutLabel();
+    private string? _discOutOf;
+
+    /// <summary>Says plainly that the disc is out (or stuck), until another goes in.</summary>
+    private void ShowDiscOut(string drive, bool isOut)
+    {
+        _discOutOf = drive;
+        var name = NameDriveDialog.Names.Called(drive);
+        _discOut.Text = isOut ? $"\u23CF  Disc is out of {name}" : $"The disc did not come out of {name}. Press the button on the drive.";
+        _discOutBeside.Text = isOut ? _discOut.Text + ". The drive is free for another disc (use a new tab)." : _discOut.Text;
+        _discOut.ForeColor = _discOutBeside.ForeColor = isOut ? Theme.Good : Theme.Bad;
+        _discOut.Visible = true;
+        _discOutBeside.Visible = IsRunning;
+    }
+
+    private void HideDiscOut()
+    {
+        _discOutOf = null;
+        _discOut.Visible = _discOutBeside.Visible = false;
     }
 
     // Off the UI thread: finding an existing folder reads the output drive. Only the newest answer is shown
@@ -1351,6 +1390,8 @@ public class RipSessionControl : UserControl, ITabSession
     /// <summary>A disc went into one of these drives. It is for this tab when it is in front, or has that drive picked.</summary>
     public void DiscInserted(IReadOnlyCollection<string> drives, bool inFront)
     {
+        if (_discOutOf != null && drives.Contains(_discOutOf, StringComparer.OrdinalIgnoreCase))
+            HideDiscOut();
         if (drives.Count > 0 && (inFront || drives.Contains((_drive.SelectedItem as DriveItem)?.Letter ?? "", StringComparer.OrdinalIgnoreCase)))
             EndRest();
     }
@@ -1557,6 +1598,7 @@ public class RipSessionControl : UserControl, ITabSession
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return false;
         _pickedTitle = dialog.Picked ?? _pickedTitle;
+        _lookedUpTitle = dialog.PickedTitle.Trim();
         _title.Text = dialog.PickedTitle;
         _year.Text = _lookedUpYear = dialog.PickedYear;
         SetImdbId(dialog.PickedImdbId);
@@ -1565,6 +1607,7 @@ public class RipSessionControl : UserControl, ITabSession
         // Only ever ticked here: a film picked while "TV series" is ticked may be a series IMDb lacks
         if (dialog.PickedSeries)
             _series.Checked = true;
+        FormChanged(); // also when the title was the same already
         return true;
     }
 
@@ -1600,6 +1643,7 @@ public class RipSessionControl : UserControl, ITabSession
 
         _lastResult = null;
         _finished.Visible = false;
+        HideDiscOut();
         var started = Environment.TickCount64;
         _resting = false;
         _log.Clear();
@@ -1660,16 +1704,43 @@ public class RipSessionControl : UserControl, ITabSession
             return;
         var took = TimeSpan.FromMilliseconds(Environment.TickCount64 - started);
         // Nothing to tell when the queue was empty
+        var canName = result == RipResult.Success
+            ? folders.Where(f => (SeriesRenamer.IsSeriesFolder(f) || SeriesExtras.IsExtrasFolder(f)) && Directory.Exists(f)).ToList() : new List<string>();
+        _lastSeriesFolder = canName.FirstOrDefault(SeriesRenamer.IsSeriesFolder) ?? _lastSeriesFolder;
+        var toName = _offerNames.Checked ? canName : new List<string>();
+        var wait = toName.SelectMany(EarlierDiscsBeingRipped).Distinct().ToList();
         if (summary.Rips > 0 || summary.Problem != null)
-            _finished.Show(summary, TabRip is var rip ? $"{rip.Title} {rip.Detail}".TrimEnd() : "", took, result == RipResult.Failed, folders, _logLocation);
+            _finished.Show(summary, TabRip is var rip ? $"{rip.Title} {rip.Detail}".TrimEnd() : "", took, result == RipResult.Failed, folders, _logLocation,
+                wait.Count > 0 ? $"The names are offered when {string.Join(" and ", wait)} is finished too: the episode numbers follow on from it." : null, canName);
         var what = (_queueRun ? "The encode queue has finished." : $"\"{_title.Text.Trim()}\" has finished.")
             + (summary.Rips > 0 ? $"{Environment.NewLine}{summary.Details(took)}" : "");
-        var toName = result == RipResult.Success && _offerNames.Checked
-            ? folders.Where(f => (SeriesRenamer.IsSeriesFolder(f) || SeriesExtras.IsExtrasFolder(f)) && Directory.Exists(f)).ToList() : new List<string>();
-        if (toName.Count > 0)
+        if (wait.Count > 0)
+        {
+            ShowFinishedFolders(result, folders, what);
+            _ = NameWhenEarlierDiscsAreDoneAsync(toName);
+        }
+        else if (toName.Count > 0)
             _ = NameThenShowAsync(toName, result, folders, what);
         else
             ShowFinishedFolders(result, folders, what);
+    }
+
+    private string? _lastSeriesFolder;
+
+    /// <summary>"Disc1": earlier discs of the same season that a tab is still ripping.</summary>
+    private IEnumerable<string> EarlierDiscsBeingRipped(string folder) =>
+        SeriesRenamer.EarlierDiscs(folder, Path.GetDirectoryName(folder.TrimEnd('\\')) is { } season ? _claims.SavingInto(season) : Array.Empty<string>());
+
+    private async Task NameWhenEarlierDiscsAreDoneAsync(IReadOnlyList<string> folders)
+    {
+        foreach (var folder in folders)
+        {
+            while (!IsDisposed && EarlierDiscsBeingRipped(folder).Any())
+                await Task.Delay(TimeSpan.FromSeconds(3));
+            if (IsDisposed)
+                return;
+            await NameAsync(folder, asked: false);
+        }
     }
 
     // The tab is free for the next disc meanwhile
@@ -1730,7 +1801,8 @@ public class RipSessionControl : UserControl, ITabSession
         using var dialog = new RenameEpisodesDialog(new SeriesRenamer(_config), folder, AppSettings.Load(AppSettings.DefaultPath).AddEpisodeNames)
         {
             NamesChosen = on => AppSettings.Update(AppSettings.DefaultPath, s => s.AddEpisodeNames = on),
-            Busy = () => _claims.SavingInto(folder)
+            Busy = () => _claims.SavingInto(folder),
+            NotFinished = () => EarlierDiscsBeingRipped(folder).ToList()
         };
         void CloseWithTab(object? s, EventArgs e) => dialog.Close();
         Disposed += CloseWithTab;
@@ -1820,7 +1892,8 @@ public class RipSessionControl : UserControl, ITabSession
         using var picker = new FolderBrowserDialog
         {
             Description = "Pick the series, season or disc folder to name", UseDescriptionForTitle = true, ShowNewFolderButton = false,
-            InitialDirectory = _title.Text.Trim().Length > 0 && Directory.Exists(mine) ? mine : root
+            // The disc just finished, ready to accept; otherwise the series
+            InitialDirectory = _lastSeriesFolder is { } last && Directory.Exists(last) ? last : _title.Text.Trim().Length > 0 && Directory.Exists(mine) ? mine : root
         };
         if (picker.ShowDialog(this) == DialogResult.OK)
             _ = NameAsync(picker.SelectedPath, asked: true);
@@ -1884,17 +1957,29 @@ public class RipSessionControl : UserControl, ITabSession
     // The rip this tab is doing or has just done; null while the form is being filled in
     private RipName? _rip;
 
-    private RipName TabRip => _rip ?? RipName.Of(_title.Text.Trim(), _series.Checked, _season.Season, (int)_disc.Value);
+    // The title last picked from a look-up, and what the tab is called because of it
+    private string? _lookedUpTitle;
+    private RipName? _picked;
+
+    private RipName TabRip => _rip ?? _picked ?? new RipName("", "");
 
     public string CaptionDetail => TabRip.Title.Length > 0 ? TabRip.Detail : "";
 
-    // The user or the next disc changed the form: the tab is about that now, not the rip that ended
+    // A tab is named after its rip, or a title that was looked up. A disc going in or typing does
+    // not rename it, and nothing does while another tab is in front.
     private void FormChanged()
     {
-        if (IsRunning)
+        if (IsRunning || !Visible)
             return;
-        _rip = null;
-        _lastResult = null;
+        var lookedUp = _title.Text.Trim().Length > 0 && _title.Text.Trim() == _lookedUpTitle;
+        if (!lookedUp && _picked == null)
+            return;
+        _picked = lookedUp ? RipName.Of(_title.Text.Trim(), _series.Checked, _season.Season, (int)_disc.Value) : null;
+        if (lookedUp)
+        {
+            _rip = null;
+            _lastResult = null;
+        }
         CaptionChanged?.Invoke(this, EventArgs.Empty);
     }
 

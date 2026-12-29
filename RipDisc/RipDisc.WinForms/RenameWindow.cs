@@ -2,7 +2,7 @@ using RipDisc.WinForms.Ui;
 
 namespace RipDisc.WinForms;
 
-/// <summary>A window that names the files of one folder. Not modal: the tabs stay usable.</summary>
+/// <summary>A window that names the files of one folder. Not modal: the tabs stay usable. It stays above the main window, or a click there would hide it.</summary>
 internal abstract class RenameWindow : ThemedForm
 {
     protected static readonly List<RenameWindow> Open = new(); // also those still reading
@@ -42,13 +42,14 @@ internal abstract class RenameWindow : ThemedForm
         var step = LogicalToDeviceUnits(28) * Open.Count(d => d != this && d.Visible);
         var at = over.WindowState == FormWindowState.Minimized ? area : over.Bounds;
         Location = new Point(
-            Math.Clamp(at.X + (at.Width - Width) / 2 + step, area.X, Math.Max(area.X, area.Right - Width)),
+            // At the right, over the log: the form for the next disc stays free
+            Math.Clamp(quiet ? at.Right - Width - LogicalToDeviceUnits(16) - step : at.X + (at.Width - Width) / 2 + step, area.X, Math.Max(area.X, area.Right - Width)),
             Math.Clamp(at.Y + (at.Height - Height) / 2 + step, area.Y, Math.Max(area.Y, area.Bottom - Height)));
         var closed = new TaskCompletionSource();
         Disposed += (_, _) => closed.TrySetResult();
-        Show();
+        Show(over);
         if (quiet)
-            FlashWindow(Handle, true);
+            FlashWindow(over.WindowState == FormWindowState.Minimized ? over.Handle : Handle, true); // hidden with a minimised main window
         await closed.Task;
     }
 
