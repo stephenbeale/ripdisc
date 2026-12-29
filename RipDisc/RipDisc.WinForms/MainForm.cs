@@ -268,7 +268,7 @@ public class MainForm : ThemedForm
             try { using var _ = System.Diagnostics.Process.Start("explorer.exe", target); }
             catch (System.ComponentModel.Win32Exception) { }
         };
-        page.Buttons.Insert(0, show);
+        page.Buttons.Add(show); // after Yes and No
         return page;
     }
 
