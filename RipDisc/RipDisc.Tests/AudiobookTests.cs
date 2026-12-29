@@ -50,7 +50,7 @@ public sealed class AudiobookTests : IDisposable
     public void Arguments_ForAnAudiobookInAFolder()
     {
         var args = RipAudioLauncher.BuildUnattendedArguments("x.ps1", new RipAudioOptions { Drive = "G:", OutputDrive = "F:", OutputFolder = @"F:\My Talk\", Audiobook = true, TotalDiscs = 8, DiscNum = 2, Album = "French" });
-        Assert.Contains(@"-OutputFolder ""F:\My Talk"" -Audiobook -TotalDiscs 8 -album ""French"" -DiscNum 2", args);
+        Assert.Contains(@"-OutputFolder ""F:\My Talk"" -Audiobook -TotalDiscs 8 -album ""French"" -Disc 2", args);
         Assert.DoesNotContain("-OutputDrive", args);
     }
 

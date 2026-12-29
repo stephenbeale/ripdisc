@@ -160,7 +160,7 @@ public static class RipAudioLauncher
         if (o.Quality > 0)
             args.Add($"-Quality {o.Quality}");
         if (o.DiscNum > 0)
-            args.Add($"-DiscNum {o.DiscNum}");
+            args.Add($"-Disc {o.DiscNum}");
         if (o.ParanoiaLevel >= 0)
             args.Add($"-ParanoiaLevel {o.ParanoiaLevel}");
         if (o.Retries > 0)

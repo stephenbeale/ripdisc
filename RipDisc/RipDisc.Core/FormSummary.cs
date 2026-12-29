@@ -15,6 +15,16 @@ public static class FormSummary
             : disc > 1 ? $"Disc {disc}, {title}" : title;
     }
 
+    /// <param name="disc">0: not one of a set.</param>
+    /// <param name="discs">0: not known.</param>
+    public static string Cd(string drive, string title, string artist, int disc, int discs)
+    {
+        title = title.Trim();
+        var name = title.Length == 0 ? "name from the disc" : artist.Trim().Length > 0 ? $"{title} - {artist.Trim()}" : title;
+        var number = disc > 0 ? $"Disc {disc}{(discs > 0 ? $" of {discs}" : "")}, " : "";
+        return $"{number}{name}{(drive.Length > 0 ? $", {drive}" : "")}";
+    }
+
     public static string SaveTo(string place, bool plex, EncodeQuality quality, bool bluray, bool queue)
     {
         var parts = new List<string> { place.Length > 0 ? place : "No drive picked", quality.ShortName };

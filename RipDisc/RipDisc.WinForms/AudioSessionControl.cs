@@ -36,6 +36,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     private readonly Label _place = new() { AutoSize = true, UseMnemonic = false, Font = Theme.Small, ForeColor = Theme.Muted, Margin = new Padding(0, 2, 0, 4) };
     // Looks in the title's folder once the typing stops
     private readonly System.Windows.Forms.Timer _lookSoon = new() { Interval = 400 };
+    private Card _discCard = null!;
     private bool _filling, _discChosen, _formatChosen;
     private RipAudioOptions _ripping = new();
     private readonly ComboBox _drive = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
@@ -198,7 +199,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     private void BuildLayout()
     {
         const AnchorStyles wide = AnchorStyles.Left | AnchorStyles.Right;
-        var disc = new Card("Music CD");
+        var disc = _discCard = new Card("Music CD", () => FormSummary.Cd(_drive.SelectedItem is string d ? NameDriveDialog.Names.Called(d) : "", _album.Text, _artist.Text, DiscToRip, IsBook ? (int)_total.Value : 0));
         disc.AddField("CD drive", _drive);
         disc.AddField("What is on it", _kind);
         disc.Add(_albumCaption);
@@ -209,13 +210,13 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         disc.Add(_artist);
         disc.Add(new Row((_discCaption, false), (_discNum, false), (_ofCaption, false), (_total, false)));
 
-        var output = new Card("Save to");
+        var output = new Card("Save to", () => $"{_outputDrive.SelectedItem}, {Formats[Math.Max(0, _format.SelectedIndex)].Value.ToUpperInvariant().Replace(",", " + ")}");
         output.AddField("Drive or folder", new Row((_outputDrive, true), (_pickFolder, false)));
         output.Add(_place);
         output.AddField("Format and quality", new Row((_format, true), (_quality, false)));
         output.Add(_coverArt);
 
-        var reading = new Card("Reading");
+        var reading = new Card("Reading", () => string.Join(", ", new[] { _paranoia.SelectedIndex > 0 ? $"care {_paranoia.SelectedIndex - 1}" : "careful", _retries.Value > 0 ? $"{_retries.Value} retries" : "", _requireMb.Checked ? "MusicBrainz names only" : "", _queue.Checked ? "queue only" : "" }.Where(t => t.Length > 0)));
         reading.AddField("How carefully", _paranoia);
         reading.Add(new Row((Card.Caption("Retries (0 = default)"), false), (_retries, false))).Anchor = wide;
         foreach (var box in new[] { _requireMb, _ebay, _queue })
@@ -232,6 +233,28 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             form.Controls.Add(card);
         }
         var scroll = new ScrollArea(form);
+
+        // Boxes the user closed stay closed, as in the other tabs
+        var closed = AppSettings.Load(AppSettings.DefaultPath).ClosedCards ?? new();
+        foreach (var (card, name) in new[] { (disc, "Music CD"), (output, "Music save to"), (reading, "Music reading") })
+        {
+            card.Open = !closed.Contains(name);
+            card.Toggled += (_, _) => AppSettings.Update(AppSettings.DefaultPath, s =>
+                s.ClosedCards = (s.ClosedCards ?? new()).Where(n => n != name).Concat(card.Open ? Array.Empty<string>() : new[] { name }).ToList());
+        }
+        void Refresh(object? sender, EventArgs e)
+        {
+            foreach (var card in new[] { disc, output, reading })
+                card.RefreshSummary();
+        }
+        foreach (var box in new[] { _album, _artist })
+            box.TextChanged += Refresh;
+        foreach (var list in new[] { _drive, _kind, _outputDrive, _format, _paranoia })
+            list.SelectedIndexChanged += Refresh;
+        foreach (var number in new[] { _discNum, _total, _retries })
+            number.ValueChanged += Refresh;
+        foreach (var tick in new[] { _requireMb, _queue })
+            tick.CheckedChanged += Refresh;
 
         var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, 12, 0), BackColor = Theme.Window };
         left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -447,12 +470,14 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         }
         if (options.Queue && options.Album.Length == 0)
         {
+            _discCard.Open = true;
             MessageBox.Show(this, "Queue only needs the Album name.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             _album.Focus();
             return;
         }
         if (!options.Queue && options.Drive.Length == 0)
         {
+            _discCard.Open = true;
             MessageBox.Show(this, "Pick the CD drive.", "RipDisc", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }

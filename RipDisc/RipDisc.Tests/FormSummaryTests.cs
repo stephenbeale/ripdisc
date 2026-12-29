@@ -32,4 +32,11 @@ public class FormSummaryTests
             FormSummary.OpenQuestion("7 file(s) renamed.", new[] { @"F:\Series\Show\Disc1" }, "renamed"));
         Assert.EndsWith("Open the 2 folders of finished files now?", FormSummary.OpenQuestion("Done.", new[] { "a", "b" }, "finished"));
     }
+
+    [Theory]
+    [InlineData("G:", " ", "", 0, 0, "name from the disc, G:")]
+    [InlineData("G:", "Complete French", "Teach Yourself", 2, 8, "Disc 2 of 8, Complete French - Teach Yourself, G:")]
+    [InlineData("", "Live", "", 2, 0, "Disc 2, Live")]
+    public void Cd_SaysWhatIsRipped(string drive, string title, string artist, int disc, int discs, string expected) =>
+        Assert.Equal(expected, FormSummary.Cd(drive, title, artist, disc, discs));
 }
