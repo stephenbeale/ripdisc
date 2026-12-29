@@ -99,6 +99,7 @@ public class RipSessionControl : UserControl, ITabSession
     private static readonly System.Text.RegularExpressions.Regex EncodeFileLine =
         new(@"Encoding file (\d+) of (\d+)", System.Text.RegularExpressions.RegexOptions.Compiled);
 
+    private readonly EjectButton _eject;
     private readonly ToolStripStatusLabel _statusLabel = new() { Text = "Ready", Spring = true, TextAlign = ContentAlignment.MiddleLeft };
 
     private CancellationTokenSource? _cancellation;
@@ -158,6 +159,8 @@ public class RipSessionControl : UserControl, ITabSession
         BackColor = Theme.Window;
         _claims = claims;
         _config = RipConfig.Load();
+        // new object(): this tab's own rip counts as busy too
+        _eject = new EjectButton(() => (_drive.SelectedItem as DriveItem)?.Letter, () => DrivesBusy.FindAsync(_claims, new object(), _config.LogDirectory), text => _statusLabel.Text = text);
         // The app's own saved defaults win over the config the scripts share
         var saved = AppSettings.Load(AppSettings.DefaultPath);
         if (SafeNormalize(saved.DiscDrive) is { } discDrive)
@@ -188,6 +191,7 @@ public class RipSessionControl : UserControl, ITabSession
         _series.CheckedChanged += (_, _) => { _season.Enabled = _series.Checked; };
         _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) { EndRest(); FillFromDisc(userAsked: false); } };
         _fromDisc.Click += (_, _) => { EndRest(); FillFromDisc(userAsked: true); };
+        _tips.SetToolTip(_eject, "Open this drive. A drive that is ripping stays shut.");
         _tips.SetToolTip(_fromDisc, "Fill the title (and season/disc for a series) from the disc's label");
         _lookUp.Click += (_, _) => LookUpTitle();
         _tips.SetToolTip(_lookUp, "Find the title and year on IMDb");
@@ -333,7 +337,7 @@ public class RipSessionControl : UserControl, ITabSession
         NameDriveDialog.Names.Changed += DriveNamesChanged;
         Disposed += (_, _) => NameDriveDialog.Names.Changed -= DriveNamesChanged;
         disc.Add(new Row((Card.Caption("Disc drive"), false), (_nameDisc, false)));
-        var discRow = disc.Add(new Row((_drive, true), (_fromDisc, false)));
+        var discRow = disc.Add(new Row((_drive, true), (_fromDisc, false), (_eject, false)));
         discRow.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         discRow.Margin = new Padding(0, 0, 0, 4);
 
@@ -1771,6 +1775,7 @@ public class RipSessionControl : UserControl, ITabSession
             case HelpAction.RenameEpisodes: PickFolderToRename(); break;
             case HelpAction.OutputFolder: PickOutputFolder(); break;
             case HelpAction.DiscDrive: PointTo(_drive, "Pick the drive with your disc", _discCard); break;
+            case HelpAction.Eject: PointTo(_eject, "Opens the drive picked here", _discCard); break;
             case HelpAction.FromDisc: PointTo(_fromDisc, "Fills in the title from the disc", _discCard); break;
             case HelpAction.DriveName: PointTo(_nameDisc, "Click to name this drive", _discCard); break;
             case HelpAction.Title: PointTo(_title, "Type the title, then Look up...", _titleCard); break;
