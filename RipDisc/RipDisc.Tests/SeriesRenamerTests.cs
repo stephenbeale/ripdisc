@@ -63,6 +63,28 @@ public sealed class SeriesRenamerTests : IDisposable
     }
 
     [Fact]
+    public async Task AFileInUse_KeepsItsName_TheOthersAreRenamed_AndItFollowsLater()
+    {
+        var dir = Disc(1, "t00.mp4", "t01.mp4", "t02.mp4");
+        RenameReport report;
+        using (File.Open(Path.Combine(dir, "t01.mp4"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            report = await _renamer.RunAsync(dir, apply: true);
+            Assert.True(FileUse.InUse(report.Locked![0].Path));
+            Assert.Contains(FileUse.Programs(report.Locked!.Select(f => f.Path)), n => report.LockedText().Contains($"open in {n}"));
+        }
+        Assert.False(FileUse.InUse(report.Locked![0].Path));
+        Assert.Equal((2, 0), (report.Renamed, report.Failed));
+        Assert.Equal(new LockedFile(dir, "t01.mp4", "Episode"), Assert.Single(report.Locked!));
+        Assert.Contains("kept its old name: t01.mp4", report.LockedText());
+        Assert.Equal("t02.mp4", File.ReadAllText(Path.Combine(dir, "It's a [Test] & Co-S02-E03.mp4")));
+
+        report = await _renamer.RunAsync(dir, apply: true);
+        Assert.Equal("", report.LockedText());
+        Assert.Equal("t01.mp4", File.ReadAllText(Path.Combine(dir, "It's a [Test] & Co-S02-E02.mp4")));
+    }
+
+    [Fact]
     public async Task AnIdInTheFolderName_IsNotInTheFileNames()
     {
         var dir = _temp.Combine("Series", "World (1973) [imdbid-tt0071075]", "Season 1", "Disc1");

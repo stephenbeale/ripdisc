@@ -1790,7 +1790,7 @@ public class RipSessionControl : UserControl, ITabSession
 
     /// <summary>Shows the names the episodes would get, and renames them when the user agrees.</summary>
     /// <param name="asked">The user pressed the button; otherwise it is offered after a rip, and only when there is something to rename.</param>
-    private async Task NameEpisodesAsync(string folder, bool asked)
+    private async Task NameEpisodesAsync(string folder, bool asked, IReadOnlyDictionary<string, string>? kinds = null)
     {
         if (RenameWindow.For(folder) is { } already)
         {
@@ -1800,6 +1800,7 @@ public class RipSessionControl : UserControl, ITabSession
         }
         using var dialog = new RenameEpisodesDialog(new SeriesRenamer(_config), folder, AppSettings.Load(AppSettings.DefaultPath).AddEpisodeNames)
         {
+            Kinds = kinds ?? new Dictionary<string, string>(),
             NamesChosen = on => AppSettings.Update(AppSettings.DefaultPath, s => s.AddEpisodeNames = on),
             Busy = () => _claims.SavingInto(folder),
             NotFinished = () => EarlierDiscsBeingRipped(folder).ToList()
@@ -1828,8 +1829,14 @@ public class RipSessionControl : UserControl, ITabSession
         Disposed -= CloseWithTab;
         if (dialog.Done is { } done)
         {
-            AppendLog($"Renamed {done.Renamed} file(s) in {folder}{(done.Skipped > 0 ? $", skipped {done.Skipped}" : "")}", MessageKind.Success);
-            AppendLog("To undo: right-click undo-rename.ps1 in that folder and choose Run with PowerShell", MessageKind.Detail);
+            AppendLog($"Renamed {done.Renamed} file(s) in {folder}{(done.Skipped > 0 ? $", skipped {done.Skipped}" : "")}", done.Renamed > 0 ? MessageKind.Success : MessageKind.Warning);
+            if (done.LockedText() is { Length: > 0 } locked)
+            {
+                AppendLog(locked, MessageKind.Warning);
+                _ = AskAgainWhenFreeAsync(folder, done.Locked!, dialog.Kinds);
+            }
+            if (done.Renamed > 0)
+                AppendLog("To undo: right-click undo-rename.ps1 in that folder and choose Run with PowerShell", MessageKind.Detail);
             // After a rip its own question follows
             if (asked && done.Renamed > 0)
                 ShowFinishedFolders(RipResult.Success, new[] { folder }, $"{done.Renamed} file(s) renamed.", "renamed");
@@ -1838,6 +1845,19 @@ public class RipSessionControl : UserControl, ITabSession
         {
             AppendLog($"Episodes not renamed: {folder}", MessageKind.Detail);
         }
+    }
+
+    /// <summary>Offers the rest of a folder's names again once the files that were in use are closed.</summary>
+    private async Task AskAgainWhenFreeAsync(string folder, IReadOnlyList<LockedFile> files, IReadOnlyDictionary<string, string> kinds)
+    {
+        // Free already: the user closed the window without wanting them
+        if (!files.Any(f => FileUse.InUse(f.Path)))
+            return;
+        AppendLog("The names are offered again when it is closed.", MessageKind.Detail);
+        while (!IsDisposed && files.Any(f => FileUse.InUse(f.Path)))
+            await Task.Delay(TimeSpan.FromSeconds(3));
+        if (!IsDisposed && files.Any(f => File.Exists(f.Path)))
+            await NameEpisodesAsync(folder, asked: false, kinds);
     }
 
     /// <summary>Whether Help can open this here now; most of the form is locked while a rip runs.</summary>

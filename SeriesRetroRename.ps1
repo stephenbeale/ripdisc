@@ -250,7 +250,7 @@ function Invoke-SeriesRetroRename {
     $units = @(Get-SeriesRenameUnits -Root $Root -Title $Title -Season $Season)
     $looseMove = $null
     if ($units.Count -eq 0) {
-        $empty = [pscustomobject]@{ Units = 0; Planned = 0; Renamed = 0; Skipped = 0; Declined = 0; Results = @() }
+        $empty = [pscustomobject]@{ Units = 0; Planned = 0; Renamed = 0; Skipped = 0; Declined = 0; Results = @(); Locked = @() }
         $loose = @(Get-SeriesLooseVideoFiles -Root $Root)
         if ($loose.Count -eq 0) {
             Write-Host "No Season / DiscN folders found under $Root" -ForegroundColor Yellow
@@ -293,7 +293,14 @@ function Invoke-SeriesRetroRename {
                     Write-Log "MOVED $($f.FullName) -> $target"
                     $moved += $f.Name
                 } catch {
-                    Write-Host "Could not move $($f.Name) into $seasonDir ($($_.Exception.Message)). Stopping before any rename; $($moved.Count) file(s) already moved there." -ForegroundColor Red
+                    # Numbering the others without it would give them wrong numbers: put them back
+                    Write-Host "Could not move $($f.Name) into $seasonDir ($($_.Exception.Message)). Nothing was renamed." -ForegroundColor Red
+                    foreach ($name in $moved) {
+                        try { Move-Item -LiteralPath (Join-Path $seasonDir $name) -Destination (Join-Path $Root $name) -ErrorAction Stop }
+                        catch { Write-Host "  $name is still in $seasonDir ($($_.Exception.Message))" -ForegroundColor Red }
+                    }
+                    if (-not (Get-ChildItem -LiteralPath $seasonDir -Force | Select-Object -First 1)) { Remove-Item -LiteralPath $seasonDir -ErrorAction SilentlyContinue }
+                    $empty.Locked = @([pscustomobject]@{ Folder = (Resolve-Path -LiteralPath $Root).ProviderPath; Name = $f.Name; Kind = '' })
                     return $empty
                 }
             }
@@ -438,7 +445,7 @@ function Invoke-SeriesRetroRename {
         if ($next -gt 1 -and (-not $nextBySeason.ContainsKey($key) -or $next -gt $nextBySeason[$key])) { $nextBySeason[$key] = $next }
     }
 
-    $planned = 0; $renamed = 0; $skipped = 0; $declined = 0; $failed = 0
+    $planned = 0; $renamed = 0; $skipped = 0; $declined = 0; $failed = 0; $locked = @()
     foreach ($x in $results) {
         $planned += @($x.Result.Plan | Where-Object { -not $_.Skip }).Count
         $renamed += [int]$x.Result.Renamed
@@ -446,18 +453,20 @@ function Invoke-SeriesRetroRename {
         if ($x.Result.DryRun) { $skipped += @($x.Result.Plan | Where-Object { $_.Skip -and -not $_.Unchanged }).Count }
         if ($x.Result.Declined) { $declined++ }
         if ($x.Result.Failed) { $failed++ }
+        foreach ($p in $x.Result.Locked) { $locked += [pscustomobject]@{ Folder = $x.Unit.Directory; Name = $p.OriginalName; Kind = $p.Kind } }
     }
     Write-Host ""
     if ($Apply) {
         $tail = ""
         if ($skipped) { $tail += ", skipped $skipped" }
+        if ($locked.Count) { $tail += ", $($locked.Count) NOT renamed because another program has them open" }
         if ($declined) { $tail += ", $declined folder(s) declined" }
         if ($failed) { $tail += ", $failed folder(s) NOT renamed (manifest could not be written)" }
-        Write-Host "Done: renamed $renamed file(s) in $($units.Count) folder(s)$tail." -ForegroundColor Green
+        Write-Host "Done: renamed $renamed file(s) in $($units.Count) folder(s)$tail." -ForegroundColor $(if ($locked.Count -or $failed) { 'Yellow' } else { 'Green' })
     } else {
         $tail = if ($skipped) { " ($skipped would be skipped - target exists)" } else { "" }
         Write-Host "Dry run complete: $planned file(s) would be renamed in $($units.Count) folder(s)$tail. Nothing was changed." -ForegroundColor Cyan
         Write-Host "Re-run with -Apply to rename; each folder gets rename-manifest.csv + undo-rename.ps1 first." -ForegroundColor Gray
     }
-    return [pscustomobject]@{ Units = $units.Count; Planned = $planned; Renamed = $renamed; Skipped = $skipped; Declined = $declined; Results = $results; Names = $lookup; LeftOut = @($split.LeftOut) }
+    return [pscustomobject]@{ Units = $units.Count; Planned = $planned; Renamed = $renamed; Skipped = $skipped; Declined = $declined; Results = $results; Names = $lookup; LeftOut = @($split.LeftOut); Locked = $locked }
 }

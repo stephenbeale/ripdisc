@@ -14,8 +14,19 @@ public sealed record EpisodeNameSource(NamedShow? Show, IReadOnlyList<NamedShow>
 
 /// <summary>What rename-series.ps1 would do, or did.</summary>
 public sealed record RenameReport(int Folders, int Renamed, int Skipped, int Failed, IReadOnlyList<RenameItem> Items, EpisodeNameSource? Names = null,
-    IReadOnlyList<LeftOutFolder>? LeftOut = null)
+    IReadOnlyList<LeftOutFolder>? LeftOut = null, IReadOnlyList<LockedFile>? Locked = null)
 {
+    /// <summary>Says which files kept their old name because they are in use, by what, and what to do; empty when none did.</summary>
+    public string LockedText()
+    {
+        if (Locked is not { Count: > 0 } files)
+            return "";
+        var programs = FileUse.Programs(files.Select(f => f.Path));
+        var one = files.Count == 1;
+        return $"{(one ? "1 file is" : $"{files.Count} files are")} open in {(programs.Count > 0 ? string.Join(" and ", programs) : "another program (a video player?)")}, so {(one ? "it kept its" : "they kept their")} old name: "
+            + $"{string.Join(", ", files.Select(f => f.Name))}. Close {(programs.Count > 0 ? string.Join(" and ", programs) : "that program")}, then rename again.";
+    }
+
     /// <summary>Says which discs are left out because of a running rip, and what to do; empty when none are.</summary>
     public string LeftOutText
     {
@@ -29,6 +40,12 @@ public sealed record RenameReport(int Folders, int Renamed, int Skipped, int Fai
             return said.Trim();
         }
     }
+}
+
+/// <summary>A file that kept its old name because it is in use, and what it was going to be (Episode, Extra or Special).</summary>
+public sealed record LockedFile(string Folder, string Name, string Kind)
+{
+    public string Path => System.IO.Path.Combine(Folder, Name);
 }
 
 /// <summary>A folder not renamed because of a running rip. Why: Ripping (it is saved there) or After (a later disc of that season).</summary>

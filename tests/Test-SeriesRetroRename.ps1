@@ -637,6 +637,15 @@ try {
     New-DiscFolder $flat @{ 'a.mp4' = 50 }
     $r = Invoke-SeriesRetroRename -Root $flat -NoTmdb -Apply -Yes -GetDuration $getDuration -Busy (Join-Path $flat 'Season 1\Disc2')
     Assert-Equal 'a.mp4' (Get-RelNames $flat) "loose files are not moved into a season a rip is filling"
+
+    Write-Host "`nLoose files, one open in another program" -ForegroundColor Cyan
+    $openRoot = Join-Path $tempRoot 'Open Show'
+    New-Item -ItemType Directory -Path $openRoot -Force | Out-Null
+    'a.mp4', 'b.mp4' | ForEach-Object { Set-Content -LiteralPath (Join-Path $openRoot $_) -Value $_ }
+    $lock = [System.IO.File]::Open((Join-Path $openRoot 'b.mp4'), 'Open', 'Read', 'Read')
+    try { $s = Invoke-SeriesRetroRename -Root $openRoot -Apply -Yes -NoTmdb -GetDuration { param($p) 2640 } 6>$null } finally { $lock.Close() }
+    Assert-Equal 'a.mp4,b.mp4' ((Get-ChildItem -LiteralPath $openRoot).Name -join ',') 'nothing is left half moved, and no empty season folder'
+    Assert-Equal 'b.mp4' $s.Locked[0].Name 'and the open one is named'
     Assert-Equal 'Ripping' (@($r.LeftOut).Why -join ',') "and it says so"
 }
 finally {
