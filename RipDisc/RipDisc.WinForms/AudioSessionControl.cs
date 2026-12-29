@@ -63,6 +63,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     private readonly FlatButton _processQueue = new() { Text = "Process queue", Font = Theme.Small };
     private readonly ToolTip _tips = new();
     private readonly LogView _log = new(toolOutputToggle: false) { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly EjectButton _eject;
     private readonly ToolStripStatusLabel _statusLabel = new() { Text = "Ready", Spring = true, TextAlign = ContentAlignment.MiddleLeft };
 
     private Process? _process;
@@ -96,6 +97,8 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     {
         _claims = claims;
         _config = RipConfig.Load();
+        // new object(): this tab's own rip counts as busy too
+        _eject = new EjectButton(() => _drive.SelectedItem as string, () => DrivesBusy.FindAsync(_claims, new object(), _config.LogDirectory), text => _statusLabel.Text = text);
         _script = RipAudioLauncher.ScriptToRun(_config.RipAudioPath, AppContext.BaseDirectory, _config.SourcePath);
         SuspendLayout(); // scaled once, when everything below is in place
         AutoScaleDimensions = new SizeF(96, 96);
@@ -247,7 +250,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     {
         const AnchorStyles wide = AnchorStyles.Left | AnchorStyles.Right;
         var disc = _discCard = new Card("Music CD", () => FormSummary.Cd(_drive.SelectedItem is string d ? NameDriveDialog.Names.Called(d) : "", _album.Text, _artist.Text, DiscToRip, IsBook ? (int)_total.Value : 0));
-        disc.AddField("CD drive", _drive);
+        disc.AddField("CD drive", new Row((_drive, true), (_eject, false)));
         disc.Add(_contents);
         disc.SizeChanged += (_, _) => _contents.MaximumSize = new Size(Math.Max(100, disc.ClientSize.Width - LogicalToDeviceUnits(30)), 0);
         disc.AddField("What is on it", _kind);

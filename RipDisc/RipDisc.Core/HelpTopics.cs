@@ -6,7 +6,7 @@ public enum HelpAction
     // Of the window
     NewTab, CloseTab, MusicCd, Logs, Settings, Look, About,
     // Of a rip tab
-    RenameEpisodes, NameWhenDone, DiscDrive, FromDisc, DriveName, Title, Series, StartRip, CancelRip,
+    RenameEpisodes, NameWhenDone, DiscDrive, FromDisc, Eject, DriveName, Title, Series, StartRip, CancelRip,
     OutputPlace, OutputFolder, TemporaryFiles, LibraryStyle, Quality, Bluray, EncodeLater, ProcessQueue, OpenWhenDone, SaveDefaults
 }
 
@@ -22,6 +22,7 @@ public static class HelpTopics
         new(HelpAction.StartRip, "Start a rip", "Copy the disc and make the MP4 files", "begin go dvd movie film copy convert ripping"),
         new(HelpAction.CancelRip, "Cancel a rip", "Stop the rip in this tab", "stop end abort quit"),
         new(HelpAction.DiscDrive, "Choose the disc drive", "The drive that holds the DVD or Blu-ray", "pick select input optical source"),
+        new(HelpAction.Eject, "Eject a disc", "Opens the picked drive; a drive that is ripping stays shut", "open tray remove take out drive disc cd dvd"),
         new(HelpAction.FromDisc, "Read the title from the disc", "Fill in the title from the disc's label", "label detect suggested"),
         new(HelpAction.Title, "Title and year", "Type the name, or look it up", "imdb search find film movie name look up lookup poster"),
         new(HelpAction.Series, "TV series, season and disc number", "Tick TV series to set the season and disc", "tv show episodes box set specials extras"),
@@ -37,7 +38,7 @@ public static class HelpTopics
         new(HelpAction.OpenWhenDone, "Open the finished files without asking", "Opens the folder after a rip or a rename", "show folder ask question explorer"),
         new(HelpAction.DriveName, "Name a drive", "Give a drive your own name", "label rename call nickname"),
         new(HelpAction.SaveDefaults, "Save as defaults", "Start new tabs with these choices", "remember default preferences options"),
-        new(HelpAction.MusicCd, "Rip a music CD, audiobook or course", "Opens a Music tab", "audio cd album flac mp3 song songs ripaudio language lessons spoken talking book books"),
+        new(HelpAction.MusicCd, "Rip a music CD, audiobook or course", "Press Music CD above the drive, or open a Music tab here", "audio cd album flac mp3 song songs ripaudio language lessons spoken talking book books"),
         new(HelpAction.NewTab, "New tab", "Rip another disc at the same time (Ctrl+T)", "second another add two"),
         new(HelpAction.CloseTab, "Close this tab", "Asks first if a rip is running (Ctrl+W)", "remove exit"),
         new(HelpAction.Logs, "Logs", "What happened in recent rips", "log history error errors problem failed activity report"),

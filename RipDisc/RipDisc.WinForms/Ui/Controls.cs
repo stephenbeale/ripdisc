@@ -209,7 +209,7 @@ internal sealed class Row : TableLayoutPanel
 }
 
 /// <summary>A flat rounded button. Primary: the yellow one that starts things.</summary>
-internal sealed class FlatButton : Button
+internal class FlatButton : Button
 {
     private bool _hover, _down;
 
