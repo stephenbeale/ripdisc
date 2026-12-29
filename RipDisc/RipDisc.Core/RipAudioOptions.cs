@@ -17,7 +17,7 @@ public sealed record RipAudioOptions
     public bool Audiobook { get; init; }
     /// <summary>How many discs the audiobook has; 0 = not known.</summary>
     public int TotalDiscs { get; init; }
-    /// <summary>Disc N of a set ripped into one shared folder; 0 = its own folder.</summary>
+    /// <summary>Disc N of a set, saved in a "Disc N" folder inside the album's; 0 = not one of a set.</summary>
     public int DiscNum { get; init; }
     /// <summary>cyanrip paranoia 0-3; -1 = cyanrip's default (3).</summary>
     public int ParanoiaLevel { get; init; } = -1;

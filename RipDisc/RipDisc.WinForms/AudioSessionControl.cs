@@ -326,16 +326,16 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         : _total.Value == 1 || (_album.Text.Trim().Length == 0 && !_discChosen) ? 0 : (int)_discNum.Value;
 
     private string TitleFolder => AudiobookSet.TitleFolder(OutputPlace, _artist.Text, _album.Text, IsBook);
-    private string TargetFolder => IsBook && DiscToRip > 0 ? $@"{TitleFolder}\Disc {DiscToRip}" : TitleFolder;
+    private string TargetFolder => DiscToRip > 0 ? $@"{TitleFolder}\Disc {DiscToRip}" : TitleFolder;
 
     private void ShowKind()
     {
         _albumCaption.Text = IsBook ? "Title" : "Album";
         _artistCaption.Text = IsBook ? "Author or publisher" : "Artist";
-        _discCaption.Text = IsBook ? "Disc" : "Disc number in a set (0 = its own folder)";
+        _discCaption.Text = IsBook ? "Disc" : "Disc number in a set (0 = not a set)";
         _ofCaption.Visible = _total.Visible = IsBook;
         _tips.SetToolTip(_discNum, IsBook ? "This disc's number. It moves on by itself after each disc"
-            : "For a set ripped into one shared folder: this disc's number (files become 2.01, 2.02...). 0 = this disc gets its own folder");
+            : "For an album on several discs: this disc's number. Each disc gets its own folder, like Album\\Disc 2. 0 = an album on one disc");
         _tips.SetToolTip(_total, "How many discs the set has. 0 = not known");
         // Speech needs no lossless files
         if (!_formatChosen)
@@ -398,16 +398,16 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             return;
         }
         var there = "";
-        if (IsBook)
+        if (IsBook || DiscToRip > 0)
         {
             var folder = TitleFolder;
             var have = await Task.Run(() => AudiobookSet.Discs(folder)); // a sleeping disk takes a while
             if (IsDisposed || IsRunning || folder != TitleFolder)
                 return;
-            there = AudiobookSet.Describe(have, (int)_total.Value);
+            there = AudiobookSet.Describe(have, IsBook ? (int)_total.Value : 0);
             // Another tab's disc is as good as there
             var others = _claims.SavingInto(folder).Select(f => System.Text.RegularExpressions.Regex.Match(f, @"\\Disc (\d+)$")).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value));
-            if (!_discChosen && AudiobookSet.Next(have.Concat(others).ToHashSet(), (int)_total.Value) is { } next && next != _discNum.Value)
+            if (IsBook && !_discChosen && AudiobookSet.Next(have.Concat(others).ToHashSet(), (int)_total.Value) is { } next && next != _discNum.Value)
             {
                 _filling = true;
                 _discNum.Value = next;
@@ -505,7 +505,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         // Programs installed since this app was started are not on its own PATH
         psi.Environment["PATH"] = tools.PathFor(Environment.GetEnvironmentVariable("PATH") ?? "");
         psi.Environment.Remove("PSModulePath"); // PowerShell 7's breaks Windows PowerShell's
-        AppendLog("");
+        _log.Clear(); // the last rip is still under Logs
         AppendLog($"> rip-audio.ps1 {args[(args.IndexOf(".ps1\"", StringComparison.Ordinal) + 6)..]}", MessageKind.Header);
         try
         {

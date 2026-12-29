@@ -122,13 +122,13 @@ public static class RipAudioLauncher
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    /// <summary>Whether this rip-audio.ps1 has all the Music tab needs: no questions, audiobooks, your own folder.</summary>
+    /// <summary>Whether this rip-audio.ps1 has all the Music tab needs: no questions, audiobooks, your own folder, a folder per disc.</summary>
     public static bool SupportsMusicTab(string scriptPath)
     {
         try
         {
             var script = File.ReadAllText(scriptPath);
-            return new[] { "[switch]$Unattended", "[switch]$Audiobook", "[string]$OutputFolder" }.All(p => script.Contains(p, StringComparison.OrdinalIgnoreCase));
+            return new[] { "[switch]$Unattended", "[switch]$Audiobook", "[string]$OutputFolder", "$script:SetDisc" }.All(p => script.Contains(p, StringComparison.OrdinalIgnoreCase));
         }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
