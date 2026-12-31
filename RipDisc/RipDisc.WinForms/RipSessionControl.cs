@@ -192,6 +192,8 @@ public class RipSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_season, "0 = extras and specials (Season 0 folder). None, below 0 = no season folder");
         _series.CheckedChanged += (_, _) => { _season.Enabled = _series.Checked; };
         _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) { HideDiscOut(); EndRest(); FillFromDisc(userAsked: false); } };
+        _drive.SelectedIndexChanged += (_, _) => NoteDrive();
+        VisibleChanged += (_, _) => NoteDrive();
         _fromDisc.Click += (_, _) => { EndRest(); FillFromDisc(userAsked: true); };
         _tips.SetToolTip(_eject, "Open this drive. A drive that is ripping stays shut.");
         _tips.SetToolTip(_fromDisc, "Fill the title (and season/disc for a series) from the disc's label");
@@ -1248,6 +1250,7 @@ public class RipSessionControl : UserControl, ITabSession
         _lookedUpTitle = null; // looked up for this rip; the next disc needs its own
         _picked = null;
         _rip = RipName.Of(options.Title, options.Series, options.HasSeasonFolder ? options.Season : null, options.Disc);
+        _ripDrive = options.Drive;
         _ripIsBluray = options.Bluray;
         _encodeRatio = null;
         ReadEncodeRatio();
@@ -1651,6 +1654,7 @@ public class RipSessionControl : UserControl, ITabSession
         }
         _queueRun = true;
         _rip = new RipName("Encode queue", "");
+        _ripDrive = "";
         await RunAsync("Processing encode queue", (ui, token) =>
         {
             _logLocation = _config.LogDirectory; // one log per job
@@ -2005,9 +2009,24 @@ public class RipSessionControl : UserControl, ITabSession
     private string? _lookedUpTitle;
     private RipName? _picked;
 
+    // The drive of that rip, which stays when it is done; empty for the queue. And the form's drive
+    private string _ripDrive = "";
+    private string _formDrive = "";
+    private string TabDrive => _rip != null ? _ripDrive : _formDrive;
+
+    // The drives are read again by themselves, and may pick another: a tab nobody looks at keeps
+    // its name, and catches up when it comes to the front
+    private void NoteDrive()
+    {
+        if ((_drive.SelectedItem as DriveItem)?.Letter is not { Length: > 0 } letter || letter == _formDrive || (!Visible && _formDrive.Length > 0))
+            return;
+        _formDrive = letter;
+        CaptionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private RipName TabRip => _rip ?? _picked ?? new RipName("", "");
 
-    public string CaptionDetail => TabRip.Title.Length > 0 ? TabRip.Detail : "";
+    public string CaptionDetail => RipName.TabEnd(TabRip.Title.Length > 0 ? TabRip.Detail : "", TabDrive);
 
     // A tab is named after its rip, or a title that was looked up. A disc going in or typing does
     // not rename it, and nothing does while another tab is in front.
@@ -2032,7 +2051,7 @@ public class RipSessionControl : UserControl, ITabSession
         get
         {
             var name = TabRip;
-            var title = $"{(name.Title.Length > 0 ? name.Title : "New rip")} {name.Detail}".TrimEnd();
+            var title = $"{(name.Title.Length > 0 ? name.Title : "New rip")} {CaptionDetail}".TrimEnd();
             if (IsRunning)
                 return (_stalled ? "STALLED " : _hasProgress ? $"{(int)_overall}% " : "\u25B6 ") + title;
             return _lastResult switch

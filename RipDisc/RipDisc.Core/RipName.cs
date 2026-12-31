@@ -12,6 +12,10 @@ public sealed record RipName(string Title, string Detail)
     public static RipName Of(string title, bool series, int? season, int disc) => new(title,
         series ? (season is { } s ? $"S{s} D{disc}" : $"D{disc}") : disc > 1 ? "extras" : "");
 
+    /// <summary>The end of a tab's name: "S2 D1 (D:)". Either part may be empty.</summary>
+    public static string TabEnd(string detail, string? drive) =>
+        $"{detail} {(string.IsNullOrEmpty(drive) ? "" : $"({drive})")}".Trim();
+
     /// <summary>
     /// From the pipeline's status ("Queue: Show S2 Disc 1 - DONE"), which has the disc really
     /// being ripped, also when it was changed by a question. Null for a status about no title.
