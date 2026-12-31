@@ -13,12 +13,13 @@ public class TitleLookupDialog : ThemedForm
     private readonly string _originalTitle;
     private readonly TextBox _search = new() { Width = 390 };
     private readonly FlatButton _searchButton = new() { Text = "Search", AutoSize = true };
-    private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true };
+    private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed };
     private readonly Label _message = new() { AutoSize = true, Margin = new Padding(3, 4, 3, 4) };
     private readonly TextBox _title = new() { Width = 390 };
     private readonly TextBox _year = new() { Width = 60, MaxLength = 4 };
     private readonly FlatButton _ok = new() { Text = "OK", AutoSize = true, MinimumSize = new Size(90, 28) };
     private CancellationTokenSource? _searching;
+    private string? _yearOfRow; // put in the year box by picking a row, not known beforehand
 
     public string PickedTitle => _title.Text.Trim();
     public string PickedYear => _year.Text.Trim();
@@ -38,7 +39,7 @@ public class TitleLookupDialog : ThemedForm
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = MaximizeBox = false;
         ShowInTaskbar = false;
-        ClientSize = new Size(620, 420);
+        ClientSize = new Size(620, 500);
         MinimumSize = new Size(560, 340);
 
         _search.Text = title;
@@ -68,12 +69,38 @@ public class TitleLookupDialog : ThemedForm
             if (_list.SelectedItem is not TitleCandidate c)
                 return;
             _title.Text = FolderName.Clean(c.Title);
-            _year.Text = c.Year;
+            _year.Text = _yearOfRow = c.Year;
         };
+        Load += (_, _) => _list.ItemHeight = Theme.Strong.Height + Theme.Small.Height + LogicalToDeviceUnits(10);
+        _list.DrawItem += DrawRow;
+        _list.Resize += (_, _) => _list.Invalidate();
         _list.DoubleClick += (_, _) => { if (_list.SelectedItem != null) Accept(); };
         _ok.Click += (_, _) => Accept();
         Shown += async (_, _) => { _list.Focus(); await SearchAsync(); };
         FormClosed += (_, _) => _searching?.Cancel();
+    }
+
+    // Two lines: the title and year, then what tells it from others of that name
+    private void DrawRow(object? sender, DrawItemEventArgs e)
+    {
+        if (e.Index < 0 || _list.Items[e.Index] is not TitleCandidate c)
+            return;
+        var picked = (e.State & DrawItemState.Selected) != 0;
+        using (var back = new SolidBrush(picked ? Theme.Accent : _list.BackColor))
+            e.Graphics.FillRectangle(back, e.Bounds);
+        var (ink, quiet) = picked ? (Theme.OnAccent, Theme.OnAccent) : (Theme.Ink, Theme.Muted);
+        const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+        var box = Rectangle.Inflate(e.Bounds, -LogicalToDeviceUnits(6), -LogicalToDeviceUnits(4));
+        var idWidth = TextRenderer.MeasureText(e.Graphics, c.ImdbId, Theme.Small).Width;
+        TextRenderer.DrawText(e.Graphics, c.ImdbId, Theme.Small, box, quiet, flags | TextFormatFlags.Right);
+        TextRenderer.DrawText(e.Graphics, c.Title + (c.Year.Length > 0 ? $" ({c.Year})" : ""), Theme.Strong,
+            new Rectangle(box.X, box.Y, box.Width - idWidth, box.Height), ink, flags);
+        // The kind stands out: a film and a series can share both name and year
+        var y = box.Y + Theme.Strong.Height + LogicalToDeviceUnits(1);
+        var kindWidth = c.Kind.Length > 0 ? TextRenderer.MeasureText(e.Graphics, c.Kind, Theme.Small, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width : 0;
+        TextRenderer.DrawText(e.Graphics, c.Kind, Theme.Small, new Point(box.X, y), picked ? ink : c.IsSeries ? Theme.Link : ink, flags);
+        TextRenderer.DrawText(e.Graphics, c.Details[c.Kind.Length..].TrimStart(',', ' '), Theme.Small,
+            new Rectangle(box.X + kindWidth, y, box.Width - kindWidth, Theme.Small.Height), quiet, flags);
     }
 
     private static FlowLayoutPanel Row(string label, params Control[] controls)
@@ -96,6 +123,9 @@ public class TitleLookupDialog : ThemedForm
         Close();
     }
 
+    // The year of the row picked last says nothing about the next search
+    private string KnownYear => PickedYear == _yearOfRow || !MovieFolder.IsYear(PickedYear) ? "" : PickedYear;
+
     private async Task SearchAsync()
     {
         var text = _search.Text.Trim();
@@ -108,16 +138,18 @@ public class TitleLookupDialog : ThemedForm
         _message.Text = "Searching IMDb...";
         try
         {
-            var found = await _lookup.SearchAsync(text, searching.Token);
+            var found = await _lookup.SearchAsync(text, searching.Token, KnownYear);
             if (IsDisposed || searching.IsCancellationRequested)
                 return;
             _list.Items.AddRange(found.ToArray<object>());
             _message.Text = found.Count == 0
                 ? "Nothing found. Try other words, or type the title and year below."
-                : "Pick the right one. Not here? Search again, for example with the year or an actor.";
-            // Only a film of the same name is picked for the user, and only over an untouched title
-            if (found.Count > 0 && TitleLookup.IsSameFilm(found[0], text) && _title.Text.Trim() == _originalTitle && PickedYear.Length == 0)
-                _list.SelectedIndex = 0;
+                : "Pick the right one. Not here? Add the year to the search, like \"Life 1999\".";
+            // Only picked for the user when nothing else could be meant, and only over an untouched title
+            if (TitleLookup.Sure(found, text, KnownYear) is { } sure && _title.Text.Trim() == _originalTitle && (PickedYear.Length == 0 || PickedYear == sure.Year))
+                _list.SelectedIndex = found.ToList().IndexOf(sure);
+            else if (found.Any(c => TitleLookup.IsSameFilm(c, text)))
+                _message.Text = "Others may share this name: check the year and actors. Not here? Add the year to the search, like \"Life 1999\".";
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {

@@ -327,6 +327,8 @@ public class RipSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_pickWorkRoot, workTip);
         UpdateMakeDefaultWorkRoot();
         _suggested.DropDownWidth = 640;
+        // A series can have the name and year of a film
+        _suggested.Format += (_, e) => { if (e.ListItem is TitleCandidate { IsFeatureFilm: false, Kind.Length: > 0 } c) e.Value = $"{c} - {c.Kind}"; };
         _progressText.Font = Theme.Strong;
         _useSuggestion.Click += (_, _) => UseSuggestion();
         // Only a pick by the user: the list also selects a match by itself when a search ends
@@ -798,7 +800,7 @@ public class RipSessionControl : UserControl, ITabSession
         _suggested.Items.Clear();
         _suggested.Items.AddRange(TitleLookup.Choices(query, found).ToArray<object>());
         // Only a film of the same name is picked for the user; otherwise the title as it is
-        _suggested.SelectedIndex = TitleLookup.IsSameFilm(found[0], query) ? 1 : 0;
+        _suggested.SelectedIndex = TitleLookup.Sure(found, query) != null ? 1 : 0;
         await ShowPosterAsync();
     }
 
@@ -1634,9 +1636,11 @@ public class RipSessionControl : UserControl, ITabSession
         SetImdbId(dialog.PickedImdbId);
         _settledTitle = _title.Text.Trim();
         TitlePicked();
-        // Only ever ticked here: a film picked while "TV series" is ticked may be a series IMDb lacks
-        if (dialog.PickedSeries)
-            _series.Checked = true;
+        // Unticked only if a pick ticked it: a film picked while the user has it ticked may be a series IMDb lacks
+        if (dialog.PickedSeries && !_series.Checked)
+            _series.Checked = _seriesFromSuggestion = true;
+        else if (dialog.Picked is { IsSeries: false } && _seriesFromSuggestion)
+            _series.Checked = _seriesFromSuggestion = false;
         FormChanged(); // also when the title was the same already
         return true;
     }
