@@ -264,9 +264,7 @@ public class MainForm : ThemedForm
             return;
         if (session.IsRunning)
         {
-            var answer = MessageBox.Show(this, $"\"{session.Caption}\" is still running. Stop it and close the tab?",
-                "RipDisc", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-            if (answer != DialogResult.Yes)
+            if (!CloseTabDialog.Ask(this, session.Caption, running: true, session.LogLocation))
                 return;
             // Let the pipeline stop MakeMKV/HandBrake and write its log, then close the tab
             void CloseWhenStopped(object? s, EventArgs a)
@@ -281,37 +279,8 @@ public class MainForm : ThemedForm
             return;
         }
         // Every close asks: the X sits next to the title and is easy to hit by mistake
-        if (TaskDialog.ShowDialog(this, CloseTabQuestion(session.Caption, session.LogLocation)).Tag is true)
+        if (CloseTabDialog.Ask(this, session.Caption, running: false, session.LogLocation))
             RemoveTab(page);
-    }
-
-    internal static TaskDialogPage CloseTabQuestion(string caption, string? log)
-    {
-        // Only asked when nothing runs in the tab, so it is just a guard against a slip of the mouse
-        var close = new TaskDialogButton("Yes") { Tag = true };
-        var keep = new TaskDialogButton("No");
-        var page = new TaskDialogPage
-        {
-            Caption = "RipDisc",
-            Heading = "Safe to close",
-            Text = $"Nothing is running in \"{caption}\". Close the tab?",
-            AllowCancel = true,
-            Buttons = { close, keep },
-            DefaultButton = keep
-        };
-        if (log == null)
-            return page;
-        var folder = log.EndsWith(".log", StringComparison.OrdinalIgnoreCase) ? "log" : "logs";
-        page.Footnote = new TaskDialogFootnote($"The {folder} stay{(folder == "log" ? "s" : "")} here: {log}");
-        var show = new TaskDialogButton($"Show {folder}") { AllowCloseDialog = false };
-        show.Click += (_, _) =>
-        {
-            var target = folder == "log" && File.Exists(log) ? $"/select,\"{log}\"" : $"\"{(folder == "log" ? Path.GetDirectoryName(log) : log)}\"";
-            try { using var _ = System.Diagnostics.Process.Start("explorer.exe", target); }
-            catch (System.ComponentModel.Win32Exception) { }
-        };
-        page.Buttons.Add(show); // after Yes and No
-        return page;
     }
 
     private void RemoveTab(SessionTab page)

@@ -9,6 +9,18 @@ public sealed record TitleCandidate(string Title, string Year, bool IsSeries, bo
     /// <summary>A small picture of the poster, or empty.</summary>
     public string PosterUrl { get; init; } = "";
 
+    /// <summary>"Film", "TV series", "Short film"... Empty when IMDb does not say.</summary>
+    public string Kind { get; init; } = "";
+
+    /// <summary>The two best known people in it, "Eddie Murphy, Martin Lawrence"; may be empty.</summary>
+    public string Actors { get; init; } = "";
+
+    /// <summary>The years a series ran, "1999-2001"; empty for a film.</summary>
+    public string Years { get; init; } = "";
+
+    /// <summary>What tells titles of the same name apart: "TV series, 1999-2001, with Jane Doe".</summary>
+    public string Details => string.Join(", ", new[] { Kind, Years, Actors.Length > 0 ? $"with {Actors}" : "" }.Where(p => p.Length > 0));
+
     /// <summary>The title on its own, with no year or IMDb id.</summary>
     public static TitleCandidate Plain(string title) => new(title, "", false, false, "");
 
@@ -33,16 +45,21 @@ public class TitleLookup
     /// <summary>
     /// Suggestions, same-name feature films first. Disc labels have no apostrophes and IMDb
     /// does not match "new years eve" to "New Year's Eve", so without a same-name film the
-    /// search is repeated with one put in. Throws HttpRequestException when IMDb cannot be reached.
+    /// search is repeated with one put in. IMDb sends only its 8 best known matches, so with a
+    /// year ("Life", 1999) that is searched for as well. Throws HttpRequestException when IMDb cannot be reached.
     /// </summary>
-    public async Task<IReadOnlyList<TitleCandidate>> SearchAsync(string title, CancellationToken token = default)
+    public async Task<IReadOnlyList<TitleCandidate>> SearchAsync(string title, CancellationToken token = default, string year = "")
     {
         var query = Regex.Replace(title.ToLowerInvariant(), @"\s+", " ").Trim();
         if (query.Length == 0)
             return Array.Empty<TitleCandidate>();
 
-        var found = new List<TitleCandidate>(await FetchAsync(query, token));
-        if (!found.Any(c => IsSameFilm(c, title)))
+        var found = new List<TitleCandidate>();
+        var (name, typedYear) = SplitYear(query);
+        if (MovieFolder.IsYear(year) && typedYear.Length == 0)
+            found.AddRange(await FetchAsync($"{query} {year}", token));
+        found.AddRange(await FetchAsync(query, token));
+        if (!found.Any(c => IsSameFilm(c, query) || (typedYear.Length > 0 && IsSameFilm(c, name))))
         {
             foreach (var variant in ApostropheVariants(query))
                 found.AddRange(await FetchAsync(variant, token));
@@ -51,8 +68,53 @@ public class TitleLookup
         if (found.Count == 0 && LeadingWords(query) is { } shorter)
             found.AddRange(await FetchAsync(shorter, token));
 
-        return found.DistinctBy(c => c.ImdbId).OrderByDescending(c => IsSameFilm(c, title)).Take(MaxResults).ToList();
+        return found.DistinctBy(c => c.ImdbId).OrderByDescending(c => Closeness(c, query, year)).Take(MaxResults).ToList();
     }
+
+    /// <summary>
+    /// The match to pick for the user: a film of that name (and year, when known), if nothing
+    /// else could be meant. Null when a film or series shares the name, or when it is a single
+    /// word with no year ("Life"): others are likely then, and IMDb leaves the less known out.
+    /// </summary>
+    public static TitleCandidate? Sure(IReadOnlyList<TitleCandidate> found, string title, string year = "")
+    {
+        var best = found.Where(c => Closeness(c, title, year) >= 2).ToList();
+        if (best.Count != 1 || Closeness(best[0], title, year) != 3)
+            return null;
+        var yearKnown = MovieFolder.IsYear(year) || (SplitYear(title).Year.Length > 0 && !IsSameFilm(best[0], title));
+        return yearKnown || Regex.Matches(Regex.Replace(title.Trim(), @"(?i)^the\s+", ""), @"[\p{L}\p{Nd}'\u2019]+").Count > 1 ? best[0] : null;
+    }
+
+    // 3: a film of that name and year, 2: something else of that name and year, 1: only the name, 0: neither
+    private static int Closeness(TitleCandidate c, string title, string year)
+    {
+        var (name, typedYear) = SplitYear(title);
+        // "Wonder Woman 1984" is a name, "Life 1999" a name and a year
+        if (Key(c.Title) == Key(title))
+            return MovieFolder.IsYear(year) && c.Year != year ? 1 : c.IsFeatureFilm && c.Year.Length > 0 ? 3 : 2;
+        if (typedYear.Length == 0 || Key(c.Title) != Key(name))
+            return 0;
+        return c.Year != typedYear ? 1 : c.IsFeatureFilm ? 3 : 2;
+    }
+
+    private static (string Name, string Year) SplitYear(string title)
+    {
+        var m = Regex.Match(title.Trim(), @"^(.+?)\s+\(?((?:18|19|20)\d{2})\)?$");
+        return m.Success ? (m.Groups[1].Value, m.Groups[2].Value) : (title, "");
+    }
+
+    private static string KindOf(string type) => type switch
+    {
+        "movie" => "Film",
+        "tvSeries" => "TV series",
+        "tvMiniSeries" => "TV mini-series",
+        "tvMovie" => "TV film",
+        "tvSpecial" => "TV special",
+        "tvShort" => "TV short",
+        "short" => "Short film",
+        "video" => "Video",
+        _ => ""
+    };
 
     /// <summary>
     /// The one the form is about: same name, same kind (film or series) and the same year when
@@ -156,7 +218,10 @@ public class TitleLookup
                     type is "musicVideo" or "videoGame" or "podcastSeries" or "podcastEpisode" or "tvEpisode")
                     continue;
                 var year = hit.TryGetProperty("y", out var y) && y.TryGetInt32Safe(out var number) ? number.ToString() : "";
-                result.Add(new TitleCandidate(name, year, type is "tvSeries" or "tvMiniSeries", type == "movie", id) { PosterUrl = Poster(hit) });
+                result.Add(new TitleCandidate(name, year, type is "tvSeries" or "tvMiniSeries", type == "movie", id)
+                {
+                    PosterUrl = Poster(hit), Kind = KindOf(type), Actors = Text("s"), Years = Text("yr")
+                });
             }
         }
         catch (JsonException) { }

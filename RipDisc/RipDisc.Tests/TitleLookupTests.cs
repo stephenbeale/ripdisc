@@ -77,6 +77,61 @@ public class TitleLookupTests
         Assert.True(found[0].IsSeries);
     }
 
+    // As IMDb answers: without the year, the film from 1999 is not among them
+    private static TitleLookup Life(List<string>? urls = null) => new((url, _) =>
+    {
+        urls?.Add(url);
+        return Task.FromResult(url.Contains("1999")
+            ? Reply(Hit("tt3", "Life", "tvSeries", 1999), Hit("tt1", "Life", "movie", 1999), Hit("tt4", "My Life So Far", "movie", 1999))
+            : Reply(Hit("tt5", "Life Is Beautiful", "movie", 1997), Hit("tt2", "Life", "movie", 2017)));
+    });
+
+    [Fact]
+    public async Task TheYearIsSearchedForToo_AndThatFilmComesFirst()
+    {
+        var urls = new List<string>();
+        var found = await Life(urls).SearchAsync("Life", year: "1999");
+        Assert.Equal(new[] { "life%201999.json", "life.json" }, urls.Select(u => u.Split('/').Last()));
+        Assert.Equal(new[] { "tt1", "tt3", "tt2" }, found.Take(3).Select(c => c.ImdbId));
+        Assert.Equal("tt1", (await Life().SearchAsync("life 1999"))[0].ImdbId);
+    }
+
+    [Fact]
+    public async Task ACommonName_IsNotPickedForTheUser()
+    {
+        Assert.Null(TitleLookup.Sure(await Life().SearchAsync("Life"), "Life"));
+        // A film and a series of the same name and year
+        Assert.Null(TitleLookup.Sure(await Life().SearchAsync("Life", year: "1999"), "Life", "1999"));
+        Assert.Null(TitleLookup.Sure(await Life().SearchAsync("Life 1999"), "Life 1999"));
+    }
+
+    [Theory]
+    [InlineData("Little Big Man", "", "tt1")]
+    [InlineData("Little Big Man", "1970", "tt1")]
+    [InlineData("Little Big Man", "1999", null)]
+    [InlineData("Little Big Man 1970", "", "tt1")]
+    [InlineData("Everest", "", null)]
+    [InlineData("The Everest", "", null)]
+    [InlineData("Everest", "2015", "tt2")]
+    [InlineData("everest (2015)", "", "tt2")]
+    [InlineData("Wonder Woman 1984", "", "tt3")] // the number is in its name
+    [InlineData("Wonder Woman 1984", "2020", "tt3")]
+    [InlineData("Heat Wave", "", null)] // two films
+    [InlineData("Heat Wave", "1990", "tt4")]
+    public void Sure_OnlyWhenNothingElseCouldBeMeant(string title, string year, string? expected)
+    {
+        var found = TitleLookup.Parse(Reply(Hit("tt1", "Little Big Man", "movie", 1970), Hit("tt2", "Everest", "movie", 2015),
+            Hit("tt3", "Wonder Woman 1984", "movie", 2020), Hit("tt4", "Heat Wave", "movie", 1990), Hit("tt5", "Heat Wave", "movie", 2022)));
+        Assert.Equal(expected, TitleLookup.Sure(found, title, year)?.ImdbId);
+    }
+
+    [Theory]
+    [InlineData("\"qid\":\"movie\",\"y\":1999,\"s\":\"Eddie Murphy, Martin Lawrence\"", "Film, with Eddie Murphy, Martin Lawrence")]
+    [InlineData("\"qid\":\"tvSeries\",\"y\":1999,\"yr\":\"1999-2001\"", "TV series, 1999-2001")]
+    [InlineData("\"y\":1999", "")]
+    public void Details_TellTheSameNameApart(string hit, string expected) =>
+        Assert.Equal(expected, TitleLookup.Parse("{\"d\":[{\"id\":\"tt1\",\"l\":\"Life\"," + hit + "}]}")[0].Details);
+
     [Theory]
     [InlineData("not json")]
     [InlineData("[]")]
