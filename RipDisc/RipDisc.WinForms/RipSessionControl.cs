@@ -67,7 +67,7 @@ public class RipSessionControl : UserControl, ITabSession
     // Where the files will go, redrawn as the form changes (OutputPreview)
     private readonly OutputPreviewView _preview = new();
     // The film's or series' poster, when the lookup has one: a check at a glance
-    private readonly PictureBox _poster = new() { SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(64, 94), Visible = false, Margin = new Padding(10, 0, 0, 0), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+    private readonly PictureBox _poster = new() { SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(64, 94), Visible = false, Margin = new Padding(10, 0, 14, 0), Padding = new Padding(1), Anchor = AnchorStyles.Right };
     private static readonly Dictionary<string, Image?> Posters = new(); // by address; small, kept while the app runs
     private TitleCandidate? _pickedTitle;
     private string _posterUrl = "";
@@ -454,11 +454,12 @@ public class RipSessionControl : UserControl, ITabSession
 
         var preview = new Card("Where the files go") { Dock = DockStyle.Fill };
         preview.Add(_preview).Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        // At the far right, beside the heading too, so the box hardly grows
+        // At the right, beside the heading too, so the box hardly grows; half-way up it
         preview.ColumnCount = 2;
         preview.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         preview.Controls.Add(_poster, 1, 0);
         preview.SetRowSpan(_poster, 2);
+        _poster.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, _poster.ClientRectangle, Theme.Muted, ButtonBorderStyle.Solid);
         Disposed += (_, _) => _poster.Image = null; // shared with other tabs
         _progressPanel.Add(_discOutBeside);
         _progressPanel.Add(_progressText);
@@ -1491,6 +1492,8 @@ public class RipSessionControl : UserControl, ITabSession
         if (IsDisposed || _posterUrl != url || image == null)
             return;
         _poster.Image = image;
+        // As wide as the picture, so the border goes round it without gaps
+        _poster.Width = Math.Clamp(_poster.Height * image.Width / Math.Max(1, image.Height), _poster.Height / 3, _poster.Height);
         _poster.AccessibleName = $"Poster: {match.Title}";
         _tips.SetToolTip(_poster, $"{match.Title}{(match.Year.Length > 0 ? $" ({match.Year})" : "")}. Only a picture to check by; it is not saved with the files");
         _poster.Visible = true;

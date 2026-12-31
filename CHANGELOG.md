@@ -26,6 +26,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - A disc that was only partly ripped is carried on with, instead of refused.
 
 ### Changed
+- The poster has a border, sits half-way up its box and a little further from the edge.
 - The Music tab's boxes (Music CD, Save to, Reading) close to one line that says what is in them, like the other tabs' boxes, and stay that way.
 - A new rip in a Music tab starts with an empty screen, as in the other tabs. Earlier rips are under Logs.
 - Music: a disc number saves the disc in its own folder (`Album\Disc 2`), like audiobooks, instead of mixing all discs in one folder as `2.01`, `2.02`.
