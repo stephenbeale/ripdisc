@@ -20,6 +20,13 @@ public class RipNameTests
     [InlineData("RipDisc - Processing Queue")]
     public void FromStatus_AboutNoTitle_IsNull(string status) => Assert.Null(RipName.FromStatus(status));
 
+    [Theory]
+    [InlineData("S2 D1", "D:", "S2 D1 (D:)")]
+    [InlineData("", "D:", "(D:)")]
+    [InlineData("S2 D1", "", "S2 D1")]
+    [InlineData("", null, "")]
+    public void TabEnd_HasTheDrive(string detail, string? drive, string expected) => Assert.Equal(expected, RipName.TabEnd(detail, drive));
+
     [Fact]
     public void Of_TheFormsFields()
     {

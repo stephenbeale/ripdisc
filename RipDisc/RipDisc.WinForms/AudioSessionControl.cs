@@ -76,8 +76,22 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
 
     public event EventHandler? OtherKindWanted;
     public event EventHandler? CaptionChanged;
-    public string CaptionDetail => "";
-    private string AlbumOrDrive => _album.Text.Trim() is { Length: > 0 } album ? album : _drive.SelectedItem as string ?? "";
+    public string CaptionDetail => RipName.TabEnd("", _ripDrive ?? _formDrive);
+    // The drive of the rip the tab is named after, which stays when it is done; null before any rip. And the form's drive
+    private string? _ripDrive;
+    private string _formDrive = "";
+
+    // The drives are read again by themselves, and may pick another: a tab nobody looks at keeps
+    // its name, and catches up when it comes to the front
+    private void NoteDrive()
+    {
+        if (_drive.SelectedItem as string is not { Length: > 0 } letter || letter == _formDrive || (!Visible && _formDrive.Length > 0))
+            return;
+        _formDrive = letter;
+        CaptionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private string AlbumOrMusic => _album.Text.Trim() is { Length: > 0 } album ? album : "Music CD";
     public event EventHandler? RunningChanged;
     public event EventHandler? AttentionNeeded;
     // A CD is read until the very end, so its drive is only free when the run is over
@@ -94,7 +108,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
     private long _started;
     private bool _queueing; // only adding an album to the queue: nothing to sum up
     public Button StartButton => _start;
-    public string Caption => _caption;
+    public string Caption => $"{_caption} {CaptionDetail}".TrimEnd();
     public string Status => _statusLabel.Text ?? "";
 
     public AudioSessionControl(RunClaims claims, IReadOnlyList<string> musicDrives, string? drive, string? outputDrive)
@@ -153,6 +167,9 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
         ShowKind();
         _kind.SelectedIndexChanged += (_, _) => ShowKind();
         _drive.SelectedIndexChanged += async (_, _) => await ShowContentsAsync();
+        NoteDrive();
+        _drive.SelectedIndexChanged += (_, _) => NoteDrive();
+        VisibleChanged += (_, _) => NoteDrive();
         Load += async (_, _) => await ShowContentsAsync();
         _lookSoon.Tick += async (_, _) => { _lookSoon.Stop(); await ShowPlaceAsync(); };
         foreach (var box in new[] { _album, _artist })
@@ -611,7 +628,8 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
                 s.MusicOutput = OutputPlace;
         });
         _finished.Visible = false;
-        SetCaption($"\u266A {(options.Queue ? "queue" : AlbumOrDrive)} ripping");
+        _ripDrive = options.Queue ? "" : options.Drive;
+        SetCaption($"\u266A {(options.Queue ? "queue" : AlbumOrMusic)} ripping");
         _statusLabel.Text = options.Queue ? "Adding to the queue..." : $"Ripping the CD in {options.Drive}...";
         SetRunning(true);
     }
@@ -673,7 +691,7 @@ internal sealed class AudioSessionControl : UserControl, ITabSession
             _finished.Show(Failed ? new RipSummary { Problem = text } : _outcome.Summary, CdName, TimeSpan.FromMilliseconds(Environment.TickCount64 - _started),
                 Failed, _outcome.Folder is { } made ? new[] { made } : Array.Empty<string>(), LogLocation, next);
         _statusLabel.Text = text;
-        SetCaption($"{mark} \u266A {AlbumOrDrive}");
+        SetCaption($"{mark} \u266A {AlbumOrMusic}");
         SetRunning(false);
         if (!_stopping)
             AttentionNeeded?.Invoke(this, EventArgs.Empty);

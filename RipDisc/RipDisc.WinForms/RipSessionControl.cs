@@ -67,7 +67,7 @@ public class RipSessionControl : UserControl, ITabSession
     // Where the files will go, redrawn as the form changes (OutputPreview)
     private readonly OutputPreviewView _preview = new();
     // The film's or series' poster, when the lookup has one: a check at a glance
-    private readonly PictureBox _poster = new() { SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(64, 94), Visible = false, Margin = new Padding(10, 0, 0, 0), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+    private readonly PictureBox _poster = new() { SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(64, 94), Visible = false, Margin = new Padding(10, 0, 14, 0), Padding = new Padding(1), Anchor = AnchorStyles.Right };
     private static readonly Dictionary<string, Image?> Posters = new(); // by address; small, kept while the app runs
     private TitleCandidate? _pickedTitle;
     private string _posterUrl = "";
@@ -192,6 +192,8 @@ public class RipSessionControl : UserControl, ITabSession
         _tips.SetToolTip(_season, "0 = extras and specials (Season 0 folder). None, below 0 = no season folder");
         _series.CheckedChanged += (_, _) => { _season.Enabled = _series.Checked; };
         _drive.SelectedIndexChanged += (_, _) => { if (!_suppressDriveChanged) { HideDiscOut(); EndRest(); FillFromDisc(userAsked: false); } };
+        _drive.SelectedIndexChanged += (_, _) => NoteDrive();
+        VisibleChanged += (_, _) => NoteDrive();
         _fromDisc.Click += (_, _) => { EndRest(); FillFromDisc(userAsked: true); };
         _tips.SetToolTip(_eject, "Open this drive. A drive that is ripping stays shut.");
         _tips.SetToolTip(_fromDisc, "Fill the title (and season/disc for a series) from the disc's label");
@@ -452,11 +454,12 @@ public class RipSessionControl : UserControl, ITabSession
 
         var preview = new Card("Where the files go") { Dock = DockStyle.Fill };
         preview.Add(_preview).Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        // At the far right, beside the heading too, so the box hardly grows
+        // At the right, beside the heading too, so the box hardly grows; half-way up it
         preview.ColumnCount = 2;
         preview.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         preview.Controls.Add(_poster, 1, 0);
         preview.SetRowSpan(_poster, 2);
+        _poster.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, _poster.ClientRectangle, Theme.Muted, ButtonBorderStyle.Solid);
         Disposed += (_, _) => _poster.Image = null; // shared with other tabs
         _progressPanel.Add(_discOutBeside);
         _progressPanel.Add(_progressText);
@@ -1248,6 +1251,7 @@ public class RipSessionControl : UserControl, ITabSession
         _lookedUpTitle = null; // looked up for this rip; the next disc needs its own
         _picked = null;
         _rip = RipName.Of(options.Title, options.Series, options.HasSeasonFolder ? options.Season : null, options.Disc);
+        _ripDrive = options.Drive;
         _ripIsBluray = options.Bluray;
         _encodeRatio = null;
         ReadEncodeRatio();
@@ -1488,6 +1492,8 @@ public class RipSessionControl : UserControl, ITabSession
         if (IsDisposed || _posterUrl != url || image == null)
             return;
         _poster.Image = image;
+        // As wide as the picture, so the border goes round it without gaps
+        _poster.Width = Math.Clamp(_poster.Height * image.Width / Math.Max(1, image.Height), _poster.Height / 3, _poster.Height);
         _poster.AccessibleName = $"Poster: {match.Title}";
         _tips.SetToolTip(_poster, $"{match.Title}{(match.Year.Length > 0 ? $" ({match.Year})" : "")}. Only a picture to check by; it is not saved with the files");
         _poster.Visible = true;
@@ -1651,6 +1657,7 @@ public class RipSessionControl : UserControl, ITabSession
         }
         _queueRun = true;
         _rip = new RipName("Encode queue", "");
+        _ripDrive = "";
         await RunAsync("Processing encode queue", (ui, token) =>
         {
             _logLocation = _config.LogDirectory; // one log per job
@@ -2005,9 +2012,24 @@ public class RipSessionControl : UserControl, ITabSession
     private string? _lookedUpTitle;
     private RipName? _picked;
 
+    // The drive of that rip, which stays when it is done; empty for the queue. And the form's drive
+    private string _ripDrive = "";
+    private string _formDrive = "";
+    private string TabDrive => _rip != null ? _ripDrive : _formDrive;
+
+    // The drives are read again by themselves, and may pick another: a tab nobody looks at keeps
+    // its name, and catches up when it comes to the front
+    private void NoteDrive()
+    {
+        if ((_drive.SelectedItem as DriveItem)?.Letter is not { Length: > 0 } letter || letter == _formDrive || (!Visible && _formDrive.Length > 0))
+            return;
+        _formDrive = letter;
+        CaptionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private RipName TabRip => _rip ?? _picked ?? new RipName("", "");
 
-    public string CaptionDetail => TabRip.Title.Length > 0 ? TabRip.Detail : "";
+    public string CaptionDetail => RipName.TabEnd(TabRip.Title.Length > 0 ? TabRip.Detail : "", TabDrive);
 
     // A tab is named after its rip, or a title that was looked up. A disc going in or typing does
     // not rename it, and nothing does while another tab is in front.
@@ -2032,7 +2054,7 @@ public class RipSessionControl : UserControl, ITabSession
         get
         {
             var name = TabRip;
-            var title = $"{(name.Title.Length > 0 ? name.Title : "New rip")} {name.Detail}".TrimEnd();
+            var title = $"{(name.Title.Length > 0 ? name.Title : "New rip")} {CaptionDetail}".TrimEnd();
             if (IsRunning)
                 return (_stalled ? "STALLED " : _hasProgress ? $"{(int)_overall}% " : "\u25B6 ") + title;
             return _lastResult switch
