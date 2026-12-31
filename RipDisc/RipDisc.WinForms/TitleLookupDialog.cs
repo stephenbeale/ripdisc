@@ -54,7 +54,7 @@ public class TitleLookupDialog : ThemedForm
         grid.Controls.Add(_message);
         grid.Controls.Add(_list);
         grid.Controls.Add(Row("Title:", _title, new Label { Text = "Year:", AutoSize = true, Margin = new Padding(10, 7, 3, 0) }, _year));
-        grid.Controls.Add(Row("", _ok, cancel, new Label { Text = "The year goes in the folder's name. Empty: no year.", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(10, 9, 3, 0) }));
+        grid.Controls.Add(Row("", _ok, cancel, new Label { Text = "The year is for the folder's name. Empty: no year.", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(10, 9, 3, 0) }));
         Controls.Add(grid);
         CancelButton = cancel;
         AcceptButton = _ok;

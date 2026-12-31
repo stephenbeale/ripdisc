@@ -24,7 +24,7 @@ public static class HelpTopics
         new(HelpAction.DiscDrive, "Choose the disc drive", "The drive that holds the DVD or Blu-ray", "pick select input optical source"),
         new(HelpAction.Eject, "Eject a disc", "Opens the picked drive; a drive that is ripping stays shut", "open tray remove take out drive disc cd dvd"),
         new(HelpAction.FromDisc, "Read the title from the disc", "Fill in the title from the disc's label", "label detect suggested"),
-        new(HelpAction.Title, "Title and year", "Type the name, or look it up", "imdb search find film movie name look up lookup poster"),
+        new(HelpAction.Title, "Title and year", "Type the name, or look it up", "imdb search find film movie name look up lookup poster add year folder"),
         new(HelpAction.Series, "TV series, season and disc number", "Tick TV series to set the season and disc", "tv show episodes box set specials extras"),
         new(HelpAction.NameWhenDone, "Name the episodes when a rip is done", "Offers the new names after each series rip", "rename automatic tv series"),
         new(HelpAction.OutputPlace, "Where the files are saved", "The drive or folder for the finished files", "output save destination location disk hard library path"),

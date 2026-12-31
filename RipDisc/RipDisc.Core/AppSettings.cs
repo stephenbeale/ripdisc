@@ -20,6 +20,9 @@ public class AppSettings
     /// <summary>Put the episodes' own names in their file names.</summary>
     public bool AddEpisodeNames { get; set; } = true;
 
+    /// <summary>Put a title's year in its folder's name.</summary>
+    public bool AddYear { get; set; } = true;
+
     /// <summary>Put the IMDb id of a title that was looked up in its folder's name.</summary>
     public bool AddImdbId { get; set; } = true;
 

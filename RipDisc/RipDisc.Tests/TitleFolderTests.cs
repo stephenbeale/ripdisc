@@ -50,6 +50,36 @@ public sealed class TitleFolderTests : IDisposable
         Assert.Equal(("Scarface (1932) [imdbid-tt1]", (string?)null), MovieFolder.Choose(_root, "Scarface", "1932", "tt1", plex: false, series: false));
     }
 
+    [Theory]
+    [InlineData("", "", true, "World", null)]
+    [InlineData("", "tt1", true, "World [imdbid-tt1]", null)]
+    [InlineData("", "", false, "World", null)]
+    [InlineData("", "tt1", false, "World [imdbid-tt1]", null)]
+    // The folder there is used, so leaving the year out does not split a title over two folders
+    [InlineData("World", "", true, "World", null)]
+    [InlineData("World (1973)", "", true, "World (1973)", null)]
+    [InlineData("World (1973)", "", false, "World (1973)", null)]
+    [InlineData("World (1973) [imdbid-tt1]", "tt1", true, "World (1973) [imdbid-tt1]", null)]
+    [InlineData("World (1973)", "tt1", true, "World [imdbid-tt1]", "World (1973)")]
+    // Another year is another film or series: never its folder
+    [InlineData("World (1942)", "", true, "World", null)]
+    [InlineData("World (1942)", "", false, "World", null)]
+    [InlineData("World (1942)", "tt1", false, "World [imdbid-tt1]", null)]
+    public void Choose_WithTheYearLeftOut(string there, string id, bool series, string folder, string? other)
+    {
+        Have(there.Split('|', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Equal((folder, other), MovieFolder.Choose(_root, "World", "1973", id, plex: false, series, addYear: false));
+    }
+
+    [Fact]
+    public void AddYear_IsOnUntilTurnedOff_AndIsRemembered()
+    {
+        var path = Path.Combine(_root, "settings.json");
+        Assert.True(AppSettings.Load(path).AddYear);
+        AppSettings.Update(path, s => s.AddYear = false);
+        Assert.False(AppSettings.Load(path).AddYear);
+    }
+
     [Fact]
     public void SeriesFolder_HasTheId_AndItsFilesDoNot()
     {

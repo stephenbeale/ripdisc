@@ -7,6 +7,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased - Windows App: Audiobooks and Courses, Look Up for CDs, Names for Extras
 
 ### Added
+- "Add (1973) to the folder's name" tick box under the title, like the one for the IMDb id. It shows when there is a year, is on to begin with, and is remembered. With it off, a folder already there for that title and year is still used, and one of another year never is.
 - When a disc comes out, the tab says so in large letters until another goes in. If it did not come out it says that instead; it used to report success without looking.
 - "Name the episodes..." button on the box shown when a series disc has finished.
 - Music tab, "What is on it: Audiobook or course": a set of CDs is kept like a TV series, `Audiobooks\Author\Title\Disc 2\Title - Disc 2 - 01 - Track.mp3`. The tab says which discs are there, picks the first one missing, and after each disc says "Put in disc 3 of 8, then press Rip CD". MP3 unless you choose another format.
