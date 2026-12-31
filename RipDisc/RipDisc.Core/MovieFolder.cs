@@ -30,17 +30,21 @@ public static class MovieFolder
     /// The folder for a title as the user entered it, and the one it is in already under another
     /// name, if any. With no year or id entered, the one there is simply used.
     /// </summary>
-    public static (string Folder, string? Other) Choose(string parentDir, string title, string year, string imdbId, bool plex, bool series)
+    /// <param name="addYear">False: the year is known but stays out of a new folder's name. It still
+    /// tells a folder of another year apart, which may be another film.</param>
+    public static (string Folder, string? Other) Choose(string parentDir, string title, string year, string imdbId, bool plex, bool series, bool addYear = true)
     {
         var tag = IdTag(imdbId, plex);
-        var wanted = Name(title, year) + (tag.Length > 0 ? " " + tag : "");
+        var wanted = Name(title, addYear ? year : "") + (tag.Length > 0 ? " " + tag : "");
         if (Directory.Exists(Path.Combine(parentDir, wanted)))
             return (wanted, null);
         // A film of the same name without a year may be another film; a series hardly ever is
-        var other = FindExisting(parentDir, title, year, orNoYear: series);
+        var other = FindExisting(parentDir, title, year, orNoYear: series || !addYear);
         if (other == null)
             return (wanted, null);
         var onlyAnIdMore = WithoutId(other).Equals(wanted, StringComparison.OrdinalIgnoreCase);
+        if (!addYear && (tag.Length == 0 || other.EndsWith(" " + tag, StringComparison.OrdinalIgnoreCase)))
+            return (other, null); // it has only the year, or an id, more than was asked for
         return tag.Length == 0 && (!IsYear(year) || onlyAnIdMore) ? (other, null) : (wanted, other);
     }
 
