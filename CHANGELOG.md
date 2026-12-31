@@ -27,6 +27,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - A disc that was only partly ripped is carried on with, instead of refused.
 
 ### Changed
+- Tabs are only as wide as their names need, and keep that width while the percentage changes. When they do not all fit, the longest names are shortened first.
 - Look up: each match says whether it is a film or a TV series, and who is in it, on a second line. The year is searched for as well when it is known, as IMDb sends only its 8 best known matches ("Life" did not find the film from 1999). When other titles may share the name, none is picked for you.
 - Closing a tab: the buttons are at the left, under the question, and the box follows dark mode.
 - The poster has a border, sits half-way up its box and a little further from the edge.

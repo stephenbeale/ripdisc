@@ -1,3 +1,4 @@
+using RipDisc.Core;
 using System.Drawing.Drawing2D;
 
 namespace RipDisc.WinForms.Ui;
@@ -15,7 +16,7 @@ internal sealed class SessionTab
 
 /// <summary>
 /// The dark bar along the top: a tab per rip, "+" for a new one, and Dark / Settings / Logs / Help / About at the
-/// right. Tabs shrink to fit, so any number stays reachable (the tooltip has the full name).
+/// right. Long names shrink to fit, so any number stays reachable (the tooltip has the full name).
 /// </summary>
 internal sealed class TabStrip : Control
 {
@@ -95,11 +96,25 @@ internal sealed class TabStrip : Control
     private int S(int logical) => LogicalToDeviceUnits(logical);
     private int RightButtons => S(322);
 
-    private int TabWidth => _tabs.Count == 0 ? 0
-        : Math.Clamp((Width - S(10) - S(40) - RightButtons) / _tabs.Count, S(30), S(260));
+    private int[] _widths = Array.Empty<int>();
+    private string _widthsFor = "";
 
-    private Rectangle TabRect(int i) => new(S(10) + i * TabWidth, S(7), TabWidth - S(2), Height - S(7));
-    private Rectangle PlusRect => new(S(14) + _tabs.Count * TabWidth, S(11), S(26), S(26));
+    // As wide as each name needs. While a rip runs its percentage changes, so room for the longest is kept
+    private int[] Widths()
+    {
+        var names = _tabs.Select(t => TabWidths.Room(t.Session.Caption)).ToList();
+        var key = $"{Width}|{DeviceDpi}|{string.Join('\n', names)}";
+        if (key == _widthsFor)
+            return _widths;
+        const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        // Bold, as when it is in front, and with its cross: picking a tab does not move the others
+        var wanted = names.Select(n => Math.Clamp(TextRenderer.MeasureText(n, Theme.Strong, new Size(int.MaxValue, int.MaxValue), flags).Width + S(40), S(90), S(260))).ToArray();
+        _widthsFor = key;
+        return _widths = TabWidths.Fit(wanted, Width - S(10) - S(40) - RightButtons, S(30));
+    }
+
+    private Rectangle TabRect(int i) => new(S(10) + Widths().Take(i).Sum(), S(7), Widths()[i] - S(2), Height - S(7));
+    private Rectangle PlusRect => new(S(14) + Widths().Sum(), S(11), S(26), S(26));
     private Rectangle LookRect => new(Width - RightButtons, S(9), S(56), S(26));
     private Rectangle SettingsRect => new(Width - S(262), S(9), S(80), S(26));
     private Rectangle LogsRect => new(Width - S(180), S(9), S(54), S(26));
